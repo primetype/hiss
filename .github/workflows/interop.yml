@@ -21,13 +21,14 @@ on:
   # `main` only, and deliberately NOT `pull_request`: "occasional" is the
   # point, and PR runs are what would make this expensive. Pushes to main are
   # nearly free and bound the blast radius — an API change that breaks the
-  # harness surfaces within one merge rather than up to seven days.
+  # harness surfaces within one merge rather than up to a month.
   push:
     branches: [main]
   # What no push to this repo would ever reveal: a new `snow` release. The
   # scheduled run defeats the committed lockfile on purpose (see below).
+  # Monthly, on the 1st.
   schedule:
-    - cron: "43 6 * * 1"
+    - cron: "43 6 1 * *"
   # The release convention: dispatch this and let it finish before cutting a
   # release. It does not block one — it is just the moment its answer is worth
   # most.

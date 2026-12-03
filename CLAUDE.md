@@ -70,9 +70,9 @@ So what the gate adds, concretely:
    an uncompiled sketch — the exact failure of a type missing from that
    list, which leaves every other gate green.
 5. The `default-features = false` consumer is covered.
-6. On its weekly cron it catches an upstream break during an idle window,
-   rather than at the next push — which, for a quiet week, is the release
-   commit itself.
+6. On its monthly cron it catches an upstream break during an idle window,
+   rather than at the next push — which, after a quiet stretch, is the
+   release commit itself.
 
 Two rules follow:
 
@@ -87,7 +87,7 @@ Two rules follow:
 `hiss-interop/` (out-of-workspace, unpublished, own lockfile) holds everything
 that links `snow`: the live interop tests, the `#[ignore]` generators behind
 the frozen P-256 corpora, and the hiss-vs-snow comparison bench. It runs on
-its own workflow (`interop.yml`: weekly cron with a fresh `cargo update`,
+its own workflow (`interop.yml`: monthly cron with a fresh `cargo update`,
 manual dispatch, push to `main`) — no gate above depends on it, and `cargo
 test` in this repo builds nothing snow-shaped. Convention: **dispatch the
 Interop workflow before cutting a release**; it is not a gate and does not

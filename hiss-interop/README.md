@@ -96,9 +96,9 @@ not try `-C target-feature=-aes` to reach hiss's portable path on a Mac: `ring`
 ## This is not a release gate
 
 Nothing here runs under hiss's `cargo test` or any gate in `CLAUDE.md`. CI runs
-it weekly, on pushes to `main`, and on `workflow_dispatch`. The scheduled run
+it monthly, on pushes to `main`, and on `workflow_dispatch`. The scheduled run
 does `cargo update` first, deliberately defeating the committed lockfile, so a
-new `snow` release is noticed within a week.
+new `snow` release is noticed within a month.
 
 **A red run here is a finding about this harness or about `snow` — not a hiss
 regression.** hiss's own conformance is pinned by frozen vectors that involve

@@ -18,10 +18,11 @@ on:
   pull_request:
   # An upstream release can break hiss without anyone touching this repo —
   # eccoxide 0.4.3 did exactly that, in a patch release. push/pull_request
-  # alone would surface that only at the next push, which for a quiet week is
-  # also the release commit. Weekly is enough to find it before then.
+  # alone would surface that only at the next push, which after a quiet
+  # stretch is also the release commit. Monthly, on the 1st: often enough to
+  # find it before then without re-running an unchanged tree every week.
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "17 6 1 * *"
   workflow_dispatch:
 
 permissions:

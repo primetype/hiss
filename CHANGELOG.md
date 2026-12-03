@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`eccoxide` moved from `>=0.4.3, <0.5` to `>=0.5.0, <0.5.1` — one release, and
+  deliberately not the latest.** Consumer-visible as a dependency requirement,
+  not as an API change: nothing in `hiss`'s public surface moves, no `eccoxide`
+  type appears in any `hiss` signature, and every wire byte is unchanged. No
+  source change was needed either — the same code builds and passes the whole
+  suite on both X25519 backends against 0.4.3, 0.5.0 and 0.5.1.
+
+  Why not 0.5.1: it replaced every field's modular inversion with a batched
+  Bernstein–Yang (safegcd) one. The source selects with masks and reads as
+  constant-time, but at opt-level 3 — cargo's default release profile — the
+  compiled `mp::safegcd::update_acc` branches on the sign of secret-derived
+  values, 48 times per inversion; seen on aarch64, x86_64 and wasm32, on rustc
+  1.96 and 1.100, and absent at opt-levels 1, 2, `s` and `z`. `hiss` would
+  reach it with the secret-derived `Z` coordinate at the end of every P-256
+  `public()`, `dh()` and ECDSA `k·G`, and with the ECDSA nonce's `k⁻¹`. The
+  first has no `hiss`-side workaround, and it is the opposite of what
+  `SECURITY.md` says about the software P-256 backend. X25519 and X448 are
+  not affected (their ladders still invert through a fixed chain), and no
+  published `hiss` ever resolved 0.5.1: every release up to 0.4.2 capped
+  `eccoxide` at `<0.5`.
+
+  Why 0.5.0 and not staying on 0.4.3: the policy for `eccoxide` is to track
+  the newest release that holds the property, and in 0.5.0 the P-256 code
+  `hiss` reaches is the same source as 0.4.3 apart from `from_coordinate`,
+  which now tests the curve equation in constant time and accepts the same
+  inputs. `SECURITY.md` names the release and the exclusion.
+
+  What the pin costs: a consumer naming `eccoxide` 0.5.1 elsewhere in their
+  graph gets a resolution failure, not a second copy, until the ceiling is
+  raised — which happens when upstream ships an inversion that *compiles*
+  branch-free.
+
+## [0.4.2] - 2026-09-03
+
 ### Fixed
 
 - **Persistent Apple Secure Enclave P-256 keys now stay in one Keychain

@@ -99,20 +99,37 @@ targets = ["aarch64-apple-darwin"]
 cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519"] }
 # Written as an explicit range, both ends deliberate.
 #
-# Lower bound — a hard API floor, and the reason this is not still `"0.4"`.
-# eccoxide 0.4.3 changed `PointAffine::decompress` from `Option` to the
-# constant-time `CtOption`, so `src/curve/p256/mod.rs` calls `.into_option()`
-# and no longer compiles against 0.4.0–0.4.2.
+# Lower bound — 0.5.0, the newest release this crate is willing to run on;
+# the policy for eccoxide is latest-only, not the widest range that still
+# compiles. (The API floor underneath is older and still worth knowing:
+# 0.4.3 changed `PointAffine::decompress` from `Option` to the constant-time
+# `CtOption`, which `src/curve/p256/mod.rs` unwraps with `.into_option()`.)
 #
-# Upper bound — the same ceiling `^0.4` already implied (`<0.5.0`), spelled
-# out rather than inferred. Note what it does *not* buy: 0.4.3 was itself a
-# breaking change shipped in a patch release, so a future 0.4.x could break
-# this crate the same way. What catches that is `scripts/downstream-build.sh`
-# (a gate — see CLAUDE.md), which resolves hiss with no lockfile the way a
-# consumer does. Narrow this to `<0.4.4` if that risk should instead be borne
-# by the requirement, at the cost of needing a hiss release before consumers
-# can pick up any eccoxide 0.4.x fix.
-eccoxide = { version = ">=0.4.3, <0.5", default-features = false, features = ["p256r1", "table", "x25519", "x448"] }
+# Upper bound — `<0.5.1`, deliberately one release short of latest. 0.5.1
+# switched every field's `inverse` from a fixed addition chain to a batched
+# Bernstein–Yang (safegcd) inversion whose sign select the optimiser turns
+# back into a branch: at opt-level 3 — cargo's default release profile —
+# `mp::safegcd::update_acc` branches on the sign of secret-derived values,
+# 48 times per inversion (seen on aarch64, x86_64 and wasm32, rustc 1.96 and
+# 1.100; absent at opt-levels 1, 2, s and z). hiss reaches it with the
+# secret-derived `Z` coordinate in every P-256 `to_affine` — so `public()`,
+# `dh()` and the ECDSA `k·G` — and with the ECDSA nonce in `k.inverse()`.
+# The first of those has no hiss-side workaround (`Point` keeps its
+# projective coordinates private), and it contradicts what SECURITY.md says
+# about the software P-256 backend. X25519 and X448 are not affected: their
+# ladders invert through `invert_or_zero`, still a fixed chain in 0.5.1.
+#
+# 0.5.0 has none of this: the P-256 code hiss reaches is the same source as
+# 0.4.3, apart from `from_coordinate`, which now tests the curve equation in
+# constant time and accepts the same inputs. Raise the ceiling once upstream
+# ships a release whose inversion compiles branch-free, and re-read the
+# compiled output — not just the source — before doing so; 0.5.1 is written
+# with masks and reads as constant-time.
+#
+# What this exact pin costs: a consumer naming eccoxide 0.5.1 elsewhere in
+# their graph gets a resolution failure rather than a second copy (both are
+# 0.5.x), until this is raised. No eccoxide type appears in hiss's API.
+eccoxide = { version = ">=0.5.0, <0.5.1", default-features = false, features = ["p256r1", "table", "x25519", "x448"] }
 hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with
 # it, so it is a required (build-time-only) dependency.

@@ -11,7 +11,7 @@
 #     Check and Downstream both trigger on pull_request.
 #
 # Deliberately NOT watched:
-#   - hiss-interop/: its weekly CI cron runs `cargo update` against its own
+#   - hiss-interop/: its monthly CI cron runs `cargo update` against its own
 #     lockfile on purpose (interop.yml) — a bot bumping the same lockfile
 #     would duplicate that with more noise and less signal.
 #   - site/: own workspace with a committed lockfile, excluded from the

@@ -2,7 +2,7 @@ name: Audit
 
 # The supply-chain gate, on a clock. This is the same `cargo deny check` that
 # runs as the `deny` job in `Check` — advisories, licenses, bans, sources,
-# configured by `deny.toml` — re-run daily against an unchanged tree.
+# configured by `deny.toml` — re-run weekly against an unchanged tree.
 #
 # Why it exists at all: `Check` runs on push, and every input to cargo-deny
 # moves without one. A RUSTSEC advisory (the RustSec database is where crate
@@ -19,15 +19,26 @@ name: Audit
 # full matrix through a run on every tick. A separate name costs exactly the
 # one job below.
 #
-# Why daily where the other crons are weekly: those re-measure hiss against a
-# slowly moving ecosystem, and a week of latency is fine. This one is the
-# security feed — a week is most of a disclosure window. The job is a single
-# metadata resolve plus an advisory-DB fetch; no compilation.
+# Why weekly where the other two crons are monthly: those re-measure hiss
+# against a slowly moving ecosystem; this one is the security feed, and it is
+# cheap — a single metadata resolve plus an advisory-DB fetch, no
+# compilation. Why not daily, as it first was: the graph a consumer inherits
+# is small (cryptoxide, eccoxide, hex, packtool, rand_core, thiserror, the
+# macro crate's syn/quote, and their few transitives), and in practice what
+# this job reports is an advisory against a dev-dependency — tokio,
+# criterion's tree — which reaches nobody who depends on hiss. A week of
+# latency on that is fine, and the push-triggered `deny` job in `Check` still
+# covers every commit.
+#
+# One thing no cadence fixes: GitHub disables every scheduled workflow in a
+# public repository after 60 days without repository activity. Coming back
+# from an idle stretch, `gh workflow list --all` and re-enable what it shows
+# as `disabled_inactivity`.
 
 on:
   schedule:
-    # Daily, offset from the Monday cron duo (17 6 / 43 6).
-    - cron: "31 5 * * *"
+    # Mondays. (The two monthly crons run on the 1st, at 17 6 / 43 6.)
+    - cron: "31 5 * * 1"
   workflow_dispatch:
 
 permissions:

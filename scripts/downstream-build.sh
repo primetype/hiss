@@ -23,7 +23,7 @@
 #     so the advertised snippets cannot silently rot.
 #   * The `default-features = false` consumer is covered (eccoxide X25519
 #     backend rather than cryptoxide).
-#   * On its weekly cron (.github/workflows/downstream.yml) it catches an
+#   * On its monthly cron (.github/workflows/downstream.yml) it catches an
 #     upstream release that breaks hiss while nobody is pushing — eccoxide
 #     0.4.3 changed `PointAffine::decompress` from `Option` to `CtOption` in
 #     a *patch* release, which `eccoxide = "0.4"` resolved to.

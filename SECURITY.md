@@ -144,7 +144,7 @@ independent standards-body vector set, because P-256 is not part of the Noise sp
 [Validated test vectors](#validated-test-vectors)). That agreement is a statement
 about generation time. It is *re-checked* live — including X25519 across
 `N` / `IK` / `XX` — by the suite in the separate `hiss-interop` crate, which runs
-weekly and on demand rather than per-commit.
+monthly, on pushes to `main` and on demand, rather than on every `cargo test`.
 
 | Pattern | Flow | Sender authentication | Confidentiality to recipient | Forward secrecy | Replay resistance | PSK |
 |---------|------|-----------------------|------------------------------|-----------------|-------------------|-----|
@@ -271,18 +271,29 @@ Honest caveats:
 
 - **This is an upstream property.** `hiss` does not implement or independently verify
   constant-time behaviour; it relies on the `eccoxide` release it depends on —
-  currently the **crates.io `eccoxide` 0.4**, whose P-256 backend carries the
-  constant-time scalar multiplication. The guarantee is therefore only as strong as
-  that upstream code.
+  currently the **crates.io `eccoxide` 0.5.0**, and only that release, whose P-256
+  backend carries the constant-time scalar multiplication. The guarantee is
+  therefore only as strong as that upstream code.
+- **`eccoxide` 0.5.1 is excluded on purpose.** It replaced the modular inversion
+  with a batched Bernstein–Yang (safegcd) one. The source selects with masks, but
+  at opt-level 3 — cargo's default release profile — the compiled code branches on
+  the sign of secret-derived values, 48 times per inversion (observed on aarch64,
+  x86_64 and wasm32). `hiss` would reach it with the secret-derived `Z` coordinate
+  at the end of every P-256 point multiplication and with the ECDSA nonce, so the
+  dependency is capped at `<0.5.1` until upstream ships a release whose inversion
+  compiles branch-free. X25519 and X448 were not affected. No published `hiss`
+  release ever resolved `eccoxide` 0.5.1.
 - **The fixed-base comb relies on `eccoxide`'s `table` feature** (enabled by default
   in this crate's `eccoxide` dependency). Without it the fixed-base multiply is still
   correct and constant-time, just not the precomputed comb — this is a performance,
   not a constant-time, difference.
 - **Scope is point multiplication.** ECDSA signing also performs a secret-scalar
-  modular inversion (`k⁻¹`) and scalar arithmetic. In `eccoxide` 0.4 the inversion
-  is a fixed addition-chain exponentiation (no secret-dependent branching by
-  construction); the residual trust is `eccoxide`'s underlying scalar field being
-  constant-time, which is **not** independently verified here.
+  modular inversion (`k⁻¹`) and scalar arithmetic, and every point multiplication
+  ends with a projective-to-affine conversion that inverts the secret-derived `Z`
+  coordinate. In `eccoxide` 0.5.0 both inversions are fixed addition-chain
+  exponentiations (no secret-dependent branching by construction); the residual
+  trust is `eccoxide`'s underlying field arithmetic being constant-time, which is
+  **not** independently verified here.
 - **Verification is intentionally variable-time.** ECDSA signature *verification*
   computes `u1·G + u2·Q` with a variable-time multiply (`mul_vartime`). Every input on
   the verify path — public key, signature, message hash — is public, so this is safe
@@ -334,7 +345,7 @@ in-tree tests:
 | RFC 4231 HMAC-SHA-512 | cases 1, 2, 3, 6 | RFC 4231 §4, pinned as hex |
 | RFC 7693 BLAKE2s digest | `"abc"` | RFC 7693 Appendix B, pinned as hex |
 | HMAC-BLAKE2s | RFC 4231 inputs 1, 2, 3, 6 | **not** standards-body vectors — none exist for HMAC-BLAKE2; cross-generated and agreed by two implementations independent of `cryptoxide` |
-| Noise interop, **X25519** | patterns `N` / `IK` / `XX` | byte-for-byte agreement with `snow`, live (unfrozen). Runs in **`hiss-interop`** — a weekly cron plus `workflow_dispatch` — **not** under `cargo test` and not a release gate |
+| Noise interop, **X25519** | patterns `N` / `IK` / `XX` | byte-for-byte agreement with `snow`, live (unfrozen). Runs in **`hiss-interop`** — a monthly cron, pushes to `main`, plus `workflow_dispatch` — **not** under `cargo test` and not a release gate |
 | Noise interop, **X25519 × AESGCM** | patterns `N` / `NN` / `XX` / `IK` / `Kpsk0` × all four hashes × both role assignments | byte-for-byte agreement with `snow`'s RustCrypto AES-GCM, live (unfrozen), four transport messages per direction so the nonce counter passes 0 in every pattern shape. Same `hiss-interop` schedule — not a release gate |
 | Noise round-trip, **X448** | pattern `XX` | hiss↔hiss self round-trip; `snow` has no `448` resolver, so no live interop is possible |
 | Negative / boundary sweeps | per-pattern, deterministic | every-byte tamper, every-prefix truncation, over-length, ciphertext bit-flip, replay, out-of-order, wrong-PSK → all rejected |
@@ -479,8 +490,10 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   *from a standards body* — nobody in this chain audited the Cacophony
   implementation.
 - **Upstream constant-time dependency.** Constant-time P-256 rests on `eccoxide`'s
-  released crates.io `0.4`; the property is only as strong as that upstream backend,
-  which `hiss` does not independently verify.
+  released crates.io `0.5.0`; the property is only as strong as that upstream backend,
+  which `hiss` does not independently verify. The requirement is pinned to that one
+  release because the next, 0.5.1, lost the property in its compiled form — see
+  [Software P-256](#software-p-256-default-backend-all-platforms).
 - **Unproven Enclave path.** The Apple Keychain seal/store/load path is not exercised
   in CI (requires codesigned binary + Secure Enclave hardware).
 

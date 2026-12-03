@@ -43,7 +43,11 @@ x25519-cryptoxide = ["hiss/x25519-cryptoxide"]
 # default-resolver-crypto`, but stay spelled out per the house rule that
 # every requirement is explicit rather than hostage to an upstream default
 # set.
-snow = { version = "0.10.0", features = ["default-resolver", "use-p256", "use-chacha20poly1305", "use-aes-gcm", "use-blake2", "use-sha2"] }
+#
+# Floor 0.10.3: 0.10.2 and 0.10.3 are security releases (GHSA-hxgq-9wwm-g797,
+# GHSA-5396-6p4r-5hxg, GHSA-wgf2-rcv2-vhhr), so nothing older is worth
+# comparing against.
+snow = { version = "0.10.3", features = ["default-resolver", "use-p256", "use-chacha20poly1305", "use-aes-gcm", "use-blake2", "use-sha2"] }
 
 criterion = { version = "0.8.2", features = ["html_reports"] }
 # `tests/snow_diag.rs` reaches for these two directly: it derives a P-256
@@ -57,7 +61,7 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 # deleted, then to 0.6.3 for the `aes_gcm` module behind `AesGcm`, and this
 # crate follows each time even though its own use — the one-shot
 # `ChaCha20Poly1305` in `tests/snow_diag.rs` — is unchanged across both.
-eccoxide = { version = ">=0.4.3, <0.5", default-features = false, features = ["p256r1", "table"] }
+eccoxide = { version = ">=0.5.0, <0.5.1", default-features = false, features = ["p256r1", "table"] }
 cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = ["chacha", "poly1305"] }
 hex = "0.4"
 rand = "0.10"

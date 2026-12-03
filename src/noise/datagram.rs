@@ -221,7 +221,7 @@ impl<Proto: Protocol> DatagramSend<Proto> {
                 return Err(HandshakeError::NonceOverflow);
             }
             // The counter about to be used decides the key epoch.
-            let target = self.cipher.nonce() / epoch.epoch_size.get();
+            let target = self.cipher.nonce() / epoch.epoch_size;
             while epoch.key_epoch < target {
                 self.cipher.rekey()?;
                 epoch.key_epoch += 1;
@@ -346,7 +346,7 @@ impl<Ci: Cipher> RecvRatchet<Ci> {
             return Err(HandshakeError::NonceOverflow);
         }
 
-        let msg_epoch = counter / self.epoch_size.get();
+        let msg_epoch = counter / self.epoch_size;
 
         // Current epoch: open under the committed key, no state change.
         if msg_epoch == self.current_epoch {
