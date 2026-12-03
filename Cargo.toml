@@ -129,7 +129,7 @@ cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = [
 # What this exact pin costs: a consumer naming eccoxide 0.5.1 elsewhere in
 # their graph gets a resolution failure rather than a second copy (both are
 # 0.5.x), until this is raised. No eccoxide type appears in hiss's API.
-eccoxide = { version = ">=0.5.0, <0.5.1", default-features = false, features = ["p256r1", "table", "x25519", "x448"] }
+eccoxide = { version = ">=0.5.0, <0.5.2", default-features = false, features = ["p256r1", "table", "x25519", "x448"] }
 hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with
 # it, so it is a required (build-time-only) dependency.
