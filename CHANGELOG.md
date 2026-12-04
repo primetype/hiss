@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **P-384 and P-521 as Noise DH curves: `hiss::noise::P384` and
+  `hiss::noise::P521`.** Their protocol-name tokens are `P384` and `P521` —
+  unofficial registry names like `P256`, not curves in the Noise
+  specification. Both are DH-only (`Curve` + `DhCurve`, no `SigningCurve`),
+  software-only through `EphemeralOnly` (the Secure Enclave is P-256-only),
+  and usable in any `noise!` suite. New modules `curve::p384` and
+  `curve::p521` hold the marker, an error enum, a public key —
+  `P384r1PublicKey` / `P521r1PublicKey`, 97 / 133 bytes of uncompressed SEC1
+  on the wire, with the 49 / 67-byte compressed form also accepted and used
+  as the `Packed` form — and a private key — `P384r1PrivateKey` /
+  `P521r1PrivateKey`, the 48 / 66-byte big-endian scalar, zeroized on drop,
+  redacted `Debug`, not `Clone`. `DHLEN` is 48 and 66: the big-endian
+  x-coordinate of the shared point, as for P-256. Both run on the same
+  crate-private layer as P-256's key agreement, over `eccoxide`'s
+  `secp384r1` and `secp521r1`; its `p384r1` and `p521r1` features are now
+  enabled, and the version requirement is unchanged.
+
+  One deliberate difference from P-256: the input to the new public keys'
+  `from_bytes` must be exactly one encoding long (uncompressed or
+  compressed); trailing bytes are rejected as `InvalidPublicKeyLength`,
+  where P-256's `from_bytes` ignores them.
+
+  Pinned by RFC 5903 §8.2 and §8.3, by the Wycheproof ECDH corpora for
+  `secp384r1` (790 vectors) and `secp521r1` (661), and by all 25 NIST CAVP
+  ECC CDH vectors for each curve, vendored under `tests/vectors/cavp/`.
+  Above the primitive there is no second source: no other Noise implementation
+  is known to speak these curves, so the handshakes are tested
+  `hiss` ↔ `hiss`, plus a small regression lock of `hiss`'s own output
+  that holds the wire format still and proves no conformance.
+
+  `hiss-macros`: `P384` and `P521` join the suite names a `# Usage`
+  walkthrough can respell, so a walkthrough over either compiles as a
+  doctest instead of degrading to a sketch.
+
 ### Changed
 
 - **P-256's key-agreement code now runs on a shared, crate-private SEC 2

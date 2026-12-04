@@ -160,7 +160,7 @@ This release targets a narrow suite matrix and a fixed set of patterns:
 | Axis    | Supported |
 |---------|-----------|
 | Patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` |
-| Curves  | NIST **P-256** (secp256r1), **X25519** (Curve25519, the Noise `25519` curve), and **X448** (the Noise `448` curve) |
+| Curves  | NIST **P-256** (secp256r1), **P-384** (secp384r1) and **P-521** (secp521r1), **X25519** (Curve25519, the Noise `25519` curve), and **X448** (the Noise `448` curve) |
 | Cipher  | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four |
 
@@ -187,13 +187,16 @@ AES-256-GCM makes the state 528 bytes on Apple Silicon and 992 on the portable p
 against `ChaChaPoly`'s 48. So reach for it when a peer requires it or you have measured
 on your hardware. For the curve,
 **use `X25519`**, as the Quickstart does, unless you need the Apple Secure Enclave, which
-speaks `P256` and nothing else, or want `X448`'s larger margin. For the hash, **use
+speaks `P256` and nothing else, or want `X448`'s larger margin. `P384` and `P521` are for
+a peer or a policy that requires a NIST curve above P-256: their names, like `P256`, are
+not in the Noise specification, no other Noise implementation is known to speak them,
+and the only handshake-level vectors for them are `hiss`'s own. For the hash, **use
 `Blake2b`** — it is what the Quickstart uses and the only one with the full
 seventeen-pattern frozen P-256 matrix; the other three are there for peers that require
 them. SHA-256, SHA-512 and BLAKE2s are covered by primitive vectors from the relevant
 standard (BLAKE2b has none in-tree), and all four by frozen **third-party**
-(`cacophony`) Noise vectors over `25519` and `448` across all seventeen patterns, plus live `snow` interop on `XX` in `hiss-interop`. With `X448`, prefer a
-512-bit hash
+(`cacophony`) Noise vectors over `25519` and `448` across all seventeen patterns, plus live `snow` interop on `XX` in `hiss-interop`. With `X448`, `P384`
+or `P521`, prefer a 512-bit hash
 (`Blake2b` or `Sha512`).
 
 ## Which pattern?
@@ -274,7 +277,7 @@ is the `alice_keys` argument in the Quickstart. Two ship with the crate:
 
 | Provider | Platforms | Where the private key lives | Curves |
 |----------|-----------|-----------------------------|--------|
-| `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | P-256, X25519, X448 (DH); Ed25519 (signing only) |
+| `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | P-256, P-384, P-521, X25519, X448 (DH); Ed25519 (signing only) |
 | `AppleSecureEnclave` | macOS, iOS | the static key inside the enclave — your process only ever holds a handle (handshake ephemerals are software `SecKey`s) | P-256 (DH); Ed25519 (software keys, signing only) |
 
 `EphemeralOnly` is the default, and what the Quickstart uses. Its name means *no built-in
@@ -355,7 +358,8 @@ CI on each commit.
 | **Interoperability with [`snow`](https://crates.io/crates/snow)** | 28 tests over P-256 and 5 over X25519, plus 40 over X25519 with `AESGCM` across all four hashes, run one side of a handshake with `hiss` and the other with `snow`, then require each side to accept the other's messages and decrypt its transport traffic — both directions for the interactive patterns (four each way under `AESGCM`), one way for the one-way seals; most of the ChaChaPoly interactive tests also require both sides to derive the same handshake hash. A one-byte disagreement between the two implementations fails the suite. These live in the separate `hiss-interop` crate and run monthly, on pushes to `main`, and on demand — **not** on every `cargo test`, and not as a release gate; what runs per-commit is the frozen vectors above. |
 | **Frozen known-answer vectors (P-256, `snow`-generated)** | 20 tests replay byte-for-byte expectations — all seventeen patterns over `BLAKE2b`, plus `N`, `IKpsk1` and `XX` over `SHA256` — with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
 | **Frozen third-party vectors (`cacophony`)** | 672 tests replay a 320-vector subset of the community `cacophony` corpus — the seventeen supported patterns plus three test-only `psk` placements (`NNpsk0`, `NNpsk2`, `XXpsk3`), in both roles, over `{25519, 448} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512}`, plus the staged `IK` and `IKpsk1` responder reads on each of the sixteen suites — checking every handshake ciphertext, every recovered payload, revealed statics, the final handshake hash, and every transport message. Neither hiss nor `snow` produced these vectors, they are the only cross-implementation check `448` has (snow's own harness skips its `448` vectors), they exercise the macro's `psk` token at every position, `psk0`–`psk3`, and their six-message shape is what pins `AESGCM`'s big-endian nonce, which first differs from a little-endian one at counter 1 — inside the handshake for the three-message patterns (msg3's `s`), otherwise at the second transport message for one-way patterns and the third for two-message interactive ones, whose senders alternate. Provenance and licence chain: `tests/vectors/cacophony/PROVENANCE.md`. |
-| **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
+| **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, 790 ECDH `secp384r1` and 661 ECDH `secp521r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
+| **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
 | **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
 | **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
@@ -393,6 +397,10 @@ provider says nothing about the Secure Enclave.
 - **Deterministic ECDSA** (RFC 6979), low-S normalized, no signing RNG.
 - **A degenerate (point-at-infinity) P-256 ECDH result is rejected** rather than returned.
 - **Private keys are zeroized on drop** — they are raw scalars sitting in your memory.
+
+P-384 and P-521 are software-only, and go through the same point validation (plus an
+exact-length check on public keys), identity rejection and private-key handling as
+P-256's key agreement.
 
 **`AppleSecureEnclave` — macOS, iOS:** its P-256 arithmetic is the platform's, so none of
 the four above are `hiss`'s to promise, and `hiss` does not verify them.

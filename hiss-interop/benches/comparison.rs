@@ -26,13 +26,15 @@
 //!
 //! Three patterns spanning the cost range — **N** (one-way, one DH), **IK**
 //! (mutual, known static), **XX** (mutual, statics exchanged in-band) — each
-//! over three DH curves: **P256**, **X25519**, **X448**.
+//! over five DH curves: **P256**, **P384**, **P521**, **X25519**, **X448**.
 //!
 //! `snow` is benchmarked alongside hiss for **P256** and **X25519**. It
 //! recognises `448` in the spec but ships **no Curve448 implementation** —
 //! its resolver returns `None`, so building a `448` handshake fails with
 //! `Init(GetDhImpl)`. X448 is therefore hiss-only: there is no snow row to
-//! compare against.
+//! compare against. **P384** and **P521** are hiss-only for a simpler
+//! reason: snow's `DHChoice` has no such variant, so the protocol name does
+//! not parse.
 //!
 //! Transport throughput is measured separately, over **both ciphers** —
 //! `ChaChaPoly` and `AESGCM`, hiss against snow — as a round trip and split
@@ -79,7 +81,7 @@ fn provider() -> EphemeralOnly<StdRng> {
 // suite as a `syn::Path`: a `$curve:ty` metavariable arrives as one opaque
 // token and will not parse there.
 //
-// Each `noise!` sits inside its own `bench_function` closure, so the three
+// Each `noise!` sits inside its own `bench_function` closure, so the five
 // curve instantiations of a pattern do not collide despite sharing a name —
 // and the name has to be the canonical pattern name regardless, since it
 // becomes the Noise protocol name.
@@ -290,6 +292,8 @@ macro_rules! bench_multi_snow {
 fn handshakes_n(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_N");
     bench_n_hiss!(g, P256, "P256");
+    bench_n_hiss!(g, P384, "P384"); // no snow P-384 or P-521 either
+    bench_n_hiss!(g, P521, "P521");
     bench_n_hiss!(g, X25519, "X25519");
     bench_n_hiss!(g, X448, "X448"); // no snow `448` to compare against
     bench_n_snow!(g, "Noise_N_P256_ChaChaPoly_BLAKE2b", "P256");
@@ -300,6 +304,8 @@ fn handshakes_n(c: &mut Criterion) {
 fn handshakes_ik(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_IK");
     bench_ik_hiss!(g, P256, "P256");
+    bench_ik_hiss!(g, P384, "P384");
+    bench_ik_hiss!(g, P521, "P521");
     bench_ik_hiss!(g, X25519, "X25519");
     bench_ik_hiss!(g, X448, "X448");
     bench_multi_snow!(
@@ -322,6 +328,8 @@ fn handshakes_ik(c: &mut Criterion) {
 fn handshakes_xx(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_XX");
     bench_xx_hiss!(g, P256, "P256");
+    bench_xx_hiss!(g, P384, "P384");
+    bench_xx_hiss!(g, P521, "P521");
     bench_xx_hiss!(g, X25519, "X25519");
     bench_xx_hiss!(g, X448, "X448");
     bench_multi_snow!(

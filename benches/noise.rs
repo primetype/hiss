@@ -21,7 +21,7 @@
 //!
 //! Three patterns spanning the cost range — **N** (one-way, one DH), **IK**
 //! (mutual, known static), **XX** (mutual, statics exchanged in-band) — each
-//! over three DH curves: **P256**, **X25519**, **X448**.
+//! over five DH curves: **P256**, **P384**, **P521**, **X25519**, **X448**.
 //!
 //! Numbers are not comparable across the point where the streaming I/O driver
 //! was removed: the `noise!` handshakes below return each message as a
@@ -53,7 +53,7 @@ fn provider() -> EphemeralOnly<StdRng> {
 // suite as a `syn::Path`: a `$curve:ty` metavariable arrives as one opaque
 // token and will not parse there.
 //
-// Each `noise!` sits inside its own `bench_function` closure, so the three
+// Each `noise!` sits inside its own `bench_function` closure, so the five
 // curve instantiations of a pattern do not collide despite sharing a name —
 // and the name has to be the canonical pattern name regardless, since it
 // becomes the Noise protocol name.
@@ -164,6 +164,8 @@ macro_rules! bench_xx_hiss {
 fn handshakes_n(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_N");
     bench_n_hiss!(g, P256, "P256");
+    bench_n_hiss!(g, P384, "P384");
+    bench_n_hiss!(g, P521, "P521");
     bench_n_hiss!(g, X25519, "X25519");
     bench_n_hiss!(g, X448, "X448");
     g.finish();
@@ -172,6 +174,8 @@ fn handshakes_n(c: &mut Criterion) {
 fn handshakes_ik(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_IK");
     bench_ik_hiss!(g, P256, "P256");
+    bench_ik_hiss!(g, P384, "P384");
+    bench_ik_hiss!(g, P521, "P521");
     bench_ik_hiss!(g, X25519, "X25519");
     bench_ik_hiss!(g, X448, "X448");
     g.finish();
@@ -180,6 +184,8 @@ fn handshakes_ik(c: &mut Criterion) {
 fn handshakes_xx(c: &mut Criterion) {
     let mut g = c.benchmark_group("handshake_XX");
     bench_xx_hiss!(g, P256, "P256");
+    bench_xx_hiss!(g, P384, "P384");
+    bench_xx_hiss!(g, P521, "P521");
     bench_xx_hiss!(g, X25519, "X25519");
     bench_xx_hiss!(g, X448, "X448");
     g.finish();

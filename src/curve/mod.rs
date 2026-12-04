@@ -34,9 +34,19 @@
 //! [`p256::P256Signature`] types, and their DH results are compatible —
 //! the raw 32-byte x-coordinate of the shared point, as the Noise spec
 //! requires (no KDF).
+//!
+//! # P-384 and P-521
+//!
+//! [`p384`] and [`p521`] are DH-only NIST curves (Noise names `P384` and
+//! `P521`, unofficial like `P256`) with a software backend only. They share
+//! P-256's SEC1 encodings, its point validation and its DH output (the
+//! big-endian x-coordinate), at 48 and 66 bytes; unlike P-256, their public
+//! keys' `from_bytes` also rejects trailing bytes.
 
 pub mod ed25519;
 pub mod p256;
+pub mod p384;
+pub mod p521;
 mod sec2;
 pub mod x25519;
 pub mod x448;
@@ -100,8 +110,8 @@ pub trait SigningCurve: Curve {
 ///
 /// Holds the raw `DHLEN`-byte output of the curve's DH function, as
 /// required by the Noise protocol specification: `N = 32` for the 32-byte
-/// curves (P-256's shared-point x-coordinate, X25519) and `N = 56` for
-/// X448. The bytes are zeroed on drop.
+/// curves (P-256's shared-point x-coordinate, X25519), `N = 48` for P-384,
+/// `N = 56` for X448 and `N = 66` for P-521. The bytes are zeroed on drop.
 pub struct SharedSecret<const N: usize>([u8; N]);
 
 impl<const N: usize> SharedSecret<N> {

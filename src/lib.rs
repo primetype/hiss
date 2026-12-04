@@ -221,8 +221,11 @@
 //! the curve, reach for [`X25519`](noise::X25519) — what the Quickstart
 //! uses — unless you need the Apple Secure Enclave, which speaks
 //! [`P256`](noise::P256) and nothing else, or want [`X448`](noise::X448)'s
-//! larger margin. All four of the Noise specification's official hashes
-//! ship: [`Blake2b`](noise::Blake2b) and [`Sha512`](noise::Sha512) at
+//! larger margin. [`P384`](noise::P384) and [`P521`](noise::P521) are for a
+//! peer or a policy that requires a NIST curve above P-256; like `P256` they
+//! are not in the Noise specification, and no other Noise implementation
+//! is known to speak them. All four of the Noise specification's official
+//! hashes ship: [`Blake2b`](noise::Blake2b) and [`Sha512`](noise::Sha512) at
 //! HASHLEN 64, [`Sha256`](noise::Sha256) and [`Blake2s`](noise::Blake2s)
 //! at HASHLEN 32. **Use `Blake2b`** — it is what the Quickstart, the
 //! examples and the crate's own sealed-message helper use, and the only
@@ -232,7 +235,8 @@
 //! third-party (`cacophony`)
 //! known-answer vectors over `25519` and `448` across all seventeen patterns.
 //! If you use `X448`, prefer a 512-bit hash with it (`Blake2b` or
-//! `Sha512`), per the specification's §13 guidance.
+//! `Sha512`), per the specification's §13 guidance; `hiss` recommends the
+//! same for `P384` and `P521`.
 //!
 //! Seventeen patterns are provided as markers in
 //! [`noise::pattern`] — **all fifteen** of Noise's fundamental patterns plus
@@ -250,7 +254,7 @@
 //! [`IN`](noise::pattern::IN) transmits the **initiator's static key in the
 //! clear**, in msg1 before any DH — the only pattern that ships here where a
 //! passive observer learns the initiator's identity outright. In Noise's own
-//! naming the two curves above
+//! naming [`X25519`](noise::X25519) and [`X448`](noise::X448)
 //! are `25519` and `448`; Ed25519 is reserved for identity and signing
 //! rather than the handshake — it does not implement
 //! [`DhCurve`](curve::DhCurve) at all, so naming it as a suite's curve is
@@ -332,9 +336,9 @@
 //! # Modules
 //!
 //! * **[`curve`]** — Elliptic-curve math and key/handle types: ECDH on
-//!   NIST P-256 (secp256r1), X25519 and X448, signing on P-256 (ECDSA)
-//!   and Ed25519, plus the [`Curve`](curve::Curve) trait tying them to the
-//!   type-level protocol.
+//!   NIST P-256 (secp256r1), P-384, P-521, X25519 and X448, signing on
+//!   P-256 (ECDSA) and Ed25519, plus the [`Curve`](curve::Curve) trait
+//!   tying them to the type-level protocol.
 //!
 //! * **[`provider`]** — the backends that *perform* a curve's
 //!   operations: [`EphemeralOnly`](provider::EphemeralOnly) (pure

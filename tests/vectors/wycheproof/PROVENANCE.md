@@ -14,10 +14,26 @@ vendored so the test suite is hermetic and offline-reproducible.
 |------|---------------|-------|
 | `ecdsa_secp256r1_sha256_test.json` | `testvectors_v1/ecdsa_secp256r1_sha256_test.json` | 484 (DER/ASN.1-encoded signatures) |
 | `ecdh_secp256r1_ecpoint_test.json` | `testvectors_v1/ecdh_secp256r1_ecpoint_test.json` | 355 (raw SEC1 EC-point public keys) |
+| `ecdh_secp384r1_ecpoint_test.json` | `testvectors_v1/ecdh_secp384r1_ecpoint_test.json` | 790 (771 `valid`, 18 `invalid`, 1 `acceptable`) |
+| `ecdh_secp521r1_ecpoint_test.json` | `testvectors_v1/ecdh_secp521r1_ecpoint_test.json` | 661 (632 `valid`, 28 `invalid`, 1 `acceptable`) |
 | `aes_gcm_test.json` | `testvectors_v1/aes_gcm_test.json` | 316 in the file (229 `valid`, 87 `invalid`); **66 run** — see below |
 
-All three files are at the **same** pinned commit. To refresh, re-fetch the same
+All five files are at the **same** pinned commit. To refresh, re-fetch the same
 paths at a newer commit and update the pin above.
+
+## ECDH over P-384 and P-521
+
+`ecdh_secp384r1_ecpoint_test.json` (sha256
+`ffa7835fe1de359dff762c8f1272b98acebd5578e2f855d969051ff956c6dca3`, 549,253
+bytes) and `ecdh_secp521r1_ecpoint_test.json` (sha256
+`87aba8739c96de2bde8c75b60ffea09d0493192c4d9543d1d969e5e998931f35`, 553,688
+bytes) run in full as `src/curve/p384/wycheproof.rs` and
+`src/curve/p521/wycheproof.rs`. Every `valid` vector must agree on the
+published secret and every `invalid` one must be rejected. Each file has one
+`acceptable` vector — tcId 2, a compressed public key — and both tests
+decide it explicitly: `from_bytes` accepts the compressed form, so the
+agreement must match. A refreshed file with any other `acceptable` vector
+fails until that vector is decided too.
 
 ## AES-GCM: the applicable subset
 

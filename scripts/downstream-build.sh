@@ -157,17 +157,19 @@ main_rs="$work/main.rs"
 #             X448 / AesGcm / Sha256
 #   K       — one-way: a role that only writes, a role that only reads, and
 #             a local static in both constructors (the fallible arm).
-#             X25519 / ChaChaPoly / Blake2s
+#             P384 / ChaChaPoly / Blake2s
 #   IK      — the staged walkthrough with a declared payload: intro returns
 #             the claimed static, `complete()` returns the payload.
-#             X25519 / ChaChaPoly / Sha512
+#             P521 / ChaChaPoly / Sha512
 #
 # The suites are spread deliberately: between them the five arms spell
-# **every** type in `hiss-macros`' `HISS_SUITE_TYPES` — three curves, two
-# ciphers, four hashes. The sketch-degrade guard below only fires for a type
-# some arm actually writes, so this is what makes it total rather than
-# per-suite. Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm
-# spells is guarded by nothing.
+# **every** type in `hiss-macros`' `HISS_SUITE_TYPES` — five curves, two
+# ciphers, four hashes. `X25519` and `Blake2b` are spelled only by the
+# README's `XX`, so a quickstart that changes suite must hand them to an arm
+# below. The sketch-degrade guard below only fires for a type some arm
+# actually writes, so this is what makes it total rather than per-suite.
+# Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm spells is
+# guarded by nothing.
 lib_rs="$work/lib.rs"
 {
     cat "$blocks/block1"
@@ -175,7 +177,7 @@ lib_rs="$work/lib.rs"
 
 /// Patterns picked to reach every arm of the walkthrough `noise!` emits.
 pub mod arms {
-    use hiss::noise::{AesGcm, Blake2s, ChaChaPoly, P256, Sha256, Sha512, X25519, X448};
+    use hiss::noise::{AesGcm, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha512, X448};
 
     hiss::noise! {
         /// Pre-messages, a per-peer PSK lookup, and declared payloads.
@@ -199,7 +201,7 @@ pub mod arms {
 
     hiss::noise! {
         /// One-way, with both statics known in advance.
-        pub K<X25519, ChaChaPoly, Blake2s> {
+        pub K<P384, ChaChaPoly, Blake2s> {
             -> s
             <- s
             ...
@@ -210,7 +212,7 @@ pub mod arms {
     hiss::noise! {
         /// Msg1 ends `…, s, ss` with a declared payload: the staged
         /// walkthrough, payload returned at `complete()`.
-        pub IK<X25519, ChaChaPoly, Sha512> {
+        pub IK<P521, ChaChaPoly, Sha512> {
             <- s
             ...
             -> e, es, s, ss [12]

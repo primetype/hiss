@@ -9,3 +9,17 @@ fn p256_private_key_debug_is_redacted() {
     let shown = format!("{key:?}");
     assert_eq!(shown, "P256r1PrivateKey(..)");
 }
+
+#[test]
+fn p384_private_key_debug_is_redacted() {
+    let key = hiss::curve::p384::P384r1PrivateKey::from_bytes([0x11; 48]).unwrap();
+    assert_eq!(format!("{key:?}"), "P384r1PrivateKey(..)");
+}
+
+#[test]
+fn p521_private_key_debug_is_redacted() {
+    let mut bytes = [0x11; 66];
+    bytes[0] = 0x01;
+    let key = hiss::curve::p521::P521r1PrivateKey::from_bytes(bytes).unwrap();
+    assert_eq!(format!("{key:?}"), "P521r1PrivateKey(..)");
+}

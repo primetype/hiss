@@ -4,11 +4,12 @@
 //!
 //! Crate-private by construction: the module is private to `crate::curve`
 //! and no item is more visible than `pub(super)`, so nothing here can reach
-//! the public API or its documentation. Each public curve module (today only
-//! `p256`) keeps its own concrete types, error enum and docs; its private
-//! key holds a [`PrivateScalar`], which owns the secret-handling hygiene
-//! (wipe on drop, wiped decode, in-place generation, shared secret built in
-//! the return value), and its public key delegates to the SEC1 functions.
+//! the public API or its documentation. Each public curve module (`p256`,
+//! `p384` and `p521`) keeps its own concrete types, error enum and docs;
+//! its private key holds a [`PrivateScalar`], which owns the
+//! secret-handling hygiene (wipe on drop, wiped decode, in-place
+//! generation, shared secret built in the return value), and its public
+//! key delegates to the SEC1 functions.
 //!
 //! eccoxide's own traits do not cover byte encoding, affine conversion or
 //! point construction, and its `CtOption` cannot be named downstream, so the
@@ -150,6 +151,18 @@ sec2_curve!(
     /// secp256r1 (NIST P-256).
     Secp256r1,
     p256r1
+);
+
+sec2_curve!(
+    /// secp384r1 (NIST P-384).
+    Secp384r1,
+    p384r1
+);
+
+sec2_curve!(
+    /// secp521r1 (NIST P-521).
+    Secp521r1,
+    p521r1
 );
 
 /// The mask that clears the bits of a big-endian scalar's top byte above
@@ -391,6 +404,30 @@ pub(super) fn decode_sec1<C: Sec2Curve>(bytes: &[u8]) -> Result<C::Point, Sec1Er
     Ok(C::point_from_affine(pa))
 }
 
+/// The length a SEC1 encoding with this prefix has on `C`, or `None` for a
+/// prefix that is not `0x02`, `0x03` or `0x04`.
+fn sec1_len<C: Sec2Curve>(prefix: u8) -> Option<usize> {
+    match prefix {
+        0x04 => Some(1 + 2 * C::FE_SIZE),
+        0x02 | 0x03 => Some(1 + C::FE_SIZE),
+        _ => None,
+    }
+}
+
+/// [`decode_sec1`], but the input must be exactly one encoding long: a
+/// buffer longer than its prefix implies is
+/// [`InvalidPublicKeyLength`](Sec1Error::InvalidPublicKeyLength), checked
+/// before anything is decoded. The curves added after P-256 use this; P-256
+/// keeps [`decode_sec1`]'s leniency, which its public `from_bytes` documents.
+pub(super) fn decode_sec1_exact<C: Sec2Curve>(bytes: &[u8]) -> Result<C::Point, Sec1Error> {
+    if let Some(len) = bytes.first().and_then(|&prefix| sec1_len::<C>(prefix))
+        && bytes.len() > len
+    {
+        return Err(Sec1Error::InvalidPublicKeyLength);
+    }
+    decode_sec1::<C>(bytes)
+}
+
 /// Recover the point with x-coordinate `x` and the requested y parity.
 ///
 /// The root is decided from the parity of the canonical big-endian y bytes,
@@ -457,9 +494,9 @@ where
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use eccoxide::curve::sec2::p256r1;
+    use eccoxide::curve::sec2::{p256r1, p384r1, p521r1};
 
     /// A [`Sec2Curve`] that forwards to `C`, but with its order's bit
     /// length replaced by `BITS` (changing only the top-byte mask) and,
@@ -525,8 +562,9 @@ mod tests {
     type FlippedRoot = Patched<Secp256r1, 256, true>;
     type SevenBitTop = Patched<Secp256r1, 255, false>;
 
-    /// Replays fixed blocks; counts bytes served.
-    struct Script(Vec<u8>, usize);
+    /// Replays fixed blocks; counts bytes served. Shared with the curve
+    /// modules' generation tests.
+    pub(in crate::curve) struct Script(pub(in crate::curve) Vec<u8>, pub(in crate::curve) usize);
     impl rand_core::TryRng for Script {
         type Error = core::convert::Infallible;
         fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
@@ -544,11 +582,213 @@ mod tests {
     }
     impl rand_core::TryCryptoRng for Script {}
 
+    /// Drop `value` in place and assert that every byte of its storage is
+    /// zero afterwards.
+    ///
+    /// Pins the wipe-on-drop **contract** of a private-key type (reading
+    /// the storage back keeps even an elidable store alive; what makes the
+    /// wipe survive optimisation is `zeroize_array`'s volatile loop).
+    ///
+    /// # Safety
+    ///
+    /// `T` must have no padding and no pointer to elsewhere: its bytes are
+    /// read before and after the drop. Every private-key type here is a
+    /// [`PrivateScalar`], a `[u8; S]` plus a zero-sized marker.
+    pub(in crate::curve) unsafe fn expect_wiped_on_drop<T>(value: T) {
+        use core::mem::MaybeUninit;
+
+        /// # Safety
+        ///
+        /// `p` must be valid for reads of `n` initialised bytes.
+        unsafe fn count_nonzero(p: *mut u8, n: usize) -> usize {
+            // SAFETY: the caller guarantees `n` readable initialised bytes
+            // from `p`. Volatile so the reads are not folded against the
+            // destructor's stores.
+            (0..n)
+                .filter(|&i| unsafe { p.add(i).read_volatile() } != 0)
+                .count()
+        }
+
+        let n = size_of::<T>();
+        let mut slot = MaybeUninit::new(value);
+        // SAFETY: `slot` holds an initialised `T` with no padding (caller).
+        let before = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>(), n) };
+        assert!(before > 0, "the probe must see the live key first");
+        // SAFETY: initialised above and dropped exactly once, here.
+        unsafe { slot.assume_init_drop() };
+        // SAFETY: still our storage; `MaybeUninit` permits any contents.
+        let after = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>(), n) };
+        assert_eq!(after, 0, "the key bytes must be wiped on drop");
+    }
+
     #[test]
     fn secp256r1_sizes() {
         assert_eq!(Secp256r1::ORDER_BITS, 256);
         assert_eq!(Secp256r1::SCALAR_SIZE, 32);
         assert_eq!(Secp256r1::FE_SIZE, 32);
+    }
+
+    #[test]
+    fn secp384r1_and_secp521r1_sizes() {
+        assert_eq!(
+            (
+                Secp384r1::ORDER_BITS,
+                Secp384r1::SCALAR_SIZE,
+                Secp384r1::FE_SIZE
+            ),
+            (384, 48, 48)
+        );
+        assert_eq!(
+            (
+                Secp521r1::ORDER_BITS,
+                Secp521r1::SCALAR_SIZE,
+                Secp521r1::FE_SIZE
+            ),
+            (521, 66, 66)
+        );
+        assert_eq!(top_byte_mask(Secp384r1::ORDER_BITS), 0xff);
+        assert_eq!(top_byte_mask(Secp521r1::ORDER_BITS), 0x01);
+    }
+
+    #[test]
+    fn private_scalar_wiped_on_drop() {
+        let mut d = [0u8; 66];
+        d[65] = 7;
+        // SAFETY: a `PrivateScalar` is a `[u8; S]` plus a ZST.
+        unsafe {
+            expect_wiped_on_drop(PrivateScalar::<Secp256r1, 32>::from_bytes([0x11; 32]).unwrap());
+            expect_wiped_on_drop(PrivateScalar::<Secp384r1, 48>::from_bytes([0x11; 48]).unwrap());
+            expect_wiped_on_drop(PrivateScalar::<Secp521r1, 66>::from_bytes(d).unwrap());
+        }
+    }
+
+    /// On secp521r1 the mask is real: a candidate whose first byte is
+    /// `0xfe` is cut to `0x00` (< n) and taken on the first draw, where an
+    /// unmasked range check would reject it.
+    #[test]
+    fn secp521r1_generate_masks_to_the_order_bit_length() {
+        let mut block = [0x11; 66];
+        block[0] = 0xfe;
+        let mut rng = Script(block.to_vec(), 0);
+        let k = PrivateScalar::<Secp521r1, 66>::generate(&mut rng).unwrap();
+        let mut want = [0x11; 66];
+        want[0] = 0x00;
+        assert_eq!((k.as_bytes(), rng.1), (&want, 66));
+        assert!(PrivateScalar::<Secp521r1, 66>::from_bytes(block).is_none());
+        // The mask is never applied to imported bytes.
+        assert!(PrivateScalar::<Secp521r1, 66>::from_bytes([0xff; 66]).is_none());
+    }
+
+    /// The masked P-521 top byte leaves the RNG budget untouched: a run of
+    /// keys from a seeded RNG takes exactly one draw each.
+    #[test]
+    fn secp521r1_generate_takes_one_draw_per_key() {
+        use rand::SeedableRng;
+        struct Count(rand::rngs::StdRng, usize);
+        impl rand_core::TryRng for Count {
+            type Error = core::convert::Infallible;
+            fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+                unreachable!()
+            }
+            fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+                unreachable!()
+            }
+            fn try_fill_bytes(&mut self, d: &mut [u8]) -> Result<(), Self::Error> {
+                self.1 += 1;
+                rand_core::Rng::fill_bytes(&mut self.0, d);
+                Ok(())
+            }
+        }
+        impl rand_core::TryCryptoRng for Count {}
+
+        let mut rng = Count(rand::rngs::StdRng::seed_from_u64(1), 0);
+        for _ in 0..500 {
+            let k = PrivateScalar::<Secp521r1, 66>::generate(&mut rng).unwrap();
+            assert!(k.as_bytes()[0] <= 1);
+        }
+        assert_eq!(rng.1, 500);
+    }
+
+    /// `decode_sec1_exact` refuses what `decode_sec1` tolerates — bytes past
+    /// the encoding — and agrees with it on everything else.
+    #[test]
+    fn exact_decode_rejects_only_trailing_bytes() {
+        let s = scalar_of::<Secp384r1>(&[0x11; 48]).unwrap();
+        let pk: [u8; 97] = public_key::<Secp384r1, 97>(&s);
+        let c: [u8; 49] = compressed::<Secp384r1, 49>(&pk);
+        for enc in [&pk[..], &c[..]] {
+            assert!(decode_sec1_exact::<Secp384r1>(enc).is_ok());
+            let long = [enc, &[0u8][..]].concat();
+            assert!(decode_sec1::<Secp384r1>(&long).is_ok());
+            assert_eq!(
+                decode_sec1_exact::<Secp384r1>(&long).err(),
+                Some(Sec1Error::InvalidPublicKeyLength)
+            );
+            assert_eq!(
+                decode_sec1_exact::<Secp384r1>(&enc[..enc.len() - 1]).err(),
+                Some(Sec1Error::InvalidPublicKeyLength)
+            );
+        }
+        assert_eq!(
+            decode_sec1_exact::<Secp384r1>(&[]).err(),
+            Some(Sec1Error::InvalidPublicKeyLength)
+        );
+        assert_eq!(
+            decode_sec1_exact::<Secp384r1>(&[0x05; 120]).err(),
+            Some(Sec1Error::UnknownPrefix(0x05))
+        );
+    }
+
+    /// Decode `0x02 ‖ x` and `0x03 ‖ x` for each fixed x-coordinate: both
+    /// prefixes decode, to a valid point whose y has the prefix's parity,
+    /// the two points differ only in y, and compressing each gives its
+    /// prefix back.
+    fn decode_follows_prefix<C: Sec2Curve, const PK: usize, const CB: usize>(xs: &[&str]) {
+        for x_hex in xs {
+            let x = hex::decode(x_hex).unwrap();
+            let mut ys = Vec::new();
+            for prefix in [0x02u8, 0x03] {
+                let c = [&[prefix][..], &x].concat();
+                let u = point_to_bytes::<C, PK>(decode_sec1::<C>(&c).unwrap());
+                assert_eq!(u[PK - 1] & 1, prefix & 1, "{x_hex} prefix={prefix:#04x}");
+                assert_eq!(&u[1..CB], &x[..], "{x_hex}");
+                assert!(decode_sec1::<C>(&u).is_ok(), "{x_hex} prefix={prefix:#04x}");
+                assert_eq!(&compressed::<C, CB>(&u)[..], &c[..], "{x_hex}");
+                ys.push(u[CB..].to_vec());
+            }
+            assert_ne!(ys[0], ys[1], "{x_hex}");
+        }
+    }
+
+    /// Fixed points of each stamped curve, given by x-coordinate and
+    /// checked under both prefixes (see `decode_follows_prefix`).
+    #[test]
+    fn compressed_decode_follows_prefix_parity() {
+        decode_follows_prefix::<Secp256r1, 65, 33>(&[
+            "b3c644e9c852bc25df0ad1f6ab3e52006f9fa8ca294808a316a323d522015074",
+            "9ba645e8073d1cb110b0922823f3eb7bdf84af12c5704d7c67ff901be7e3ebb9",
+            "7776bf9367483ce4032a52e82ea13834307733ba748ddfc1ae0a0f736071fea7",
+        ]);
+        decode_follows_prefix::<Secp384r1, 97, 49>(&[
+            "c9904674669972fbbfcee19e40194238c4b31f75b9cb04a6052b3375fa04462052a508d90b893aa02090fb0308c55783",
+            "c3d17014d9be9701624205d45b7737cdd50722172cae7c94366e8927312ad3bd85a8c096c4f3fc00b2b1f9a02986f389",
+            "66abe5298477a654beb8429e22f919cfa08065b46f71bf1b30413c79fed9386a75f44dff028a88bea505ac966f59ccba",
+        ]);
+        decode_follows_prefix::<Secp521r1, 133, 67>(&[
+            "0031a9033e75eb33bd6568e9650fa8c16bd06abcf2104b096f3170009448a28dd840a31cd9237549191811a03797fa9328161fb390141b309c9b0c0fbb1045a0f915",
+            "01ffd8039dc64fe6497ece809915d331305b319b4c0e3e4082a802fac04a1b7fee5817f10ac2d9aa339f4e38bd7400eadf0732f8849d50046864e77fd8040c523fe5",
+            "0062dd73f2b3872c18431bda570c5cd8acaa7cd9cb343b77410fa9406f966e3cc0e3b67657511ea6f3f1ad0ecee980657d29d082ff2d728630e5ee6217997d9237fd",
+        ]);
+    }
+
+    #[test]
+    fn shared_secret_rejects_identity_on_every_curve() {
+        let s = scalar_of::<Secp384r1>(&[0x11; 48]).unwrap();
+        assert!(shared_secret::<Secp384r1, (), 48>(&s, &p384r1::Point::INFINITY, || ()).is_err());
+        let mut d = [0x11; 66];
+        d[0] = 0x01;
+        let s = scalar_of::<Secp521r1>(&d).unwrap();
+        assert!(shared_secret::<Secp521r1, (), 66>(&s, &p521r1::Point::INFINITY, || ()).is_err());
     }
 
     #[test]
@@ -585,27 +825,41 @@ mod tests {
         assert_eq!(rng.1, 32 * MAX_SCALAR_RETRIES);
     }
 
-    #[test]
-    fn root_follows_encoded_parity() {
+    /// For `k·G`, `k` in 1..=64: each compressed prefix decodes to the
+    /// root of that parity, both on `C` and on `F` (the same curve with a
+    /// `decompress` that returns the other root).
+    fn root_follows_parity_on<
+        C: Sec2Curve,
+        F: Sec2Curve,
+        const S: usize,
+        const PK: usize,
+        const CB: usize,
+    >() {
         for k in 1u8..=64 {
-            let mut d = [0u8; 32];
-            d[31] = k;
-            let s = scalar_of::<Secp256r1>(&d).unwrap();
-            let pk: [u8; 65] = public_key::<Secp256r1, 65>(&s);
+            let mut d = [0u8; S];
+            d[S - 1] = k;
+            let s = scalar_of::<C>(&d).unwrap();
+            let pk: [u8; PK] = public_key::<C, PK>(&s);
             for prefix in [0x02u8, 0x03] {
-                let mut c = [0u8; 33];
+                let mut c = [0u8; CB];
                 c[0] = prefix;
-                c[1..].copy_from_slice(&pk[1..33]);
-                let honest = point_to_bytes::<Secp256r1, 65>(decode_sec1::<Secp256r1>(&c).unwrap());
-                let flipped =
-                    point_to_bytes::<FlippedRoot, 65>(decode_sec1::<FlippedRoot>(&c).unwrap());
+                c[1..].copy_from_slice(&pk[1..CB]);
+                let honest = point_to_bytes::<C, PK>(decode_sec1::<C>(&c).unwrap());
+                let flipped = point_to_bytes::<F, PK>(decode_sec1::<F>(&c).unwrap());
                 assert_eq!(honest, flipped, "k={k} prefix={prefix:#04x}");
-                assert_eq!(honest[64] & 1, prefix & 1, "parity follows the prefix");
-                if prefix & 1 == pk[64] & 1 {
+                assert_eq!(honest[PK - 1] & 1, prefix & 1, "parity follows the prefix");
+                if prefix & 1 == pk[PK - 1] & 1 {
                     assert_eq!(honest, pk);
                 }
             }
         }
+    }
+
+    #[test]
+    fn root_follows_encoded_parity() {
+        root_follows_parity_on::<Secp256r1, FlippedRoot, 32, 65, 33>();
+        root_follows_parity_on::<Secp384r1, Patched<Secp384r1, 384, true>, 48, 97, 49>();
+        root_follows_parity_on::<Secp521r1, Patched<Secp521r1, 521, true>, 66, 133, 67>();
     }
 
     #[test]

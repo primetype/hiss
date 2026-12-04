@@ -1699,6 +1699,8 @@ const HISS_SUITE_TYPES: &[&str] = &[
     "Blake2s",
     "ChaChaPoly",
     "P256",
+    "P384",
+    "P521",
     "Sha256",
     "Sha512",
     "X25519",

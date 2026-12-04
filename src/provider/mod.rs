@@ -48,6 +48,11 @@
 //! * Private keys are zeroised on drop — they are raw scalars held in process
 //!   memory, which is exactly why it matters here and not on the enclave.
 //!
+//! P-384 and P-521 (software only, over `eccoxide`'s `secp384r1` and
+//! `secp521r1`) share P-256's point validation (plus an exact-length check on
+//! public keys), identity rejection and private-key handling. The first bullet
+//! above is about P-256 only.
+//!
 //! **`AppleSecureEnclave` — macOS, iOS.** Its P-256 arithmetic is the
 //! platform's, so none of the four above are `hiss`'s to promise, and `hiss`
 //! does not verify them.
@@ -75,6 +80,8 @@ use crate::curve::ed25519::{
     Ed25519, Ed25519PublicKey, Ed25519Signature, SoftwareEd25519PrivateKey,
 };
 use crate::curve::p256::{P256, P256Signature, P256r1PrivateKey, P256r1PublicKey};
+use crate::curve::p384::{P384, P384r1PrivateKey, P384r1PublicKey};
+use crate::curve::p521::{P521, P521r1PrivateKey, P521r1PublicKey};
 use crate::curve::x448::{SoftwareX448PrivateKey, X448, X448PublicKey};
 use crate::curve::x25519::{SoftwareX25519PrivateKey, X25519, X25519PublicKey};
 use crate::curve::{Curve, DhCurve, SigningCurve};
@@ -252,10 +259,10 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
 /// **nothing** (zeroized on drop).
 ///
 /// Implemented per capability, not per curve: key generation and DH for
-/// P-256 (`eccoxide`), X25519 and X448; signing for P-256 and Ed25519
-/// (`cryptoxide`) — Ed25519 is signing-only, and P-256 is the one curve
-/// with the whole family. Works on every platform (including WASM); all
-/// operations resolve immediately — no hardware, no prompts.
+/// P-256, P-384 and P-521 (`eccoxide`), X25519 and X448; signing for P-256
+/// and Ed25519 (`cryptoxide`) — Ed25519 is signing-only, and P-256 is the
+/// one curve with the whole family. Works on every platform (including
+/// WASM); all operations resolve immediately — no hardware, no prompts.
 ///
 /// "Ephemeral-only" means *no built-in persistence*, not "no static
 /// keys": it still **generates long-term (static) keys in software** for a
@@ -339,6 +346,104 @@ impl<R: CryptoRng + Send + Sync> SigningProviderAsync<P256> for EphemeralOnly<R>
         message: &[u8],
     ) -> Result<P256Signature, Self::Error> {
         key.sign(message)
+    }
+}
+
+// P-384 (eccoxide, software) — DH-only, no signing -----------------
+
+impl<R: CryptoRng> CryptoKeyProvider<P384> for EphemeralOnly<R> {
+    type Error = crate::curve::p384::Error;
+    type PrivateKey = P384r1PrivateKey;
+
+    fn public_key(&self, key: &Self::PrivateKey) -> Result<P384r1PublicKey, Self::Error> {
+        Ok(key.public())
+    }
+
+    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P384r1PrivateKey::generate(&mut self.rng)
+    }
+
+    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P384r1PrivateKey::generate(&mut self.rng)
+    }
+}
+
+impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<P384> for EphemeralOnly<R> {
+    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P384r1PrivateKey::generate(&mut self.rng)
+    }
+
+    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P384r1PrivateKey::generate(&mut self.rng)
+    }
+}
+
+impl<R: CryptoRng> DhProvider<P384> for EphemeralOnly<R> {
+    fn dh(
+        &self,
+        key: &Self::PrivateKey,
+        peer: &P384r1PublicKey,
+    ) -> Result<SharedSecret<48>, Self::Error> {
+        key.dh(peer)
+    }
+}
+
+impl<R: CryptoRng + Send + Sync> DhProviderAsync<P384> for EphemeralOnly<R> {
+    async fn dh_async(
+        &self,
+        key: &Self::PrivateKey,
+        peer: &P384r1PublicKey,
+    ) -> Result<SharedSecret<48>, Self::Error> {
+        key.dh(peer)
+    }
+}
+
+// P-521 (eccoxide, software) — DH-only, no signing -----------------
+
+impl<R: CryptoRng> CryptoKeyProvider<P521> for EphemeralOnly<R> {
+    type Error = crate::curve::p521::Error;
+    type PrivateKey = P521r1PrivateKey;
+
+    fn public_key(&self, key: &Self::PrivateKey) -> Result<P521r1PublicKey, Self::Error> {
+        Ok(key.public())
+    }
+
+    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P521r1PrivateKey::generate(&mut self.rng)
+    }
+
+    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P521r1PrivateKey::generate(&mut self.rng)
+    }
+}
+
+impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<P521> for EphemeralOnly<R> {
+    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P521r1PrivateKey::generate(&mut self.rng)
+    }
+
+    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+        P521r1PrivateKey::generate(&mut self.rng)
+    }
+}
+
+impl<R: CryptoRng> DhProvider<P521> for EphemeralOnly<R> {
+    fn dh(
+        &self,
+        key: &Self::PrivateKey,
+        peer: &P521r1PublicKey,
+    ) -> Result<SharedSecret<66>, Self::Error> {
+        key.dh(peer)
+    }
+}
+
+impl<R: CryptoRng + Send + Sync> DhProviderAsync<P521> for EphemeralOnly<R> {
+    async fn dh_async(
+        &self,
+        key: &Self::PrivateKey,
+        peer: &P521r1PublicKey,
+    ) -> Result<SharedSecret<66>, Self::Error> {
+        key.dh(peer)
     }
 }
 
@@ -510,6 +615,14 @@ pub trait SecretKey {
 
 impl SecretKey for P256r1PrivateKey {
     type Curve = P256;
+}
+
+impl SecretKey for P384r1PrivateKey {
+    type Curve = P384;
+}
+
+impl SecretKey for P521r1PrivateKey {
+    type Curve = P521;
 }
 
 impl SecretKey for SoftwareEd25519PrivateKey {

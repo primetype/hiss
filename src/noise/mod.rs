@@ -176,7 +176,7 @@ pub mod well_formed;
 
 pub use self::cipher::{AesGcm, AesGcmKey, ChaChaPoly, ChaChaPolyKey, Cipher};
 pub use self::cipher_state::CipherState;
-pub use self::curve::{Curve, DhCurve, P256, X448, X25519};
+pub use self::curve::{Curve, DhCurve, P256, P384, P521, X448, X25519};
 pub use self::datagram::{DatagramRecv, DatagramSend};
 pub use self::error::HandshakeError;
 // Protocol re-exported from this module (defined below on Noise).
