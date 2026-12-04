@@ -39,59 +39,96 @@ tests in `src/curve/x25519.rs` and the 328 ungated X25519 `cacophony` replays
 
 ## Which AES-GCM the bench measures
 
-Both AESGCM arms pick their implementation at compile time, and they do not
-pick the same way:
+Both AESGCM arms pick their implementation per host, and they do not pick the
+same way:
 
 | Host | hiss (cryptoxide) | snow (RustCrypto `aes-gcm`) |
 |---|---|---|
-| `aarch64-apple-darwin` (a Mac) | ARMv8 AES + `pmull` GHASH (`target_feature = "aes"` is on by default) | ARMv8 AES + PMULL — **only** with `--cfg aes_armv8 --cfg polyval_armv8`, which `.cargo/config.toml` sets for every aarch64 build of this crate |
+| `aarch64-apple-darwin` (a Mac) | ARMv8 AES + `pmull` GHASH (`target_feature = "aes"` is on by default) | ARMv8 AES + PMULL, runtime-detected |
 | `x86_64` (CI's `ubuntu-latest`) | portable fixsliced AES + portable GHASH (no AES-NI/CLMUL path) | AES-NI + CLMUL, runtime-detected |
-| `aarch64-unknown-linux-gnu` | portable (the `aes` target feature is **not** on by default there) | as above, with the cfgs |
+| `aarch64-unknown-linux-gnu` | portable (the `aes` target feature is **not** on by default there) | ARMv8 AES + PMULL, runtime-detected |
 
 So on a Mac both stacks run hardware AES and hardware carry-less multiply; on
-CI hiss is fully portable while snow is hardware. **Never compare a number from
-one host against a number from the other**, and state the host beside any
-AESGCM figure. Last measured on an M-series Mac (cryptoxide 0.6.3, hiss 0.4.0,
-2026-08-20), `transport_1KiB` round trip: hiss/AESGCM 0.38 µs,
-snow/AESGCM 1.34 µs, hiss/ChaChaPoly 1.98 µs, snow/ChaChaPoly 3.15 µs.
+CI, and on Linux `aarch64`, hiss is fully portable while snow is hardware.
+**Never compare a number from one host against a number from the other**, and
+state the host beside any AESGCM figure.
 
-The one-suite bench, same host and day, `Noise_*_25519_AESGCM_SHA256`
-(`--warm-up-time 1 --measurement-time 3`):
+No build flag is involved. RustCrypto's `aarch64` hardware paths used to be
+opt-in (`--cfg aes_armv8`, `--cfg polyval_armv8`, for `aes` 0.8 and `polyval`
+0.6), and this crate carried a `.cargo/config.toml` that set them. `aes` 0.9
+and `polyval` 0.7 detect the CPU features at run time and no longer read those
+cfgs, so the file is gone. To measure RustCrypto's *software* path on purpose,
+the current switches are `--cfg 'aes_backend="soft"'` and
+`--cfg 'polyval_backend="soft"'`. Do not try `-C target-feature=-aes` to reach
+hiss's portable path on a Mac: `ring` (in snow's default graph) fails
+const-eval under it.
+
+## Last measured
+
+On an M-series Mac, 2026-12-04, rustc 1.100, `--warm-up-time 1
+--measurement-time 3`. hiss 0.4.2 on cryptoxide 0.6.8 and eccoxide 0.5.0; snow
+0.10.3 on `aes-gcm` 0.11.1, `chacha20poly1305` 0.11.0, `curve25519-dalek` 5.1.0
+and `p256` 0.14.0. Figures are criterion means from one run; a second run
+straight after agreed to within 3 % on every row, so treat a difference
+smaller than that as none.
+
+`benches/comparison.rs`:
 
 | Group | hiss | snow |
 |---|---|---|
-| `handshake_N` / `IK` / `XX` | 80.7 / 239.3 / 199.5 µs | 88.7 / 259.8 / 218.4 µs |
-| `transport_round_trip` 64 B | 83.7 ns (728 MiB/s) | 330 ns (183 MiB/s) |
-| `transport_round_trip` 1 KiB | 372 ns (2.56 GiB/s) | 1.27 µs (764 MiB/s) |
-| `transport_round_trip` 16 KiB | 4.62 µs (3.30 GiB/s) | 16.7 µs (935 MiB/s) |
-| `transport_round_trip` 65519 B | 18.5 µs (3.29 GiB/s) | 67.0 µs (934 MiB/s) |
-| `transport_encrypt` 65519 B | 8.33 µs (7.32 GiB/s) | 33.2 µs (1.84 GiB/s) |
-| `transport_decrypt` 65519 B | 11.7 µs (5.23 GiB/s) | 35.0 µs (1.74 GiB/s) |
+| `handshake_N` / `IK` / `XX`, X25519 | 81.6 / 246.8 / 202.1 µs | 82.1 / 243.5 / 203.9 µs |
+| `handshake_N` / `IK` / `XX`, P-256 | 207.9 / 739.6 / 578.3 µs | 556.0 µs / 1.66 ms / 1.37 ms |
+| `handshake_N` / `IK` / `XX`, X448 | 403.6 µs / 1.21 ms / 1.00 ms | — (snow has no `448`) |
+| `transport_1KiB` round trip, AESGCM | 370 ns | 635 ns |
+| `transport_1KiB` round trip, ChaChaPoly | 1.94 µs | 2.06 µs |
+| `transport_1KiB_encrypt`, AESGCM / ChaChaPoly | 170 ns / 962 ns | 304 ns / 1.02 µs |
+| `transport_1KiB_decrypt`, AESGCM / ChaChaPoly | 222 ns / 1.01 µs | 336 ns / 1.06 µs |
 
-Two things the sizes show that the 1 KiB figure alone hides. The small-message
-rows are where a fixed per-message cost lives, and hiss 0.4.0 is where one got
-removed: hoisting the AES key schedule out of the per-message path — `Cipher`
-now holds an expanded key — took the 64 B round trip from 314 ns to 84 ns and
-the 1 KiB one from 611 ns to 372 ns, while the 65519 B rows, which are all bulk
-rate, barely moved. Before that change the two stacks were within noise of each
-other at 64 B; they are not any more. And hiss still decrypts slower than it
-encrypts at every size — +20 % at 64 B, +36…48 % at 1 KiB and above — because
-cryptoxide's `decrypt` makes a GHASH pass over the whole ciphertext *before*
-the CTR pass (verify-then-write, see `src/noise/cipher.rs`), where its
-`encrypt` stitches the two into one pass.
-snow's arms are symmetric because RustCrypto's `aes-gcm` 0.10 runs CTR and
-GHASH as two separate passes in *both* directions (it verifies before
-writing too: `decrypt_in_place_detached` computes the tag, compares, and only
-then applies the keystream) — so its encrypt pays the same two passes its
-decrypt does.
+`benches/suite_25519_aesgcm_sha256.rs`, `Noise_*_25519_AESGCM_SHA256`:
 
-The two cfgs in `.cargo/config.toml` apply to every aarch64 build of this crate
-— tests included — and are inert for everything except the `aes` and `polyval`
-crates. A `RUSTFLAGS` environment variable **replaces** config-file rustflags
-wholesale, so if you export one, carry `--cfg aes_armv8 --cfg polyval_armv8`
-along or the snow arms silently fall back to RustCrypto's software path. Do
-not try `-C target-feature=-aes` to reach hiss's portable path on a Mac: `ring`
-(in snow's default graph) fails const-eval under it.
+| Group | hiss | snow |
+|---|---|---|
+| `handshake_N` / `IK` / `XX` | 80.2 / 234.4 / 195.3 µs | 78.6 / 233.7 / 195.0 µs |
+| `transport_round_trip` 64 B | 85.2 ns (717 MiB/s) | 337 ns (181 MiB/s) |
+| `transport_round_trip` 1 KiB | 380 ns (2.51 GiB/s) | 631 ns (1.51 GiB/s) |
+| `transport_round_trip` 16 KiB | 4.71 µs (3.24 GiB/s) | 5.71 µs (2.67 GiB/s) |
+| `transport_round_trip` 65519 B | 19.1 µs (3.19 GiB/s) | 23.1 µs (2.64 GiB/s) |
+| `transport_encrypt` 65519 B | 8.46 µs (7.21 GiB/s) | 11.2 µs (5.45 GiB/s) |
+| `transport_decrypt` 65519 B | 11.8 µs (5.19 GiB/s) | 13.0 µs (4.71 GiB/s) |
+
+What the tables say, in order of how much it matters:
+
+- **X25519 handshakes and ChaChaPoly transport are level.** Every row is inside
+  the 3 % run-to-run spread, or just outside it (ChaChaPoly round trip: hiss
+  6 % ahead).
+- **P-256 handshakes are where hiss is clearly faster**: 2.3× to 2.7×.
+- **hiss leads on AES-GCM, and the lead is mostly a per-message cost.** It is
+  4.0× at 64 B, 1.7× at 1 KiB and 1.2× from 16 KiB up, where both stacks are
+  at their bulk rate.
+
+Those are not the figures this file carried before, and almost all of the
+movement is snow's. Against the previous measurement (2026-08-20, same class
+of host, hiss 0.4.0, snow on `aes-gcm` 0.10), hiss's rows moved by under 4 %.
+snow's AESGCM round trip went from 1.34 µs to 635 ns at 1 KiB and from 67.0 µs
+to 23.1 µs at 65519 B (934 MiB/s to 2.64 GiB/s); its ChaChaPoly 1 KiB round
+trip from 3.15 µs to 2.06 µs; and its X25519 handshakes from 8–10 % behind hiss
+to level. One snow row did not move: the 64 B AESGCM round trip, 330 ns then
+and 337 ns now. Its bulk rate improved; its fixed cost per message did not.
+
+hiss removed a cost of that kind in 0.4.0, by hoisting the AES key schedule
+out of the per-message path — `Cipher` holds an expanded key — which took its
+64 B round trip from 314 ns to 84 ns and its 1 KiB one from 611 ns to 372 ns,
+and left the 65519 B rows, which are all bulk rate, where they were.
+
+hiss still decrypts slower than it encrypts at every size — +13 % at 64 B,
++35…46 % at 1 KiB and above — because cryptoxide's `decrypt` makes a GHASH
+pass over the whole ciphertext *before* the CTR pass (verify-then-write, see
+`src/noise/cipher.rs`), where its `encrypt` stitches the two into one pass.
+snow's two directions are closer, decrypt 8–16 % behind encrypt: RustCrypto's
+`aes-gcm` 0.11 runs CTR and GHASH as two separate passes in *both* directions
+(it verifies before writing too: `decrypt_inout_detached` computes the tag,
+compares, and only then applies the keystream), so its encrypt pays the same
+two passes its decrypt does.
 
 ## This is not a release gate
 

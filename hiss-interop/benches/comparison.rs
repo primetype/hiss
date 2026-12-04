@@ -365,17 +365,17 @@ fn handshakes_xx(c: &mut Criterion) {
 //     `aes` target feature — on by default for `aarch64-apple-darwin`, not
 //     for Linux aarch64 — and a portable fixsliced AES + portable GHASH
 //     everywhere else, x86-64 included (cryptoxide has no AES-NI/CLMUL path).
-//   * snow (RustCrypto `aes-gcm`): AES-NI + CLMUL are runtime-detected on
-//     x86-64; on aarch64 the hardware paths are compile-time opt-in behind
-//     `--cfg aes_armv8` / `--cfg polyval_armv8`, which this crate's
-//     `.cargo/config.toml` sets so the snow arms are measured at their best.
-//     A `RUSTFLAGS` environment variable REPLACES those config rustflags —
-//     carry the two cfgs along if you must set one.
+//   * snow (RustCrypto `aes-gcm`): hardware AES and carry-less multiply are
+//     runtime-detected on both architectures — AES-NI + CLMUL on x86-64,
+//     ARMv8 AES + PMULL on aarch64 (`aes` 0.9, `polyval` 0.7). No build flag
+//     is involved; the `aes_armv8` / `polyval_armv8` cfgs that `aes` 0.8 and
+//     `polyval` 0.6 needed on aarch64 are no longer read.
 //
 // So on a Mac both stacks are hardware AES + hardware carry-less multiply; on
-// CI's x86 runner hiss is fully portable while snow is hardware. Never compare
-// a figure from one host against a figure from the other, and state the host
-// next to any number. CI only compiles this (`--no-run`).
+// CI's x86 runner, and on Linux aarch64, hiss is fully portable while snow is
+// hardware. Never compare a figure from one host against a figure from the
+// other, and state the host next to any number. CI only compiles this
+// (`--no-run`).
 
 /// Drive a complete `N` handshake over `$cipher` and hand back hiss's two
 /// transports. A macro because each expansion needs its own `noise!`

@@ -35,9 +35,10 @@
 //!   favour on the handshake rows only.
 //! * **Which AES-GCM you are measuring** depends on the host, on both arms.
 //!   On a Mac both stacks run hardware AES + hardware carry-less multiply
-//!   (hiss via cryptoxide's `aarch64`+`aes` path, snow via the `aes_armv8` /
-//!   `polyval_armv8` cfgs this crate's `.cargo/config.toml` sets); on x86-64
-//!   hiss is portable software while snow runtime-detects AES-NI + CLMUL.
+//!   (hiss via cryptoxide's `aarch64`+`aes` path, snow via RustCrypto's
+//!   runtime detection, which needs no build flag since `aes` 0.9 and
+//!   `polyval` 0.7); on x86-64 hiss is portable software while snow
+//!   runtime-detects AES-NI + CLMUL.
 //!   State the host beside any number. CI only compiles this (`--no-run`).
 //!
 //! Neither caveat touches the transport rows' fairness: no ephemeral is

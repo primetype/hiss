@@ -115,6 +115,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ephemerals are software keys; and the second compile error shown is
   described as rejected-by-test rather than pinned word for word.
 
+- **`hiss-interop` benchmarks re-measured against `snow` 0.10.3**, and its
+  `.cargo/config.toml` removed. The file set `--cfg aes_armv8` and
+  `--cfg polyval_armv8` so that snow's AES-GCM ran on hardware on `aarch64`;
+  `aes` 0.9 and `polyval` 0.7 detect that at run time and no longer read
+  either cfg. The figures in `hiss-interop/README.md` are new, and the
+  comparison they describe changed with them: snow's AES-GCM bulk rate nearly
+  tripled on the new RustCrypto stack, so `hiss`'s lead there is now 4.0× at
+  64 B falling to 1.2× at 65519 B (it was 3.5× at 1 KiB and 3.6× at 65519 B);
+  ChaChaPoly transport and X25519 handshakes are level; P-256 handshakes are
+  2.3–2.7× faster on `hiss`. `hiss`'s own rows moved by under 4 %.
+
 - **Three pattern doc comments corrected** in `src/noise/pattern.rs`: `KK` is
   not the only built-in interactive pattern with an encrypted first message
   (`IK` and `IKpsk1` have one too); `KX`'s weak-forward-secrecy caveat turns
