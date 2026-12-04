@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-04
+
 ### Changed
 
 - **MSRV raised from 1.96 to 1.97**, for `hiss` and `hiss-macros`. This is the
   `stable − 3` policy applied with stable at 1.100, not a response to any
   language feature: nothing in either crate needs 1.97, and both still built
   on 1.96 before the change. A consumer on 1.96 now gets cargo's
-  `rust-version` error instead of a build.
+  `rust-version` error instead of a build. `hiss-macros` is not re-released
+  for this: its only change is that one manifest line, so the published
+  0.3.3, which `hiss` 0.4.3 still requires, goes on declaring 1.96.
 
 - **`eccoxide` moved from `>=0.4.3, <0.5` to `>=0.5.0, <0.5.1` — one release, and
   deliberately not the latest.** Consumer-visible as a dependency requirement,
