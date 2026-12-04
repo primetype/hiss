@@ -494,6 +494,8 @@ best-effort compiler fence:
   secret; it is reset with an ordinary store, not a volatile one
 - `SymmetricState` (chaining key; handshake mix/`split` intermediates are wiped inline)
 - The datagram receive ratchet's current and previous epoch keys
+- The RFC 6979 HMAC-DRBG state (`K`, `V`) behind software P-256 ECDSA signing — wiped
+  when signing returns, since the accepted `V` is the signature's nonce
 
 **The live AES-GCM key schedule is wiped by `hiss`, not left to `cryptoxide`.** Since
 0.4.0 the `Cipher` trait holds an expanded key for the life of a session, so for
@@ -525,11 +527,20 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   AEAD key schedule described above — are **not** wiped, because `hiss` cannot reach
   inside those library-owned types. This is a known, accepted limitation that depends
   on upstream support to close.
-- **The RFC 6979 nonce state is not wiped.** Software ECDSA signing derives its nonce in
-  `hiss`'s own code: the HMAC-DRBG's `K` and `V` are plain 32-byte stack arrays, and the
-  accepted `V` is the signature nonce's byte encoding. Neither is zeroized when signing
-  returns, so — unlike the handshake's mix/`split` intermediates — they remain as dead
-  stack until overwritten. This one is `hiss`'s own to close, not upstream's.
+- **The ECDSA nonce outlives signing as library-owned values.** `hiss` wipes its own
+  copy: the RFC 6979 HMAC-DRBG state (`K` and `V`; the accepted `V` is the nonce's byte
+  encoding) is built in place, never moved, and wiped when signing returns. That does
+  not remove the nonce from memory. It also exists as `eccoxide` `Scalar` values — the
+  parsed nonce in `hiss`'s own signing frame, beside the wiped state, and its inverse in
+  `eccoxide`'s frames — next to a `Scalar` copy of the private key. And `cryptoxide`
+  copies `K` verbatim into block-sized scratch on every HMAC init, passes each HMAC
+  output (the accepted `V` included) through a by-value temporary of its own, and keeps
+  `K`-derived hash state in its contexts; its only clears are ordinary stores, which
+  are absent from the opt-level 3 disassembly (`aarch64`, `cryptoxide` 0.6.8). `hiss`
+  wipes none of those: the copies the compiler makes when such a value is returned or
+  moved are out of its reach, so wiping the named locals would not close it. They are
+  the library-owned intermediates of the bullet above, named here because a signature's
+  nonce is as sensitive as the key that made it.
 - **`seed()` exposes raw secret bytes.** `SoftwareEd25519PrivateKey::seed()` returns
   the raw 32-byte seed (needed to persist/seal the key). The owning key zeroizes on
   drop, but any bytes a caller copies out are the caller's responsibility.

@@ -535,14 +535,60 @@ const HALF_ORDER: [u8; 32] = [
     0xde, 0x73, 0x7d, 0x56, 0xd3, 0x8b, 0xcf, 0x42, 0x79, 0xdc, 0xe5, 0x61, 0x7e, 0x31, 0x92, 0xa8,
 ];
 
-/// HMAC-SHA256 over the concatenation of `parts`, keyed by `key`.
-fn hmac_sha256(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
-    use cryptoxide::hmac;
-    let mut mac = hmac::Context::<Sha256>::new(key);
-    for part in parts {
-        mac.update(part);
+/// The HMAC-SHA256 DRBG state of RFC 6979 §3.2 (`K` and `V`), wiped on drop.
+///
+/// Both halves are as sensitive as the private key. Every candidate nonce
+/// is `V`'s bytes, and `K` is the key the next `V` is derived from; whoever
+/// holds a signature's nonce can solve `s = k⁻¹·(e + r·d)` for `d`. So the
+/// state must not outlive the signature it was built for.
+///
+/// Two rules keep it from leaking through this crate's own code:
+///
+/// - **It is built in place and never moved.** A move copies the bytes and
+///   leaves the source un-wiped, so there is no constructor returning one by
+///   value: [`ecdsa_sign_rfc6979_inner`] writes the public initial values
+///   into its own stack slot and seeds it there.
+/// - **Each HMAC output is written straight into the field it replaces**
+///   (`finalize_at`), so no tag passes through a temporary of ours.
+///   (`cryptoxide` still stages it in one of its own.)
+///
+/// That removes this crate's copies, not every copy. `SECURITY.md` lists
+/// what is left: the nonce also exists as `eccoxide` `Scalar` values, in
+/// the signer's own frame among other places, and `cryptoxide` leaves `K`,
+/// `K`-derived hash state and each output in scratch it does not reliably
+/// clear.
+struct Rfc6979Drbg {
+    k: [u8; 32],
+    v: [u8; 32],
+}
+
+impl Rfc6979Drbg {
+    /// `V ← HMAC_K(V)`: §3.2 (h).2 with `tlen == qlen`, where one block is
+    /// the whole candidate, and the second half of every reseed.
+    fn step(&mut self) {
+        let mut mac = cryptoxide::hmac::Context::<Sha256>::new(&self.k);
+        mac.update(&self.v);
+        mac.finalize_at(&mut self.v);
     }
-    mac.finalize().0
+
+    /// `K ← HMAC_K(V ‖ tail)`, then `V ← HMAC_K(V)`: §3.2 (d)–(e) and
+    /// (f)–(g) when seeding, and (h).3 when a candidate is rejected.
+    fn reseed(&mut self, tail: &[&[u8]]) {
+        let mut mac = cryptoxide::hmac::Context::<Sha256>::new(&self.k);
+        mac.update(&self.v);
+        for part in tail {
+            mac.update(part);
+        }
+        mac.finalize_at(&mut self.k);
+        self.step();
+    }
+}
+
+impl Drop for Rfc6979Drbg {
+    fn drop(&mut self) {
+        crate::zeroize::zeroize_array(&mut self.k);
+        crate::zeroize::zeroize_array(&mut self.v);
+    }
 }
 
 /// Raw ECDSA signing with a supplied nonce `k` (no low-S normalization).
@@ -592,21 +638,23 @@ pub(crate) fn ecdsa_sign_rfc6979_inner(
     let bits2octets = e.to_bytes(); // int2octets(bits2int(h1) mod n)
 
     // RFC 6979 §3.2 (b)–(g): seed the HMAC-DRBG with the key and message.
-    let mut v = [0x01u8; 32];
-    let mut k = [0x00u8; 32];
-    k = hmac_sha256(&k, &[&v[..], &[0x00u8][..], &d_bytes[..], &bits2octets[..]]);
-    v = hmac_sha256(&k, &[&v[..]]);
-    k = hmac_sha256(&k, &[&v[..], &[0x01u8][..], &d_bytes[..], &bits2octets[..]]);
-    v = hmac_sha256(&k, &[&v[..]]);
+    // Built in place from the public initial values and never moved; its
+    // `Drop` wipes `K` and `V` on every way out of this function.
+    let mut drbg = Rfc6979Drbg {
+        k: [0x00u8; 32],
+        v: [0x01u8; 32],
+    };
+    drbg.reseed(&[&[0x00u8][..], &d_bytes[..], &bits2octets[..]]);
+    drbg.reseed(&[&[0x01u8][..], &d_bytes[..], &bits2octets[..]]);
 
     // RFC 6979 §3.2 (h): draw candidate nonces T = V (one block, since
     // tlen == qlen == 256) until one yields a valid signature. For P-256 the
     // first candidate succeeds with overwhelming probability; this loop is
     // guaranteed to terminate.
     loop {
-        v = hmac_sha256(&k, &[&v[..]]);
+        drbg.step();
         // bits2int(T): accept only T in [1, n−1]; from_slice rejects T ≥ n.
-        if let Some(nonce) = Scalar::from_slice(&v)
+        if let Some(nonce) = Scalar::from_slice(&drbg.v)
             && nonce != Scalar::zero()
             && let Some((r, s)) = ecdsa_raw_sign(&d, &e, &nonce)
         {
@@ -621,8 +669,7 @@ pub(crate) fn ecdsa_sign_rfc6979_inner(
             return out;
         }
         // Candidate rejected (T ∉ [1, n−1], or r/s == 0): reseed and retry.
-        k = hmac_sha256(&k, &[&v[..], &[0x00u8][..]]);
-        v = hmac_sha256(&k, &[&v[..]]);
+        drbg.reseed(&[&[0x00u8][..]]);
     }
 }
 
@@ -681,6 +728,102 @@ mod tests {
                 "s mismatch for {msg:?}"
             );
         }
+    }
+
+    /// HMAC-SHA256 over `parts`, written without the DRBG type, so the two
+    /// tests below check [`Rfc6979Drbg`] against the RFC's formulas and not
+    /// against itself.
+    fn reference_hmac(key: &[u8; 32], parts: &[&[u8]]) -> [u8; 32] {
+        let mut mac = cryptoxide::hmac::Context::<Sha256>::new(key);
+        for part in parts {
+            mac.update(part);
+        }
+        mac.finalize().0
+    }
+
+    /// The seeded DRBG's first candidate is the nonce RFC 6979 A.2.5
+    /// publishes for `"sample"`. The `(r, s)` vectors above already imply
+    /// it; this pins the DRBG on its own, ahead of any curve arithmetic.
+    #[test]
+    fn rfc6979_drbg_first_candidate_is_the_published_nonce() {
+        let x = hex32("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721");
+        let mut hasher = Sha256::new();
+        hasher.update_mut(b"sample");
+        let h1 = reduce_be_mod_order(&hasher.finalize()).to_bytes();
+
+        let mut drbg = Rfc6979Drbg {
+            k: [0x00u8; 32],
+            v: [0x01u8; 32],
+        };
+        drbg.reseed(&[&[0x00u8][..], &x[..], &h1[..]]);
+        drbg.reseed(&[&[0x01u8][..], &x[..], &h1[..]]);
+        drbg.step();
+        assert_eq!(
+            hex::encode_upper(drbg.v),
+            "A6E3C57DD01ABE90086538398355DD4C3B17AA873382B0F24D6129493D8AAD60"
+        );
+    }
+
+    /// The rejected-candidate path, §3.2 (h).3: `K ← HMAC_K(V ‖ 0x00)`, then
+    /// `V ← HMAC_K(V)`. No published vector reaches it — a P-256 candidate
+    /// is rejected with probability below 2⁻³² — so it is checked against
+    /// the formula, computed here independently of the type.
+    #[test]
+    fn rfc6979_drbg_reseed_and_step_follow_the_formulas() {
+        let (k0, v0) = ([0x3Cu8; 32], [0xC3u8; 32]);
+
+        let mut drbg = Rfc6979Drbg { k: k0, v: v0 };
+        drbg.reseed(&[&[0x00u8][..]]);
+        let k1 = reference_hmac(&k0, &[&v0[..], &[0x00u8][..]]);
+        let v1 = reference_hmac(&k1, &[&v0[..]]);
+        assert_eq!(drbg.k, k1, "K ← HMAC_K(V ‖ 0x00)");
+        assert_eq!(drbg.v, v1, "V ← HMAC_K(V), under the new K");
+
+        drbg.step();
+        assert_eq!(drbg.k, k1, "step leaves K alone");
+        assert_eq!(drbg.v, reference_hmac(&k1, &[&v1[..]]), "V ← HMAC_K(V)");
+    }
+
+    /// Dropping the DRBG state leaves zeros behind.
+    ///
+    /// Like the cipher-key probes in `noise::cipher`, this pins the
+    /// **contract**, not the volatile pass: reading the storage back keeps
+    /// even an elidable store alive. What makes the wipe survive
+    /// optimisation is `zeroize_array`'s volatile loop and fence. What this
+    /// catches is a `Drop` that stops wiping, or wipes only one half.
+    #[test]
+    fn rfc6979_drbg_scrubs_on_drop() {
+        use core::mem::MaybeUninit;
+
+        /// # Safety
+        ///
+        /// `p` must be valid for reads of 64 initialised bytes.
+        unsafe fn count_nonzero(p: *mut u8) -> usize {
+            (0..64)
+                // SAFETY: the caller guarantees 64 readable initialised
+                // bytes from `p`, and `i < 64`. Volatile so the reads are
+                // not folded against the destructor's stores.
+                .filter(|&i| unsafe { p.add(i).read_volatile() } != 0)
+                .count()
+        }
+
+        assert_eq!(size_of::<Rfc6979Drbg>(), 64, "two [u8; 32], no padding");
+        let mut slot = MaybeUninit::new(Rfc6979Drbg {
+            k: [0xA5u8; 32],
+            v: [0x5Au8; 32],
+        });
+        // SAFETY: `slot` holds an initialised, padding-free 64-byte value.
+        let before = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>()) };
+        assert_eq!(before, 64, "the probe must see the live state first");
+        // SAFETY: initialised just above and dropped exactly once, here;
+        // nothing reads it as an `Rfc6979Drbg` afterwards.
+        unsafe { slot.assume_init_drop() };
+        // The pointer is taken afresh: the drop wrote through a new `&mut`,
+        // which ends the life of any pointer derived before it.
+        // SAFETY: the storage is still ours and holds the bytes the
+        // destructor left; `MaybeUninit` permits any contents.
+        let after = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>()) };
+        assert_eq!(after, 0, "K and V must be wiped");
     }
 
     /// The public signing path: derives the RFC 6979 public key, signs,

@@ -47,6 +47,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised — which happens when upstream ships an inversion that *compiles*
   branch-free.
 
+### Fixed
+
+- **The RFC 6979 nonce state is wiped after signing.** Software P-256 ECDSA
+  derives its nonce with an HMAC-DRBG whose `K` and `V` were plain stack
+  arrays, left behind when `sign` returned — and the accepted `V` *is* the
+  nonce, from which a signature's private key follows. The state is now a
+  private type that is built in place, never moved, takes each HMAC output
+  without a copy of `hiss`'s own, and is wiped on drop with the same
+  volatile-write-plus-fence as the crate's other secrets. Signatures are
+  unchanged byte for byte: the RFC 6979 A.2.5 `(r, s)` vectors still pin
+  them, and the published nonce for `"sample"` is now pinned directly.
+
+  This removes `hiss`'s copies of the nonce, not every copy. It still exists
+  as `eccoxide` `Scalar` values, in the signer's own stack frame among other
+  places, and `cryptoxide` leaves `K` and each HMAC output in scratch of its
+  own. `hiss` does not wipe those; `SECURITY.md` says exactly what is left.
+
 ### Documentation
 
 - **`SECURITY.md` corrected against the code, section by section.** No behaviour
@@ -62,8 +79,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     it to the caller.
   - **No Secure Enclave path runs in CI.** The document named one `#[ignore]`
     test; every test that reaches a real enclave key is skipped.
-  - **The RFC 6979 nonce state is not wiped.** Added to the zeroization limits:
-    the HMAC-DRBG's `K` and `V` in `hiss`'s own signer are left on the stack.
   - **The Apple provider draws its own entropy** (`SecRandomCopyBytes` and the
     Security framework); "pulls in no entropy source" is true of the software
     backend only.
