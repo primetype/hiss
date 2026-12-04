@@ -23,3 +23,12 @@ fn p521_private_key_debug_is_redacted() {
     let key = hiss::curve::p521::P521r1PrivateKey::from_bytes(bytes).unwrap();
     assert_eq!(format!("{key:?}"), "P521r1PrivateKey(..)");
 }
+
+#[test]
+fn mlkem_private_key_debug_is_redacted() {
+    use hiss::curve::mlkem::{MlKem768PrivateKey, MlKem1024PrivateKey};
+    let key = MlKem768PrivateKey::from_seed(&[0x11; 64]).unwrap();
+    assert_eq!(format!("{key:?}"), "MlKem768PrivateKey(..)");
+    let key = MlKem1024PrivateKey::from_seed(&[0x11; 64]).unwrap();
+    assert_eq!(format!("{key:?}"), "MlKem1024PrivateKey(..)");
+}

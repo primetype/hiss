@@ -88,6 +88,14 @@ Noise matrix. The security claims below apply only to this surface:
 > Ed25519 is exposed for **standalone** signing through the provider API; it is not
 > used as the curve inside a Noise pattern, and cannot be.
 
+**ML-KEM-768 and ML-KEM-1024** (FIPS 203) are present as a primitive layer,
+`hiss::curve::mlkem`, that no handshake can use yet: a Noise protocol's curve must
+be a Diffie–Hellman curve, which they are not. Nothing in this document about
+handshakes involves them; what applies to them is in
+[Validated test vectors](#validated-test-vectors),
+[Randomness requirements](#randomness-requirements) and
+[Secret handling and zeroization](#secret-handling-and-zeroization).
+
 ## Threat model
 
 ### Adversary
@@ -392,6 +400,8 @@ in-tree tests:
 | Wycheproof ECDH (secp384r1, secp521r1) | **790** and **661** vectors | Project Wycheproof, `ecpoint` encoding, same pinned commit; every `acceptable` vector decided explicitly |
 | RFC 5903 ECDH | §8.2 (P-384) and §8.3 (P-521) | RFC 5903; both public keys and the shared secret, both directions |
 | NIST ECC CDH (P-384, P-521) | all **25** vectors per curve | NIST CAVP `KAS_ECC_CDH_PrimitiveTest.txt`, vendored excerpt (`tests/vectors/cavp/`) |
+| Wycheproof ML-KEM (ML-KEM-768, ML-KEM-1024) | **1137** vectors: key generation from the seed (200), encapsulation (534, including 268 malformed or unreduced public keys rejected), decapsulation with a seed-format key (403, including bit-flipped and malleated ciphertexts, and 80 wrong-length inputs) | Project Wycheproof, verbatim files at one pinned commit. **1097** are replayed through `hiss`'s API, pinning every field a vector carries (expanded decapsulation key, public key, ciphertext, shared secret) and deciding every invalid one explicitly; the other **40** are wrong-length private keys, which the API's fixed-size seed cannot express (`tests/vectors/mlkem/`) |
+| NIST ACVP ML-KEM (ML-KEM-768, ML-KEM-1024) | **220** vectors: key generation (50), encapsulation (100), encapsulation-key check (40), seed-format decapsulation (30) | NIST ACVP-Server `internalProjection.json`, filtered by a committed script to the groups `hiss`'s API can replay (`tests/vectors/mlkem/`) |
 | Noise handshake KATs (**P-256 / BLAKE2b**) | all **seventeen** patterns | frozen, replayed byte-for-byte (handshake ciphertexts + handshake hash + transport) |
 | Noise handshake KATs (**P-256 / SHA-256**) | patterns `N` / `IKpsk1` / `XX` | frozen, replayed byte-for-byte |
 | Noise handshake KATs, **third-party** (`cacophony`) | 20 patterns — the seventeen supported ones plus three test-only `psk` placements (`NNpsk0`/`NNpsk2`/`XXpsk3`, declared with `noise!` to exercise the macro's `psk` token at every position; not supported patterns, see [Scope](#scope)) — × {`25519`, `448`} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512} — **320** vectors | frozen, replayed byte-for-byte (handshake ciphertexts + recovered payloads + revealed statics + handshake hash + every transport message); **every pattern additionally replayed in the responder role** on all sixteen suites — 320 initiator + 320 responder replays, plus the staged `IK` and `IKpsk1` responder reads per suite = **672** tests. The sixteen interactive patterns (the thirteen supported plus the three test-only placements) pin responder-written bytes; the four one-way patterns have no responder write, so theirs pin the recipient read path and its transport receives. For `AESGCM` these replays are what pin the §12.4 big-endian nonce, which is byte-identical to a little-endian one at counter 0 and first differs at counter 1. The four three-message patterns (`XK`, `XX`, `XN`, `XXpsk3`) reach counter 1 inside the handshake (msg3's `s` is encrypted under it), so their handshake bytes already pin it; for the other sixteen it is the transport replays that do, at the second transport message for the one-way patterns and the third for the two-message interactive ones, whose senders alternate. See `tests/vectors/cacophony/PROVENANCE.md` |
@@ -493,6 +503,13 @@ not a runtime dependency of the published crate.
   key. (With a sound CSPRNG this path is effectively unreachable.) P-384 and P-521 do
   the same; P-521 first clears the top seven bits of its 66-byte draw, since its order
   is 521 bits.
+- ML-KEM key generation through `EphemeralOnly` draws the seed halves `d` then `z`
+  (32 bytes each) and encapsulation draws `m` (32 bytes); nothing is rejected or
+  retried. FIPS 203 §3.3 asks for a random bit generator with a security strength of
+  at least 192 bits for ML-KEM-768 and 256 bits for ML-KEM-1024. The peer that
+  decapsulates recovers `m`, so every encapsulation discloses raw RNG output to that
+  peer: the RNG must be one whose outputs reveal nothing about its state or its other
+  outputs. The pairwise consistency test run on a new static key draws nothing.
 - `Psk::generate` is **infallible**: any 32 random bytes form a valid PSK, so there is
   no error path to surface.
 - The Apple Secure Enclave provider is the exception: it takes **no** caller RNG. Its
@@ -521,6 +538,13 @@ best-effort compiler fence:
 - The datagram receive ratchet's current and previous epoch keys
 - The RFC 6979 HMAC-DRBG state (`K`, `V`) behind software P-256 ECDSA signing — wiped
   when signing returns, since the accepted `V` is the signature's nonce
+- ML-KEM-768 and ML-KEM-1024 private keys — the 64-byte seed, and the expanded
+  decapsulation key built from it as `cryptoxide` returns it, which are copied straight
+  into the key's own heap allocation and wiped before that allocation is freed; the
+  coins `hiss` draws (`d ‖ z` for key generation, `m` for encapsulation), wiped as soon
+  as the operation returns or unwinds; the key pair, ciphertext and shared secret
+  `cryptoxide` returns, wiped in place once copied; the shared secrets (as
+  `SharedSecret`); and the values of the pairwise consistency test
 
 **The live AES-GCM key schedule is wiped by `hiss`, not left to `cryptoxide`.** Since
 0.4.0 the `Cipher` trait holds an expanded key for the life of a session, so for
@@ -552,6 +576,17 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   AEAD key schedule described above — are **not** wiped, because `hiss` cannot reach
   inside those library-owned types. This is a known, accepted limitation that depends
   on upstream support to close.
+- **ML-KEM's intermediates are not zeroized.** What `cryptoxide`'s `mlkem` module
+  creates while computing — intermediate polynomials, hash states, the decrypted
+  message, the rejection secret and the re-encryption during decapsulation, and the
+  copies of the key pair and shared secret its functions make before returning
+  them — is not wiped, because `hiss` cannot reach it.
+- **Moved ML-KEM shared secrets leave transient copies.** As for the AES-GCM key above,
+  a move copies bytes and does not erase the source. A `SharedSecret` returned by
+  ML-KEM decapsulation, or together with the ciphertext by encapsulation, is moved on
+  its way to the caller, and each move can leave a dead image of its 32 bytes that
+  nothing scrubs. The private key is not moved this way: its seed and expanded key are
+  copied into the key's heap allocation once, and moving the key moves pointers only.
 - **The ECDSA nonce outlives signing as library-owned values.** `hiss` wipes its own
   copy: the RFC 6979 HMAC-DRBG state (`K` and `V`; the accepted `V` is the nonce's byte
   encoding) is built in place, never moved, and wiped when signing returns. That does

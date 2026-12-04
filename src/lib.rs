@@ -338,7 +338,9 @@
 //! * **[`curve`]** — Elliptic-curve math and key/handle types: ECDH on
 //!   NIST P-256 (secp256r1), P-384, P-521, X25519 and X448, signing on
 //!   P-256 (ECDSA) and Ed25519, plus the [`Curve`](curve::Curve) trait
-//!   tying them to the type-level protocol.
+//!   tying them to the type-level protocol. It also holds ML-KEM-768 and
+//!   ML-KEM-1024 ([`curve::mlkem`]), a key-encapsulation layer that no
+//!   handshake uses yet.
 //!
 //! * **[`provider`]** — the backends that *perform* a curve's
 //!   operations: [`EphemeralOnly`](provider::EphemeralOnly) (pure

@@ -21,6 +21,9 @@
 //! * [`SigningProvider`] / [`SigningProviderAsync`] — digital signatures over
 //!   a [`SigningCurve`]. The Noise handshake never
 //!   signs, so these are independent of the DH surface.
+//! * [`KemProvider`] — key encapsulation over a [`KemCurve`] (ML-KEM). No
+//!   Noise handshake uses it yet; it is the primitive layer a KEM-based
+//!   handshake will be built on.
 //!
 //! All operation traits are **independent**: a backend implements exactly the
 //! ones its curve and environment support — a DH-only curve has no signing
@@ -79,12 +82,16 @@ use crate::curve::SharedSecret;
 use crate::curve::ed25519::{
     Ed25519, Ed25519PublicKey, Ed25519Signature, SoftwareEd25519PrivateKey,
 };
+use crate::curve::mlkem::{
+    MlKem768, MlKem768Ciphertext, MlKem768PrivateKey, MlKem768PublicKey, MlKem1024,
+    MlKem1024Ciphertext, MlKem1024PrivateKey, MlKem1024PublicKey,
+};
 use crate::curve::p256::{P256, P256Signature, P256r1PrivateKey, P256r1PublicKey};
 use crate::curve::p384::{P384, P384r1PrivateKey, P384r1PublicKey};
 use crate::curve::p521::{P521, P521r1PrivateKey, P521r1PublicKey};
 use crate::curve::x448::{SoftwareX448PrivateKey, X448, X448PublicKey};
 use crate::curve::x25519::{SoftwareX25519PrivateKey, X25519, X25519PublicKey};
-use crate::curve::{Curve, DhCurve, SigningCurve};
+use crate::curve::{Curve, DhCurve, KemCurve, SigningCurve};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[cfg_attr(docsrs, doc(cfg(any(target_os = "macos", target_os = "ios"))))]
@@ -253,6 +260,43 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
     ) -> impl Future<Output = Result<C::Signature, Self::Error>> + Send;
 }
 
+/// Synchronous key encapsulation over a [`KemCurve`].
+///
+/// The KEM counterpart of [`DhProvider`]. Encapsulation is a public-key
+/// operation that consumes randomness — hence `&mut self`, as for key
+/// generation; decapsulation is the only private-key operation, and the one
+/// a hardware backend would perform.
+///
+/// Key generation stays on the [`CryptoKeyProvider`] base:
+/// `provider.generate::<MlKem768>()` works through [`ProviderExt`].
+///
+/// No Noise handshake calls this trait yet.
+///
+/// # Contract for implementations
+///
+/// * `encapsulate` draws all of its randomness from the provider (for
+///   [`EphemeralOnly`], one 32-byte draw from its RNG).
+/// * `decapsulate` must not return an error that depends on the ciphertext's
+///   content: a well-formed ciphertext that the key rejects yields a
+///   pseudorandom secret, as ML-KEM's implicit rejection specifies. An error
+///   may report only conditions unrelated to the ciphertext's content, such
+///   as an unavailable key.
+pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
+    /// Encapsulate a fresh shared secret to `peer`, returning the ciphertext
+    /// to send and the secret.
+    fn encapsulate(
+        &mut self,
+        peer: &C::PublicKey,
+    ) -> Result<(C::Ciphertext, C::SharedSecret), Self::Error>;
+
+    /// Recover the shared secret that `ciphertext` encapsulates to `key`.
+    fn decapsulate(
+        &self,
+        key: &Self::PrivateKey,
+        ciphertext: &C::Ciphertext,
+    ) -> Result<C::SharedSecret, Self::Error>;
+}
+
 // ── EphemeralOnly ────────────────────────────────────────────────
 
 /// Pure-software provider — keys live in memory only and persist
@@ -261,8 +305,10 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
 /// Implemented per capability, not per curve: key generation and DH for
 /// P-256, P-384 and P-521 (`eccoxide`), X25519 and X448; signing for P-256
 /// and Ed25519 (`cryptoxide`) — Ed25519 is signing-only, and P-256 is the
-/// one curve with the whole family. Works on every platform (including
-/// WASM); all operations resolve immediately — no hardware, no prompts.
+/// one curve with the whole family; key generation and [`KemProvider`] for
+/// ML-KEM-768 and ML-KEM-1024 (`cryptoxide`). Works on every platform
+/// (including WASM); all operations resolve immediately — no hardware, no
+/// prompts.
 ///
 /// "Ephemeral-only" means *no built-in persistence*, not "no static
 /// keys": it still **generates long-term (static) keys in software** for a
@@ -594,10 +640,85 @@ impl<R: CryptoRng + Send + Sync> DhProviderAsync<X448> for EphemeralOnly<R> {
     }
 }
 
+// ML-KEM-768 and ML-KEM-1024 (cryptoxide, software) — KEM-only ----
+
+macro_rules! ephemeral_only_mlkem {
+    ($marker:ident, $public:ident, $private:ident, $ciphertext:ident) => {
+        impl<R: CryptoRng> CryptoKeyProvider<$marker> for EphemeralOnly<R> {
+            type Error = crate::curve::mlkem::Error;
+            type PrivateKey = $private;
+
+            fn public_key(&self, key: &Self::PrivateKey) -> Result<$public, Self::Error> {
+                Ok(key.public_key().clone())
+            }
+
+            /// Draws `d` then `z` and runs the pairwise consistency test.
+            fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                $private::generate(&mut self.rng)
+            }
+
+            /// Draws `d` then `z`; no pairwise consistency test.
+            fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                Ok($private::generate_unchecked(&mut self.rng))
+            }
+        }
+
+        impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<$marker> for EphemeralOnly<R> {
+            async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                $private::generate(&mut self.rng)
+            }
+
+            async fn generate_ephemeral_key_async(
+                &mut self,
+            ) -> Result<Self::PrivateKey, Self::Error> {
+                Ok($private::generate_unchecked(&mut self.rng))
+            }
+        }
+
+        impl<R: CryptoRng> KemProvider<$marker> for EphemeralOnly<R> {
+            /// Draws `m` (32 bytes) from the RNG; never fails.
+            fn encapsulate(
+                &mut self,
+                peer: &$public,
+            ) -> Result<($ciphertext, SharedSecret<32>), Self::Error> {
+                peer.encapsulate(&mut self.rng)
+            }
+
+            /// Never fails.
+            fn decapsulate(
+                &self,
+                key: &Self::PrivateKey,
+                ciphertext: &$ciphertext,
+            ) -> Result<SharedSecret<32>, Self::Error> {
+                Ok(key.decapsulate(ciphertext))
+            }
+        }
+    };
+}
+
+ephemeral_only_mlkem!(
+    MlKem768,
+    MlKem768PublicKey,
+    MlKem768PrivateKey,
+    MlKem768Ciphertext
+);
+ephemeral_only_mlkem!(
+    MlKem1024,
+    MlKem1024PublicKey,
+    MlKem1024PrivateKey,
+    MlKem1024Ciphertext
+);
+
 impl<R> EphemeralOnly<R> {
     /// Construct the software provider around a caller-supplied CSPRNG.
     pub fn new(rng: R) -> Self {
         Self { rng }
+    }
+
+    /// The RNG, for tests that pin what the provider draws.
+    #[cfg(test)]
+    pub(crate) fn rng_for_test(&self) -> &R {
+        &self.rng
     }
 }
 
@@ -635,6 +756,14 @@ impl SecretKey for SoftwareX25519PrivateKey {
 
 impl SecretKey for SoftwareX448PrivateKey {
     type Curve = X448;
+}
+
+impl SecretKey for MlKem768PrivateKey {
+    type Curve = MlKem768;
+}
+
+impl SecretKey for MlKem1024PrivateKey {
+    type Curve = MlKem1024;
 }
 
 // ── Ergonomic, curve-selecting entry points ──────────────────────

@@ -96,7 +96,16 @@ targets = ["aarch64-apple-darwin"]
 # on its own (`aes_gcm/ctr.rs` imports `cryptoutil::xor_keystream_mut`, which
 # is gated on `chacha`/`salsa`) — an upstream feature-gating bug, worth a
 # cryptoxide issue; not hiss's to work around beyond keeping `chacha` here.
-cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519"] }
+#
+# `mlkem` (which implies `sha3`) backs ML-KEM-768 and ML-KEM-1024
+# (`src/curve/mlkem/`), unconditional for the same reason as `aes-gcm`. It
+# leaves the floor where it is: `cryptoxide::mlkem` arrived in 0.6.2, and
+# its source is identical from 0.6.3 through 0.6.8 apart from the order of
+# two `use` lists. One difference below 0.6.7: SHA-3 finalisation allocates
+# its padding block on the heap, so ML-KEM operations allocate there, which
+# `tests/mlkem_heap.rs` (encapsulate and decapsulate allocate nothing) pins
+# against the release a fresh resolve picks.
+cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519", "mlkem"] }
 # Written as an explicit range, both ends deliberate.
 #
 # Lower bound — 0.5.0, the newest release this crate is willing to run on;

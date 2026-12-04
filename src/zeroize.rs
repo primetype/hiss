@@ -95,6 +95,151 @@ pub(crate) fn zeroize_storage<T>(slot: &mut ManuallyDrop<T>) {
     compiler_fence(Ordering::SeqCst);
 }
 
+/// A value whose storage is wiped when it is dropped — the owning half of
+/// [`zeroize_storage`]'s contract, packaged so a local can carry it.
+///
+/// Used for the ML-KEM private key's heap block (seed and expanded
+/// decapsulation key), for the coin buffers `hiss` draws, for the
+/// pairwise-consistency-test coins and for the buffer a shared secret is
+/// copied through. Because the wipe is a `Drop`, it also runs when the scope
+/// is left by unwinding.
+///
+/// Only the storage the `Wiped` itself occupies is wiped: a value moved
+/// *into* it by `Wiped::new` leaves its source bytes behind. Build a secret
+/// in place (start from a constant and fill it through `DerefMut`), and use
+/// [`WipeInPlace`] for a value another crate returns.
+///
+/// `repr(transparent)`, so a `*mut Wiped<T>` is a `*mut T` (`ManuallyDrop`
+/// is itself transparent): the ML-KEM key block is initialised field by
+/// field through that cast.
+#[repr(transparent)]
+pub(crate) struct Wiped<T>(ManuallyDrop<T>);
+
+impl<T> Wiped<T> {
+    pub(crate) fn new(value: T) -> Self {
+        Self(ManuallyDrop::new(value))
+    }
+}
+
+impl<T> core::ops::Deref for Wiped<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> core::ops::DerefMut for Wiped<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T> Drop for Wiped<T> {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        wipe_log::record(size_of::<T>());
+        // The one call `zeroize_storage` allows, from the owner's `Drop`, on
+        // a field nothing touches afterwards.
+        zeroize_storage(&mut self.0);
+    }
+}
+
+/// Wipes a value **in the place it already occupies** when the guard is
+/// dropped, unwinding included.
+///
+/// For a value another crate's function returns: bind the call's result
+/// with `let`, then guard the binding. The bytes wiped are the binding's own,
+/// so the wipe does not depend on the value having been moved anywhere —
+/// unlike `Wiped::new(f())`, which wipes wherever the moved value ended up.
+///
+/// The guard writes zeros over the value without dropping it, and the
+/// binding is then dropped as usual. That is sound only for a type for which
+/// all-zero bytes are a valid value that needs no dropping, so the guard
+/// accepts only [`PlainBytes`] types; [`WipeInPlace::new`] also checks the
+/// two parts of that contract that can be checked at compile time.
+pub(crate) struct WipeInPlace<'a, T: PlainBytes>(&'a mut T);
+
+impl<'a, T: PlainBytes> WipeInPlace<'a, T> {
+    pub(crate) fn new(slot: &'a mut T) -> Self {
+        const {
+            assert!(
+                !core::mem::needs_drop::<T>(),
+                "WipeInPlace only guards plain byte containers"
+            );
+            assert!(
+                align_of::<T>() == 1,
+                "WipeInPlace only guards plain byte containers"
+            );
+        };
+        Self(slot)
+    }
+}
+
+/// A type that is nothing but bytes.
+///
+/// # Safety
+///
+/// Implement only for a type of alignment 1 made of initialised `u8`s and
+/// nothing else: no drop glue, no reference or pointer, no niche. Every byte
+/// pattern, all zeros included, is then a valid value, and a bitwise copy is
+/// an independent value equal to its `Clone`. [`WipeInPlace`] relies on the
+/// first property, and the ML-KEM private key's in-place construction on the
+/// second. Neither reads a padding byte, should a layout have one: the wipe
+/// only writes, and the copy is made field by field.
+pub(crate) unsafe trait PlainBytes {}
+
+// SAFETY: a byte array is initialised `u8`s and nothing else.
+unsafe impl<const N: usize> PlainBytes for [u8; N] {}
+
+// SAFETY: both fields are plain bytes of alignment 1, so the pair has
+// alignment 1 and holds nothing but its fields' bytes.
+unsafe impl<A: PlainBytes, B: PlainBytes> PlainBytes for (A, B) {}
+
+impl<T: PlainBytes> core::ops::Deref for WipeInPlace<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0
+    }
+}
+
+impl<T: PlainBytes> Drop for WipeInPlace<'_, T> {
+    fn drop(&mut self) {
+        #[cfg(test)]
+        wipe_log::record(size_of::<T>());
+        let start = core::ptr::from_mut(&mut *self.0).cast::<u8>();
+        for i in 0..size_of::<T>() {
+            // SAFETY: `start .. start + size_of::<T>()` is exactly the
+            // guarded value, which the guard borrows uniquely. `T` is
+            // `PlainBytes`, so the all-zero bytes left behind are a valid value
+            // with no drop glue, which the binding may still be dropped as;
+            // nothing reads it after the guard.
+            unsafe { start.add(i).write_volatile(0) };
+        }
+        compiler_fence(Ordering::SeqCst);
+    }
+}
+
+/// Test-only record of every wipe `Wiped` and `WipeInPlace` perform on the
+/// current thread, by size in bytes — so a test can pin *which* buffers an
+/// operation wipes, on its return and on its unwind path.
+#[cfg(test)]
+pub(crate) mod wipe_log {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static LOG: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record(size: usize) {
+        LOG.with(|l| l.borrow_mut().push(size));
+    }
+
+    /// The sizes wiped on this thread since the last call, in order.
+    pub(crate) fn take() -> Vec<usize> {
+        LOG.with(|l| core::mem::take(&mut *l.borrow_mut()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +303,65 @@ mod tests {
             core::slice::from_raw_parts((&raw const slot).cast::<u8>(), size_of::<Noisy>())
         };
         assert!(bytes.iter().all(|&b| b == 0), "the storage must be wiped");
+    }
+
+    /// `Wiped` wipes its storage when dropped normally...
+    #[test]
+    fn wiped_wipes_on_drop() {
+        use core::mem::MaybeUninit;
+        let mut slot = MaybeUninit::new(Wiped::new([0xA5u8; 32]));
+        // SAFETY: initialised; a `Wiped<[u8; 32]>` is 32 plain bytes.
+        let bytes = |s: &mut MaybeUninit<Wiped<[u8; 32]>>| -> [u8; 32] {
+            let p = s.as_mut_ptr().cast::<u8>();
+            core::array::from_fn(|i| unsafe { p.add(i).read_volatile() })
+        };
+        assert_eq!(bytes(&mut slot), [0xA5; 32]);
+        // SAFETY: initialised above, dropped exactly once.
+        unsafe { slot.assume_init_drop() };
+        assert_eq!(bytes(&mut slot), [0; 32]);
+    }
+
+    /// `WipeInPlace` wipes the guarded binding itself, not a copy of it.
+    #[test]
+    fn wipe_in_place_wipes_the_binding() {
+        wipe_log::take();
+        let mut value = [0x5Au8; 48];
+        {
+            let guard = WipeInPlace::new(&mut value);
+            assert_eq!(*guard, [0x5A; 48]);
+        }
+        assert_eq!(value, [0; 48]);
+        assert_eq!(wipe_log::take(), [48]);
+    }
+
+    /// ...and does so when the scope holding it unwinds.
+    #[test]
+    fn wipe_in_place_runs_during_unwinding() {
+        let mut value = [0x5Au8; 16];
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = WipeInPlace::new(&mut value);
+            panic!("unwind through the guard");
+        }));
+        assert!(r.is_err());
+        assert_eq!(value, [0; 16]);
+    }
+
+    /// ...and when the scope holding it unwinds.
+    #[test]
+    fn wiped_runs_during_unwinding() {
+        use core::sync::atomic::AtomicUsize;
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
+        struct Counted;
+        impl Drop for Counted {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let r = std::panic::catch_unwind(|| {
+            let _w = Wiped::new(Counted);
+            panic!("unwind through the guard");
+        });
+        assert!(r.is_err());
+        assert_eq!(DROPS.load(Ordering::SeqCst), 1);
     }
 }

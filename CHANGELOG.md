@@ -43,6 +43,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walkthrough can respell, so a walkthrough over either compiles as a
   doctest instead of degrading to a sketch.
 
+- **ML-KEM-768 and ML-KEM-1024 (FIPS 203) as a key-encapsulation layer:
+  `hiss::curve::mlkem`.** Groundwork only: no `noise!` suite and no Noise
+  `Protocol` accepts the new markers, because a protocol's curve must be a
+  `DhCurve` and these are not. New items:
+  - the markers `MlKem768` and `MlKem1024` (`Curve` + the new `KemCurve`
+    trait; name tokens `MLKEM768` and `MLKEM1024`, which are not part of the
+    Noise specification);
+  - `KemCurve` in `hiss::curve` (sealed: implemented only by the two
+    markers), carrying the ciphertext and shared-secret
+    types and sizes, and documenting what a KEM must provide: decapsulation
+    binds the shared secret to the decapsulator's key pair, so that the same
+    ciphertext decapsulates to different secrets under independently
+    generated key pairs, including when it is rejected (key pairs imported
+    from seeds that share a half are not independent);
+  - `KemProvider` in `hiss::provider` (`encapsulate`, `decapsulate`),
+    implemented by `EphemeralOnly` for both parameter sets, which also gains
+    key generation for them;
+  - per parameter set, a public key (`MlKem768PublicKey` /
+    `MlKem1024PublicKey`: 1184 / 1568 bytes, on the heap; `from_bytes`
+    applies the FIPS 203 §7.2 length and modulus checks), a ciphertext
+    (`MlKem768Ciphertext` / `MlKem1024Ciphertext`: 1088 / 1568 bytes, checked
+    by length only) and a private key (`MlKem768PrivateKey` /
+    `MlKem1024PrivateKey`), stored and exported as its 64-byte seed `d ‖ z`
+    (`from_seed`, `to_seed`), expanded once into a decapsulation key, checked
+    by a pairwise consistency test when generated as a static key or
+    imported, zeroized on drop, redacted `Debug`, not `Clone`. An expanded
+    decapsulation key cannot be imported. The shared secret is the existing
+    `SharedSecret<32>`.
+
+  `cryptoxide`'s `mlkem` feature is now enabled; the version requirement is
+  unchanged. Pinned by Project Wycheproof and NIST ACVP vectors vendored under
+  `tests/vectors/mlkem/`: 1097 Wycheproof and 220 ACVP vectors replayed through
+  `hiss`'s API (the Wycheproof files' other 40 cases are wrong-length private keys,
+  which the fixed-size seed cannot express).
+
 ### Changed
 
 - **P-256's key-agreement code now runs on a shared, crate-private SEC 2

@@ -42,8 +42,16 @@
 //! P-256's SEC1 encodings, its point validation and its DH output (the
 //! big-endian x-coordinate), at 48 and 66 bytes; unlike P-256, their public
 //! keys' `from_bytes` also rejects trailing bytes.
+//!
+//! # ML-KEM
+//!
+//! [`mlkem`] holds ML-KEM-768 and ML-KEM-1024 (FIPS 203) as key-encapsulation
+//! mechanisms ([`KemCurve`]), software-only. They are groundwork: no Noise
+//! handshake can use them yet, because a [`Protocol`](crate::noise::Protocol)'s
+//! curve must be a [`DhCurve`].
 
 pub mod ed25519;
+pub mod mlkem;
 pub mod p256;
 pub mod p384;
 pub mod p521;
@@ -60,6 +68,8 @@ pub mod x448;
 /// operations it supports; the *capabilities* a curve has — Diffie–Hellman
 /// ([`DhCurve`]) and/or digital signatures ([`SigningCurve`]) — are layered
 /// on top as separate traits, so a DH-only curve need not pretend to sign.
+/// The ML-KEM markers in [`mlkem`] implement it too, with the
+/// key-encapsulation capability [`KemCurve`] in place of `DhCurve`.
 pub trait Curve {
     /// Noise name component (e.g. `"P256"`).
     const NAME: &'static str;
@@ -96,6 +106,69 @@ pub trait DhCurve: Curve {
     type SharedSecret;
 }
 
+/// Seals [`KemCurve`]: only this crate's markers implement it.
+pub(crate) mod kem_sealed {
+    pub trait Sealed {}
+}
+
+/// A [`Curve`] that is a key-encapsulation mechanism (KEM) rather than a
+/// Diffie–Hellman function.
+///
+/// A KEM is asymmetric where DH is symmetric: the *encapsulating* party
+/// takes the peer's public (encapsulation) key and fresh randomness and
+/// produces a [ciphertext](Self::Ciphertext) and a
+/// [shared secret](Self::SharedSecret); the *decapsulating* party recovers
+/// the same secret from the ciphertext with its private key. The operations
+/// live on [`KemProvider`](crate::provider::KemProvider); this trait carries
+/// the types and sizes, as [`DhCurve`] does for DH.
+///
+/// Implemented by [`mlkem::MlKem768`] and [`mlkem::MlKem1024`], and sealed:
+/// it cannot be implemented outside this crate, because a handshake built
+/// on it relies on the requirement below, which no type signature can check.
+/// A KEM backend plugs in as a [`KemProvider`](crate::provider::KemProvider)
+/// over these markers instead.
+///
+/// # Requirement on implementations
+///
+/// **Decapsulation must bind the shared secret to the decapsulator's key
+/// pair, on every path.** Two decapsulations of the same, adversarially
+/// chosen ciphertext under two independently generated key pairs must not
+/// be made to yield the same secret — including when the ciphertext is
+/// rejected. ML-KEM meets this for key pairs whose seeds `d` and `z` were
+/// both drawn independently: a valid ciphertext yields the first 32 bytes
+/// of `G(m′ ‖ H(ek))`, which depends on the encapsulation key through
+/// `H(ek)`, and an invalid one yields `J(z ‖ c)`, where `z` is the key
+/// pair's secret rejection seed (FIPS 203, Algorithms 16 to 18), so equal
+/// secrets would take a collision in `G`, `H` or `J`, or an output of `G`
+/// equal to an output of `J`. A KEM whose rejection path returned a fixed
+/// or key-independent value would not qualify.
+///
+/// Key pairs whose seeds share a half are **not** independent: two seeds
+/// with the same `z` decapsulate a ciphertext that both reject to the same
+/// secret, and two with the same `d` have the same encapsulation key, so
+/// every valid ciphertext decapsulates to the same secret under both. Draw
+/// both halves afresh for every key pair (see
+/// [`MlKem768PrivateKey::from_seed`](mlkem::MlKem768PrivateKey::from_seed)).
+pub trait KemCurve: Curve + kem_sealed::Sealed {
+    /// Ciphertext size in bytes.
+    const CIPHERTEXT_SIZE: usize;
+
+    /// Shared-secret size in bytes.
+    const SHARED_SECRET_SIZE: usize;
+
+    /// The ciphertext the encapsulating party sends.
+    type Ciphertext: AsRef<[u8]>;
+
+    /// The shared secret both parties obtain.
+    type SharedSecret: AsRef<[u8]>;
+
+    /// Parse a ciphertext from its byte representation.
+    ///
+    /// A ciphertext is checked by length only: any correctly sized input is
+    /// accepted, because a KEM with implicit rejection must decapsulate it.
+    fn ciphertext_from_bytes(bytes: &[u8]) -> Result<Self::Ciphertext, Self::Error>;
+}
+
 /// A [`Curve`] that supports digital signatures.
 ///
 /// Independent of [`DhCurve`]: a curve may agree, sign, or both. The Noise
@@ -106,16 +179,18 @@ pub trait SigningCurve: Curve {
     type Signature;
 }
 
-/// Shared secret derived from an ECDH key exchange.
+/// Shared secret derived from an ECDH key exchange, or established by a KEM.
 ///
-/// Holds the raw `DHLEN`-byte output of the curve's DH function, as
-/// required by the Noise protocol specification: `N = 32` for the 32-byte
-/// curves (P-256's shared-point x-coordinate, X25519), `N = 48` for P-384,
-/// `N = 56` for X448 and `N = 66` for P-521. The bytes are zeroed on drop.
+/// For a [`DhCurve`], holds the raw `DHLEN`-byte output of the curve's DH
+/// function, as required by the Noise protocol specification: `N = 32` for
+/// the 32-byte curves (P-256's shared-point x-coordinate, X25519), `N = 48`
+/// for P-384, `N = 56` for X448 and `N = 66` for P-521. For the ML-KEM
+/// markers ([`KemCurve`]), holds the 32-byte shared secret `K`. The bytes
+/// are zeroed on drop.
 pub struct SharedSecret<const N: usize>([u8; N]);
 
 impl<const N: usize> SharedSecret<N> {
-    /// Wrap the raw `N`-byte ECDH output.
+    /// Wrap the raw `N`-byte shared secret.
     ///
     /// Takes ownership of the bytes so the wrapper governs their lifetime;
     /// the backing array is zeroed on drop (see the [`Drop`] impl).
