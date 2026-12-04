@@ -32,10 +32,11 @@
 //! Each transport phase then sends **four** messages in each direction rather
 //! than one. That is not padding. Noise **§12.4**'s nonce is the counter
 //! big-endian, and counter 0 is byte-identical little-endian, so a
-//! wrong-endian implementation agrees with a correct one until n = 1 —
-//! measured against the corpus, where the divergence appears at transport
-//! message 2 for one-way patterns and message **4** for interactive ones,
-//! whose senders alternate. Four messages per direction clears both.
+//! wrong-endian implementation agrees with a correct one until n = 1. In a
+//! one-way pattern that is the second transport message, in a two-message
+//! interactive one the third (senders alternate), and `XX` reaches it already
+//! in handshake msg3, whose `s` is encrypted under n = 1. Four messages per
+//! direction clears it in every shape.
 
 use hiss::noise::{AesGcm, Blake2b, Blake2s, Curve, Sha256, Sha512, X25519};
 use hiss::provider::{EphemeralOnly, ProviderExt};

@@ -99,8 +99,8 @@ needs attention before the next vector regeneration.
 The MSRV is declared in `Cargo.toml` (`rust-version`) and pinned by the `msrv`
 CI job — keep both in lockstep. It tracks a recent stable **floored at
 `stable − 3`**: bumped only once it would fall more than three releases behind
-current stable. It is currently **1.96** (set at current stable) and will begin
-moving once stable advances past **1.99**.
+current stable. It is currently **1.97** (stable is 1.100) and is due for
+**1.98** once stable reaches **1.101**.
 
 ## Releasing
 

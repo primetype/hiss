@@ -4,7 +4,7 @@
 [Noise Protocol Framework](https://noiseprotocol.org/), with a pluggable
 crypto-provider abstraction (software and Apple Secure Enclave backends).
 
-> ⚠️ **`hiss` is pre-1.0 (`0.1.x`) and has not been independently audited.**
+> ⚠️ **`hiss` is pre-1.0 (`0.4.x`) and has not been independently audited.**
 > Do not use it to protect anything you cannot afford to lose. The API and the
 > security posture described here may change before 1.0.
 
@@ -36,10 +36,10 @@ If you cannot use GitHub advisories, contact the maintainer listed in
 
 | Version | Supported |
 |---------|-----------|
-| `0.1.x` (latest) | ✅ |
+| `0.4.x` (latest) | ✅ |
 | anything older   | ❌ |
 
-Being pre-1.0, only the most recent `0.1.x` release receives fixes; there are no
+Being pre-1.0, only the most recent `0.4.x` release receives fixes; there are no
 backports.
 
 ## Scope
@@ -49,9 +49,9 @@ Noise matrix. The security claims below apply only to this surface:
 
 | Component | Supported |
 |-----------|-----------|
-| Handshake patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN`, `NNpsk0`, `NNpsk2`, `XXpsk3` — **all fifteen** of the specification's fundamental patterns plus five PSK variants, one for every position a `pskN` modifier can name |
-| Noise DH curves | NIST **P-256** (the Noise DH curve), **X25519** (the Noise `25519` curve, Curve25519 / RFC 7748), and **X448** (the Noise `448` curve, RFC 7748) |
-| Signing curve | **Ed25519** (standalone signing; not a Noise DH curve — and as of this release not a `DhCurve` at all, so the type system enforces it) |
+| Handshake patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` — the seventeen markers in `hiss::noise::pattern`: **all fifteen** of the specification's fundamental patterns plus two PSK variants (`Kpsk0`, `IKpsk1`). Any other pattern declared with `noise!` is outside this table and carries none of the claims below — including `NNpsk0`, `NNpsk2` and `XXpsk3`, which the test suite declares to exercise the macro's `psk` token at every position |
+| Noise DH curves | NIST **P-256** (Noise name `P256` — an unofficial registry name, not a curve in the specification), **X25519** (the Noise `25519` curve, Curve25519 / RFC 7748), and **X448** (the Noise `448` curve, RFC 7748) |
+| Signing curves | **Ed25519** (standalone signing; not a Noise DH curve — and since 0.3.0 not a `DhCurve` at all, so the type system enforces it) and **P-256** ECDSA (RFC 6979 deterministic nonces and low-S on the software backend; the Secure Enclave backend uses the platform's own nonces and does not normalize `s`) |
 | AEAD cipher | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash | **BLAKE2b-512**, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four (§12.5 SHA256, §12.6 SHA512, §12.7 BLAKE2s, §12.8 BLAKE2b) |
 | Backends | **Software** (default, all platforms incl. WASM) and **Apple Secure Enclave** (macOS/iOS, opt-in) |
@@ -68,10 +68,11 @@ Noise matrix. The security claims below apply only to this surface:
 >   / Curve448 paths give the caller no signal on a degenerate DH.
 > - **Frozen known-answer coverage now spans all three, but from different
 >   sources.** X25519 and X448 carry frozen **third-party** (`cacophony`) Noise
->   vectors across all seventeen patterns and all four hashes, and X25519
->   additionally has byte-for-byte live interop with
+>   vectors across all seventeen patterns, both ciphers and all four hashes,
+>   and X25519 additionally has byte-for-byte live interop with
 >   [snow](https://crates.io/crates/snow) — which runs in the separate
->   `hiss-interop` crate, on a cron and on demand, not under `cargo test`.
+>   `hiss-interop` crate, monthly, on pushes to `main` and on demand, not under
+>   `cargo test`.
 >   P-256 keeps its own frozen corpus, but
 >   that one is agreement-with-snow by necessity — P-256 is not in the Noise
 >   specification, so no third-party P-256 Noise vectors exist. See
@@ -95,18 +96,28 @@ party's host OS or RNG.
 - Confidentiality and integrity of payloads, to the degree each handshake pattern
   provides (see the table below).
 - Sender/recipient authentication, to the degree each pattern provides.
-- Rejection of tampered, truncated, over-length, replayed, and out-of-order
-  messages (systematically tested; see [Validated test vectors](#validated-test-vectors)).
+- Rejection of tampered handshake and transport messages, and of replayed and
+  out-of-order messages on the in-order `Transport` (systematically tested; see
+  [Validated test vectors](#validated-test-vectors)). Wrong-length input is
+  rejected too, but no longer by a run-time sweep: a truncated or over-length
+  **handshake** message cannot be constructed — `read_message_N` takes
+  `&[u8; MSGn_SIZE]`, so it is a compile error, pinned by a `compile_fail`
+  doctest on `noise!` — and a **transport** message shorter than the tag or
+  longer than the 65535-byte Noise maximum is rejected at run time.
 - Rejection of malformed or invalid peer public keys without panicking. For
   **P-256**, rejection extends to a **degenerate (identity) DH output**; for
   **X25519 / X448**, a low-order peer key yields an **all-zero shared secret**
   rather than an error (per RFC 7748 — see the [Scope](#scope) note).
-- Deterministic, non-malleable ECDSA signing (RFC 6979 + low-S).
+- Deterministic, non-malleable ECDSA signing (RFC 6979 + low-S) on the software
+  P-256 backend. Secure Enclave signatures use the platform's own nonces and are
+  not low-S-normalized; see
+  [Signature malleability and encoding](#signature-malleability-and-encoding).
 - Constant-time secret-scalar **point** multiplication in the software P-256
   backend (subject to the upstream caveat in [Side-channel posture](#side-channel-posture-per-backend)).
 
 > **Mutual authentication is conditional on the application checking the peer's
-> static key.** Completing IK / IKpsk1 / IX / XK / XX proves the peer holds the
+> static key.** Completing IK / IKpsk1 / IX / XK / XX / KX — or, for the one side
+> they authenticate, X / NX / XN / IN — proves the peer holds the
 > private half of *a* static key — not that you trust that identity. hiss
 > surfaces the verified key via `Transport::remote_static()` (and the handshake
 > state's `remote_static()` accessor) but does **not** check it against any
@@ -121,7 +132,16 @@ party's host OS or RNG.
 - Patterns, curves, ciphers, or hashes outside the [Scope](#scope) table.
 - Replay protection for the one-way patterns (`N`/`K`/`Kpsk0`/`X`) — they are one-shot
   seals by construction; replay resistance is a property only of the interactive
-  `IK` / `IKpsk1` / `NK` / `IX` / `XK` / `NN` / `XX` handshakes. See the per-pattern table.
+  handshakes, which is every other pattern in the [Scope](#scope) table. See the
+  per-pattern table.
+- Replay and reordering protection in **datagram mode** (`Transport::into_datagram` /
+  `into_datagram_with_epoch`). `DatagramRecv::decrypt_at` keeps no record of what it
+  has opened: it accepts counters in any order (within the current and previous key
+  epoch, under `into_datagram_with_epoch`) and will open the same counter as many
+  times as it is asked to — Noise §11.4
+  leaves delivery semantics to the application, which must track the counters it has
+  accepted itself (e.g. a sliding receive window). Tamper rejection and send-side
+  nonce-reuse safety still hold.
 - Anything a caller does with secret bytes after copying them out of a `hiss` type
   (e.g. via `seed()`).
 
@@ -132,7 +152,7 @@ the one-way and interactive patterns. Two different things establish `hiss`'s
 conformance to them, and they are worth keeping apart.
 
 **What every build checks** is the **frozen** corpora: the P-256 known-answer
-vectors across the full per-pattern matrix, and the third-party `cacophony` corpus
+vectors across all seventeen patterns, and the third-party `cacophony` corpus
 replayed over X25519 and X448 across all seventeen patterns in both roles. These are
 files of bytes; replaying them needs no second Noise implementation, so they run on
 every `cargo test` and in every release gate.
@@ -142,16 +162,21 @@ every `cargo test` and in every release gate.
 independent standards-body vector set, because P-256 is not part of the Noise spec
 (see the provenance note under
 [Validated test vectors](#validated-test-vectors)). That agreement is a statement
-about generation time. It is *re-checked* live — including X25519 across
-`N` / `IK` / `XX` — by the suite in the separate `hiss-interop` crate, which runs
-monthly, on pushes to `main` and on demand, rather than on every `cargo test`.
+about generation time. It is *re-checked* live by the suite in the separate
+`hiss-interop` crate — over P-256 for eleven of the seventeen patterns (`N`, `K`,
+`Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`), and over X25519 across
+`N` / `IK` / `XX` (plus `N` / `NN` / `XX` / `IK` / `Kpsk0` with AESGCM) — which runs
+monthly, on pushes to `main` and on demand, rather than on every `cargo test`. `NX`,
+`XN`, `KN`, `KK`, `KX` and `IN` have no live counterpart: their frozen P-256 bytes are
+snow's output from the last `#[ignore]` generator run, and only the frozen replay
+checks `hiss` against them.
 
 | Pattern | Flow | Sender authentication | Confidentiality to recipient | Forward secrecy | Replay resistance | PSK |
 |---------|------|-----------------------|------------------------------|-----------------|-------------------|-----|
 | **N** | one message (`-> e, es`) | **none** — sender is anonymous | encrypted to the recipient's known static key | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
 | **K** | one message (`-> e, es, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH) | encrypted to the recipient's known static key | sender-side only | **no** (one-way) | — |
 | **Kpsk0** | one message (`-> psk, e, es, ss`) | sender's static key **plus a PSK** (a second factor) — but the static-key half is the same static–static `ss` DH as `K`'s and is **equally vulnerable to key-compromise impersonation**; the PSK is what an attacker additionally needs, not a repair of `ss`. (The specification tabulates no psk-modified pattern, so this is read across from `K`, whose msg1 this is with `psk` prepended.) | recipient's static key **plus the PSK** — an attacker needs the relevant private key *and* the PSK | sender-side only | **no** (one-way) | position 0 |
-| **IKpsk1** | two messages (`-> e, es, s, ss, psk` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` — **plus a PSK** | recipient's static key plus the PSK; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and it is authenticated only by the static–static `ss` DH, so it is **KCI-forgeable**; both harden once msg2 lands. The PSK does **not** stop the replay: an attacker replays recorded ciphertext and needs no PSK knowledge | position 1 |
+| **IKpsk1** | two messages (`-> e, es, s, ss, psk` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` — **plus a PSK** | recipient's static key plus the PSK; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and its asymmetric authentication is only the static–static `ss` DH, so it is **KCI-forgeable** by an attacker who holds the responder's private key *and* the PSK — as in `Kpsk0`, the PSK is what such an attacker additionally needs, not a repair of `ss`; both harden once msg2 lands. The PSK does **not** stop the replay: an attacker replays recorded ciphertext and needs no PSK knowledge | position 1 |
 | **IK** | two messages (`-> e, es, s, ss` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` | encrypted to the recipient's known static key; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and it is authenticated only by the static–static `ss` DH, so it is **KCI-forgeable**; both harden once msg2 lands | — |
 | **NK** | two messages (`-> e, es` / `<- e, ee`) | **none for the initiator — it is anonymous** (no static key); the **responder is authenticated to the initiator** via the `es` DH that binds the responder's known static key | encrypted to the responder's known static key | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 payload is replayable** on its own, for the same reason as `IK`'s; unlike `IK` it carries no sender authentication at all, so there is no KCI clause | — |
 | **IX** | two messages (`-> e, s` / `<- e, ee, se, s, es`) | **mutual** — no pre-known statics: the initiator is authenticated to the responder via `se`, the responder to the initiator via `es`; both statics are sent in-handshake | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper**; the responder's static is sent in msg2 after `ee` and is encrypted | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
@@ -161,10 +186,10 @@ monthly, on pushes to `main` and on demand, rather than on every `cargo test`.
 | **X** | one message (`-> e, es, s, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH); the sender's static is sent **encrypted in-band** (after `es`), not pre-shared | encrypted to the recipient's known static key; **the sender's identity is hidden from a passive eavesdropper** (its static rides encrypted after `es`) | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
 | **NX** | two messages (`-> e` / `<- e, ee, s, es`) | **responder only** — the initiator is anonymous (it has no static key); the responder is authenticated to the initiator via `es` | payload encrypted after `ee`; **the responder's static is sent encrypted in msg2, so it is hidden from a passive eavesdropper — but any anonymous initiator can ask for it**, since nothing gates the handshake | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
 | **XN** | three messages (`-> e` / `<- e, ee` / `-> s, se`) | **initiator only** — the responder is anonymous (it has no static key); the initiator is authenticated to the responder via `se` | payload encrypted after `ee`; the initiator's static is sent encrypted in msg3, so it is hidden from a passive eavesdropper — but it is **sent to a responder that was never authenticated**, and an active MITM can impersonate that responder outright | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **KN** | two messages (`-> e` / `<- e, ee, se`), initiator's static pre-shared (`-> s`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`, but the responder's identity is unverified, so the responder-to-initiator direction has only **weak** forward secrecy until the responder receives a transport message; nothing identifying is transmitted, though an **active** attacker impersonating the initiator who later obtains a candidate for the initiator's *private* key can confirm it | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **KN** | two messages (`-> e` / `<- e, ee, se`), initiator's static pre-shared (`-> s`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`, but the responder sends before it has evidence binding the initiator's ephemeral to the pre-shared static, so the responder-to-initiator direction has only **weak** forward secrecy until the responder receives a transport message; nothing identifying is transmitted, though an **active** attacker impersonating the initiator who later obtains a candidate for the initiator's *private* key can confirm it | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
 | **KK** | two messages (`-> e, es, ss` / `<- e, ee, se`), **both** statics pre-shared (`-> s`, `<- s`) | **mutual** — the responder via `es`/`ss`, the initiator via `ss` then `se`. The **msg1 (0-RTT) payload's** authentication rests on the static–static `ss` DH alone and is therefore **KCI-forgeable**; it hardens once msg2 lands | encrypted to the recipient's known static key; **nothing identifying is transmitted**, but a **passive** attacker can test candidate (responder private key, initiator public key) pairs against a recording | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, exactly as `IK`'s is | — |
 | **KX** | two messages (`-> e` / `<- e, ee, se, s, es`), initiator's static pre-shared (`-> s`) | **mutual** — the initiator via `se`, the responder via `es` | payload encrypted after `ee`; the responder's static is sent encrypted in msg2 but with only **weak** forward secrecy — the initiator's alleged ephemeral may have been forged by an active attacker, who could later compromise the **initiator's** static key, decrypt msg2, and learn which responder answered. The initiator's own pre-shared key carries `KN`'s active-attacker caveat | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **IN** | two messages (`-> e, s` / `<- e, ee, se`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper** — the weakest identity exposure of any pattern this crate ships. The responder's identity is unverified, so its own sends have only **weak** forward secrecy until it receives a transport message | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **IN** | two messages (`-> e, s` / `<- e, ee, se`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper** — the weakest identity exposure of any pattern this crate ships, shared with `IX`. The responder sends before it has evidence binding the initiator's ephemeral to the static it was just shown, so its own sends have only **weak** forward secrecy until it receives a transport message | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
 
 Notes:
 
@@ -179,7 +204,8 @@ Notes:
   transmits the **sender's** static **encrypted in-band** (after `es` keys the cipher),
   so the sender's identity is hidden from a passive eavesdropper. Its single message is
   the same token sequence as `IK`'s msg1 with no responder reply.
-- `IK` and `IKpsk1` are the **interactive mutually-authenticated handshakes**
+- `IK` and `IKpsk1` are the **interactive mutually-authenticated handshakes whose
+  initiator already knows the responder's static key and sends its own in msg1**
   (`IKpsk1` layers a PSK on top of `IK`). Forward secrecy and replay resistance are
   established only after the second message (the `ee` DH).
 - `NK` is an **interactive, responder-authenticated** handshake: the initiator is
@@ -240,13 +266,14 @@ Notes:
   **passive** attacker: one who records a handshake can test candidate **(responder
   private key, initiator public key) pairs**. Different attacker, different secret.
 
-- `KK` is the **zero-RTT** pattern — the only interactive one here whose first message
-  already carries an encrypted payload — and that payload is both **KCI-vulnerable**
-  (its authentication is the static–static `ss` DH, forgeable by anyone holding the
-  responder's private key) and **replayable** (nothing of the responder's contributes
-  to msg1). This is the same warning the one-way `K` row carries, for the same reason,
-  and it applies to `IK` and `IKpsk1`'s msg1 payloads too. Both properties harden once
-  msg2 lands.
+- `KK` is a **zero-RTT** pattern: like `IK` and `IKpsk1`, its first message already
+  carries an encrypted, sender-authenticated payload (`NK` and `XK` encrypt their msg1
+  payload too, but with no sender authentication at all). That payload is both
+  **KCI-vulnerable** (its authentication is the static–static `ss` DH, forgeable by
+  anyone holding the responder's private key) and **replayable** (nothing of the
+  responder's contributes to msg1). This is the same warning the one-way `K` row
+  carries, for the same reason. It applies to `IK`'s msg1 payload too, and to
+  `IKpsk1`'s, where a forger also needs the PSK. Both properties harden once msg2 lands.
 
 - **The `K`/`I` responder caveat.** For every pattern whose name begins with `K` or
   `I` — `KN`, `KK`, `KX`, `IN`, and the already-shipped `IK`, `IKpsk1` and `IX` — the
@@ -295,9 +322,11 @@ Honest caveats:
   trust is `eccoxide`'s underlying field arithmetic being constant-time, which is
   **not** independently verified here.
 - **Verification is intentionally variable-time.** ECDSA signature *verification*
-  computes `u1·G + u2·Q` with a variable-time multiply (`mul_vartime`). Every input on
-  the verify path — public key, signature, message hash — is public, so this is safe
-  and faster; no secret is involved.
+  computes `u1·G + u2·Q`. The `u2·Q` term uses a variable-time multiply
+  (`mul_vartime`); the generator term `u1·G` reuses the fixed-base comb (`mul_base`)
+  only because it is the fastest route for `G`. Every input on the verify path —
+  public key, signature, message hash — is public, so this is safe and faster; no
+  secret is involved.
 
 ### Apple Secure Enclave (macOS/iOS, opt-in)
 
@@ -313,11 +342,18 @@ Honest caveats:
   provider, only the Ed25519 *seed's at-rest storage* is hardware-protected: the seed
   is sealed (Noise-`N` to the device's Secure-Enclave P-256 key) into a 129-byte
   envelope and stored as a data-protection Keychain item, identically on macOS and
-  iOS. Protection of that item is `AfterFirstUnlockThisDeviceOnly` — i.e. device
+  iOS. Protection of that item is `AccessibleAfterFirstUnlockThisDeviceOnly` — i.e. device
   first-unlock, **not** a per-use biometric prompt.
-- The Keychain seal/store/load round-trip is **not exercised in CI** (it needs a
-  codesigned binary with the keychain entitlement and real Secure Enclave hardware);
-  that test is marked `#[ignore]`.
+- **No Secure Enclave path is exercised in CI.** Every test that reaches a real
+  Enclave key is kept from running. Three unit tests are marked `#[ignore]`: the
+  Ed25519 seed's Keychain seal/store/load round-trip and the persistent P-256 key's
+  generate/load/sign/delete round-trip (both need a codesigned binary with the
+  keychain entitlement and real Secure Enclave hardware), and signing with a
+  non-persisted Enclave key (needs the hardware). The `AppleSecureEnclave` usage
+  doctest is `no_run`: compiled, never executed. What CI does run on macOS is the software-backed `SecKey` paths
+  (ephemeral sign and ECDH, cross-checked against the software P-256 backend), the
+  shape of the Data Protection Keychain queries, and the Noise-`N` seal itself over
+  software keys.
 
 ### Ed25519 (software)
 
@@ -338,7 +374,7 @@ in-tree tests:
 | NIST ECC CDH | P-256 `Count=0` | NIST CAVP ECDH vector |
 | Noise handshake KATs (**P-256 / BLAKE2b**) | all **seventeen** patterns | frozen, replayed byte-for-byte (handshake ciphertexts + handshake hash + transport) |
 | Noise handshake KATs (**P-256 / SHA-256**) | patterns `N` / `IKpsk1` / `XX` | frozen, replayed byte-for-byte |
-| Noise handshake KATs, **third-party** (`cacophony`) | 20 patterns (the seventeen shipped plus `NNpsk0`/`NNpsk2`/`XXpsk3`) × {`25519`, `448`} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512} — **320** vectors | frozen, replayed byte-for-byte (handshake ciphertexts + recovered payloads + revealed statics + handshake hash + every transport message); **every pattern additionally replayed in the responder role** on all sixteen suites — 320 initiator + 320 responder replays, plus the staged `IK` and `IKpsk1` responder reads per suite = **672** tests. The thirteen interactive patterns pin responder-written bytes; the four one-way patterns have no responder write, so theirs pin the recipient read path and its transport receives. For `AESGCM` the transport replays are what pin the §12.4 big-endian nonce, which first differs from a little-endian one at transport message 2 (one-way patterns; message 4 for interactive ones, whose senders alternate). See `tests/vectors/cacophony/PROVENANCE.md` |
+| Noise handshake KATs, **third-party** (`cacophony`) | 20 patterns — the seventeen supported ones plus three test-only `psk` placements (`NNpsk0`/`NNpsk2`/`XXpsk3`, declared with `noise!` to exercise the macro's `psk` token at every position; not supported patterns, see [Scope](#scope)) — × {`25519`, `448`} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512} — **320** vectors | frozen, replayed byte-for-byte (handshake ciphertexts + recovered payloads + revealed statics + handshake hash + every transport message); **every pattern additionally replayed in the responder role** on all sixteen suites — 320 initiator + 320 responder replays, plus the staged `IK` and `IKpsk1` responder reads per suite = **672** tests. The sixteen interactive patterns (the thirteen supported plus the three test-only placements) pin responder-written bytes; the four one-way patterns have no responder write, so theirs pin the recipient read path and its transport receives. For `AESGCM` these replays are what pin the §12.4 big-endian nonce, which is byte-identical to a little-endian one at counter 0 and first differs at counter 1. The four three-message patterns (`XK`, `XX`, `XN`, `XXpsk3`) reach counter 1 inside the handshake (msg3's `s` is encrypted under it), so their handshake bytes already pin it; for the other sixteen it is the transport replays that do, at the second transport message for the one-way patterns and the third for the two-message interactive ones, whose senders alternate. See `tests/vectors/cacophony/PROVENANCE.md` |
 | FIPS 180-4 SHA-256 digests | `""`, `"abc"`, the 448-bit message | NIST, pinned as hex |
 | RFC 4231 HMAC-SHA-256 | cases 1, 2, 3, 6 | RFC 4231 §4, pinned as hex |
 | FIPS 180-4 SHA-512 digests | `""`, `"abc"`, the 896-bit message | NIST, pinned as hex |
@@ -348,7 +384,7 @@ in-tree tests:
 | Noise interop, **X25519** | patterns `N` / `IK` / `XX` | byte-for-byte agreement with `snow`, live (unfrozen). Runs in **`hiss-interop`** — a monthly cron, pushes to `main`, plus `workflow_dispatch` — **not** under `cargo test` and not a release gate |
 | Noise interop, **X25519 × AESGCM** | patterns `N` / `NN` / `XX` / `IK` / `Kpsk0` × all four hashes × both role assignments | byte-for-byte agreement with `snow`'s RustCrypto AES-GCM, live (unfrozen), four transport messages per direction so the nonce counter passes 0 in every pattern shape. Same `hiss-interop` schedule — not a release gate |
 | Noise round-trip, **X448** | pattern `XX` | hiss↔hiss self round-trip; `snow` has no `448` resolver, so no live interop is possible |
-| Negative / boundary sweeps | per-pattern, deterministic | every-byte tamper, every-prefix truncation, over-length, ciphertext bit-flip, replay, out-of-order, wrong-PSK → all rejected |
+| Negative / boundary sweeps | eleven patterns (`N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`) over P-256 / ChaChaPoly / BLAKE2b, deterministic | every-byte tamper of every handshake message; on an `N` transport, every-byte ciphertext tamper, replay and out-of-order; `Kpsk0` wrong-PSK; a non-canonical ephemeral encoding → all rejected. The other six patterns (`NX`, `XN`, `KN`, `KK`, `KX`, `IN`) are not swept. Truncated and over-length handshake messages are no longer swept at run time: `read_message_N` takes `&[u8; MSGn_SIZE]`, so a wrong-length buffer is a compile error, pinned by a `compile_fail` doctest on `noise!` |
 
 The Wycheproof corpora are third-party authoritative. The negative sweeps are
 generated deterministically (each driver runs a genuine handshake that must complete
@@ -380,9 +416,9 @@ first, so the tests are non-vacuous).
 > independent* implementation. `tests/vectors/cacophony/PROVENANCE.md` records the
 > pins, the filter and the licence chain.
 >
-> Residual: these replays call only the plain readers; the `read_message_N_with`
-> per-peer-PSK and verification-closure variants are never exercised against
-> third-party vectors.
+> Residual: apart from the staged `IK` / `IKpsk1` responder reads, these replays call
+> only the plain readers; the `read_message_N_with` per-peer-PSK and
+> verification-closure variants are never exercised against third-party vectors.
 >
 > The primitives underneath are separately anchored: the SHA-256, SHA-512 and
 > BLAKE2s rows above are NIST / RFC 4231 / RFC 7693 vectors — except HMAC-BLAKE2s,
@@ -390,16 +426,25 @@ first, so the tests are non-vacuous).
 > HMAC and Wycheproof ships no HMAC-BLAKE2 file, so those four values are
 > cross-generated and agreed by two implementations independent of `cryptoxide`.
 > They are not presented as standards-body vectors. The stronger check on that path
-> is the `cacophony` corpus, which runs `Blake2s::hmac` on every `mix_key` of 22
-> handshakes against an implementation `hiss` did not write.
+> is the `cacophony` corpus, which runs `Blake2s::hmac` on every `mix_key` of its 80
+> BLAKE2s vectors — each replayed in both roles — against an implementation `hiss`
+> did not write.
 
 ## Signature malleability and encoding
 
-- **Deterministic nonces.** ECDSA signing uses **RFC 6979** deterministic nonces
-  (HMAC-SHA256 DRBG); no randomness is involved in signing, eliminating the
-  catastrophic private-key leak from nonce reuse or a biased RNG.
-- **Low-S on signing.** Produced signatures are normalized to the canonical **low-S**
-  form (`s = min(s, n − s)`), so `hiss` never emits a malleable high-S signature.
+- **Deterministic nonces (software backend).** Software P-256 ECDSA signing uses
+  **RFC 6979** deterministic nonces (HMAC-SHA256 DRBG); no randomness is involved in
+  signing, eliminating the catastrophic private-key leak from nonce reuse or a biased
+  RNG.
+- **Low-S on signing (software backend).** Signatures produced by the software backend
+  are normalized to the canonical **low-S** form (`s = min(s, n − s)`), so that backend
+  never emits a malleable high-S signature.
+- **The Apple Secure Enclave path is neither.** P-256 signatures from
+  `AppleSecureEnclave` are produced by Apple's Security framework, which derives its
+  own per-signature nonce: signing the same message twice yields two different
+  signatures, and `hiss` decodes the DER it returns without normalizing `s`, so a
+  high-S signature can be emitted on that path. Both are properties of the platform
+  implementation, which `hiss` does not control.
 - **Verification accepts high-S.** Verification follows standard ECDSA and accepts
   both low-S and high-S encodings (matching the Wycheproof `valid` expectations). A
   caller that needs strict low-S on *inbound* signatures must enforce it itself.
@@ -411,8 +456,8 @@ first, so the tests are non-vacuous).
 
 ## Randomness requirements
 
-`hiss` **pulls in no entropy source of its own.** `getrandom` is not a runtime
-dependency of the published crate.
+`hiss`'s software backend **pulls in no entropy source of its own.** `getrandom` is
+not a runtime dependency of the published crate.
 
 - The software provider is `EphemeralOnly<R>`, owning a **caller-supplied**
   `R: CryptoRng` (`rand_core` 0.10, re-exported as `hiss::rand_core`).
@@ -426,17 +471,27 @@ dependency of the published crate.
   key. (With a sound CSPRNG this path is effectively unreachable.)
 - `Psk::generate` is **infallible**: any 32 random bytes form a valid PSK, so there is
   no error path to surface.
+- The Apple Secure Enclave provider is the exception: it takes **no** caller RNG. Its
+  P-256 keys are generated by Apple's Security framework (inside the enclave for static
+  keys, as a software `SecKey` for handshake ephemerals) and its Ed25519 seeds are drawn
+  from `SecRandomCopyBytes`. On that backend the platform generator is the entropy
+  source, and its soundness is the platform's responsibility.
 
 ## Secret handling and zeroization
 
 Primary secret types are wiped on drop using volatile writes followed by a
 best-effort compiler fence:
 
-- P-256 and Ed25519 private keys
+- Software private keys — P-256, X25519, X448 and Ed25519 (seed and cached keypair).
+  An Apple Secure Enclave P-256 key is a `SecKey` handle with nothing for `hiss` to
+  wipe: an enclave key's scalar never enters process memory, and the provider's
+  handshake ephemerals are software `SecKey`s whose scalar lives in Security-framework
+  memory that `hiss` cannot reach
 - `Psk`
 - `SharedSecret`
-- `CipherState` (AEAD key + nonce) — including the cipher's **expanded** key, which
-  `Cipher::Key` requires each implementation to scrub on drop
+- `CipherState` (the AEAD key) — including the cipher's **expanded** key, which
+  `Cipher::Key` requires each implementation to scrub on drop. The nonce counter is not
+  secret; it is reset with an ordinary store, not a volatile one
 - `SymmetricState` (chaining key; handshake mix/`split` intermediates are wiped inline)
 - The datagram receive ratchet's current and previous epoch keys
 
@@ -462,14 +517,19 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   `Transport::into_datagram_with_epoch` moves the receive key out of its `CipherState`
   into the epoch ratchet, leaving the moved-from slot's key bytes as dead stack of that
   function (the source state is unkeyed afterwards, so its drop wipes nothing). This is
-  the same class as the point above — once per key or once per session, rather than once
-  per message as before 0.4.0.
+  the same class as the point above — once per key or once per session, not once per
+  message.
 - **Library-owned intermediates are not zeroized.** Secret values materialized inside
   the underlying libraries — `eccoxide` `Scalar`/`Point` values created during DH,
   signing, and key generation, and `cryptoxide`-internal scratch buffers other than the
   AEAD key schedule described above — are **not** wiped, because `hiss` cannot reach
   inside those library-owned types. This is a known, accepted limitation that depends
   on upstream support to close.
+- **The RFC 6979 nonce state is not wiped.** Software ECDSA signing derives its nonce in
+  `hiss`'s own code: the HMAC-DRBG's `K` and `V` are plain 32-byte stack arrays, and the
+  accepted `V` is the signature nonce's byte encoding. Neither is zeroized when signing
+  returns, so — unlike the handshake's mix/`split` intermediates — they remain as dead
+  stack until overwritten. This one is `hiss`'s own to close, not upstream's.
 - **`seed()` exposes raw secret bytes.** `SoftwareEd25519PrivateKey::seed()` returns
   the raw 32-byte seed (needed to persist/seal the key). The owning key zeroizes on
   drop, but any bytes a caller copies out are the caller's responsibility.
@@ -494,10 +554,13 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   which `hiss` does not independently verify. The requirement is pinned to that one
   release because the next, 0.5.1, lost the property in its compiled form — see
   [Software P-256](#software-p-256-default-backend-all-platforms).
-- **Unproven Enclave path.** The Apple Keychain seal/store/load path is not exercised
-  in CI (requires codesigned binary + Secure Enclave hardware).
+- **Unproven Enclave path.** No test that reaches a real Secure Enclave key runs in
+  CI: the three unit tests are `#[ignore]` and the usage doctest is `no_run` (they
+  need Secure Enclave hardware, and the two Keychain round-trips a codesigned binary
+  as well). See
+  [Apple Secure Enclave](#apple-secure-enclave-macosios-opt-in).
 
 ---
 
-*This document describes the security posture of `hiss` as of `0.1.x`. If you find a
+*This document describes the security posture of `hiss` as of `0.4.x`. If you find a
 discrepancy between this document and the code, that is itself a bug worth reporting.*

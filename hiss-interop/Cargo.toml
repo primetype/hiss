@@ -2,9 +2,9 @@
 name = "hiss-interop"
 version = "0.1.0"
 edition = "2024"
-# Depends on `hiss` (edition 2024, MSRV 1.96) by path, so this crate needs at
+# Depends on `hiss` (edition 2024, MSRV 1.97) by path, so this crate needs at
 # least the same toolchain.
-rust-version = "1.96"
+rust-version = "1.97"
 publish = false
 license = "MIT OR Apache-2.0"
 description = "Cross-implementation interop suite and comparison benchmarks for hiss, against snow."

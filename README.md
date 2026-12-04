@@ -122,8 +122,8 @@ page. Three things differ.
 
 **The pattern is a type, not a string.** In `snow`, the pattern is data: the builder
 parses `"Noise_XX_25519_ChaChaPoly_BLAKE2s"` at runtime, and every session is the same
-`HandshakeState` type, whose `read_message` / `write_message` take `&mut self` and accept
-calls in any order. In `hiss`, the `noise!` block compiles the pattern into its own state
+`HandshakeState` type, whose `read_message` / `write_message` take `&mut self`, so an
+out-of-turn call compiles and is caught only at runtime. In `hiss`, the `noise!` block compiles the pattern into its own state
 machine: `XX` from the Quickstart is a type, each message is its own method, and each call
 consumes the state before it. Wrong order, a skipped message, or using the channel before
 the handshake finishes will not compile — nor will [a pattern that never keys the
@@ -143,16 +143,15 @@ be the Apple Secure Enclave, which generates the static key internally and never
 it — your process only ever holds a handle. See [Providers](#providers).
 
 **Choose snow** if you need more of Noise than this covers — the **23 deferred
-patterns** (spec §7.6), the `fallback` modifier, the non-specification `XChaChaPoly`
-cipher, and swappable crypto backends including `ring`. Four axes where it is no longer
-ahead: the **fundamental** patterns, all fifteen of which hiss now ships; the hashes —
-snow's set is the specification's four, and so is hiss's; the ciphers — both of the
-specification's, `ChaChaPoly` and `AESGCM`; and PSK placement — `noise!` takes a `psk`
-token anywhere in a message, and every position a `pskN` modifier can name
-(`psk0`–`psk3`) is pinned by a third-party `cacophony` vector.
+patterns** (spec §7.6), PSK variants other than `Kpsk0` and `IKpsk1`, the
+non-specification `XChaChaPoly` cipher and `BLAKE3` hash, and swappable crypto backends
+including `ring`. (Neither implements the `fallback` modifier.) Three axes where it is
+no longer ahead: the **fundamental** patterns, all fifteen of which hiss now ships; the
+specification's four hashes; and the specification's two ciphers, `ChaChaPoly` and
+`AESGCM`.
 
 One choice that isn't a comparison: production cryptography here is `cryptoxide` and
-`eccoxide`, nothing else.
+`eccoxide`, nothing else — apart from the Secure Enclave provider, whose P-256 is Apple's.
 
 ## Supported suite
 
@@ -160,16 +159,17 @@ This release targets a narrow suite matrix and a fixed set of patterns:
 
 | Axis    | Supported |
 |---------|-----------|
-| Patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN`, `NNpsk0`, `NNpsk2`, `XXpsk3` |
+| Patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` |
 | Curves  | NIST **P-256** (secp256r1), **X25519** (Curve25519, the Noise `25519` curve), and **X448** (the Noise `448` curve) |
 | Cipher  | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four |
 
-That pattern row is **all fifteen** of Noise's fundamental patterns plus five PSK
-variants — one for every position a `pskN` modifier can name, `psk0` through `psk3`
-(there is no `psk4` to support: no fundamental pattern has a fourth message). The
-`noise!` macro itself takes a `psk` token anywhere in any message; the five variants
-are the placements with a vector behind them. Conformance is anchored against
+That pattern row is **all fifteen** of Noise's fundamental patterns plus two PSK
+variants, `Kpsk0` and `IKpsk1`. The `noise!` macro itself takes a `psk` token anywhere
+in any message, and the test suite declares three more placements (`NNpsk0`, `NNpsk2`,
+`XXpsk3`) so that every `pskN` position is replayed against a third-party vector — but
+those are test declarations, not supported patterns: they have no P-256 vectors, no
+negative tests and no entry in [SECURITY.md](SECURITY.md). Conformance is anchored against
 [`snow`](https://crates.io/crates/snow) — by the frozen vectors snow generated, which
 every build replays, and by the live interop suite in `hiss-interop`, which runs
 occasionally. What is planned beyond
@@ -183,16 +183,16 @@ pinned by the same third-party `cacophony` corpus and by live `snow` interop; on
 Silicon, where `cryptoxide` reaches the ARMv8 AES and `pmull` instructions, it is over
 five times as fast, but on every other target `cryptoxide`'s AES-GCM is portable software,
 and it is the cipher that costs memory — a cipher state holds the *expanded* key, which for
-AES-256-GCM makes the state 528 bytes on `aarch64` and 992 on the portable path,
+AES-256-GCM makes the state 528 bytes on Apple Silicon and 992 on the portable path,
 against `ChaChaPoly`'s 48. So reach for it when a peer requires it or you have measured
 on your hardware. For the curve,
 **use `X25519`**, as the Quickstart does, unless you need the Apple Secure Enclave, which
 speaks `P256` and nothing else, or want `X448`'s larger margin. For the hash, **use
 `Blake2b`** — it is what the Quickstart uses and the only one with the full
 seventeen-pattern frozen P-256 matrix; the other three are there for peers that require
-them. All four are covered by primitive vectors from the relevant standard and by frozen
-**third-party** (`cacophony`) Noise vectors over `25519` and `448` across all twenty
-patterns, plus live `snow` interop on `XX` in `hiss-interop`. With `X448`, prefer a
+them. SHA-256, SHA-512 and BLAKE2s are covered by primitive vectors from the relevant
+standard (BLAKE2b has none in-tree), and all four by frozen **third-party**
+(`cacophony`) Noise vectors over `25519` and `448` across all seventeen patterns, plus live `snow` interop on `XX` in `hiss-interop`. With `X448`, prefer a
 512-bit hash
 (`Blake2b` or `Sha512`).
 
@@ -261,9 +261,10 @@ The same guard rejects a Diffie–Hellman over a key that has not been transmitt
 key sent twice, and a Diffie–Hellman in a pre-message — the rules of Noise §7.3, checked
 by the type system.
 
-Both messages are pinned by tests — the first by `tests/ui/duplicate_token.stderr`, the
-second by a `compile_fail` doctest on `WellFormed` — so they stay true as the crate
-changes. (Diagnostic text verbatim; paths and line wrapping tidied for print.)
+The first message is pinned verbatim by `tests/ui/duplicate_token.stderr`. For the
+second, a `compile_fail` doctest on `WellFormed` pins that such a pattern is rejected,
+though not the wording. (Diagnostic text verbatim; paths and line wrapping tidied for
+print.)
 
 ## Providers
 
@@ -274,7 +275,7 @@ is the `alice_keys` argument in the Quickstart. Two ship with the crate:
 | Provider | Platforms | Where the private key lives | Curves |
 |----------|-----------|-----------------------------|--------|
 | `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | P-256, X25519, X448 (DH); Ed25519 (signing only) |
-| `AppleSecureEnclave` | macOS, iOS | inside the enclave — your process only ever holds a handle | P-256 |
+| `AppleSecureEnclave` | macOS, iOS | the static key inside the enclave — your process only ever holds a handle (handshake ephemerals are software `SecKey`s) | P-256 (DH); Ed25519 (software keys, signing only) |
 
 `EphemeralOnly` is the default, and what the Quickstart uses. Its name means *no built-in
 persistence*, not "no long-term keys": it does generate the static key that `XX`
@@ -346,14 +347,14 @@ feature that turns the library's API on or off: `noise!` needs none, because
 
 ## How this is tested
 
-No audit has happened. This is what stands in for one — every row runs in CI on each
-commit.
+No audit has happened. This is what stands in for one — every row but the first runs in
+CI on each commit.
 
 | Check | What it establishes |
 |-------|---------------------|
-| **Interoperability with [`snow`](https://crates.io/crates/snow)** | 28 tests over P-256 and 5 over X25519, plus 40 over X25519 with `AESGCM` across all four hashes, run one side of a handshake with `hiss` and the other with `snow`, then require both to derive the same handshake hash and to exchange transport messages in both directions. A one-byte disagreement between the two implementations fails the suite. These live in the separate `hiss-interop` crate and run monthly, on pushes to `main`, and on demand — **not** on every `cargo test`, and not as a release gate; what runs per-commit is the frozen vectors above. |
-| **Frozen known-answer vectors (P-256, `snow`-generated)** | 17 tests replay byte-for-byte expectations across all seventeen patterns, with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
-| **Frozen third-party vectors (`cacophony`)** | 672 tests replay a 320-vector subset of the community `cacophony` corpus — all twenty patterns, in both roles, over `{25519, 448} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512}`, plus the staged `IK` and `IKpsk1` responder reads on each of the sixteen suites — checking every handshake ciphertext, every recovered payload, revealed statics, the final handshake hash, and every transport message. Neither hiss nor `snow` produced these vectors, they are the only cross-implementation check `448` has (snow's own harness skips its `448` vectors), they pin every `pskN` placement, `psk0`–`psk3`, and their six-message shape is what pins `AESGCM`'s big-endian nonce, which first differs from a little-endian one at transport message 2 (one-way patterns; message 4 for interactive ones, whose senders alternate). Provenance and licence chain: `tests/vectors/cacophony/PROVENANCE.md`. |
+| **Interoperability with [`snow`](https://crates.io/crates/snow)** | 28 tests over P-256 and 5 over X25519, plus 40 over X25519 with `AESGCM` across all four hashes, run one side of a handshake with `hiss` and the other with `snow`, then require each side to accept the other's messages and decrypt its transport traffic — both directions for the interactive patterns (four each way under `AESGCM`), one way for the one-way seals; most of the ChaChaPoly interactive tests also require both sides to derive the same handshake hash. A one-byte disagreement between the two implementations fails the suite. These live in the separate `hiss-interop` crate and run monthly, on pushes to `main`, and on demand — **not** on every `cargo test`, and not as a release gate; what runs per-commit is the frozen vectors above. |
+| **Frozen known-answer vectors (P-256, `snow`-generated)** | 20 tests replay byte-for-byte expectations — all seventeen patterns over `BLAKE2b`, plus `N`, `IKpsk1` and `XX` over `SHA256` — with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
+| **Frozen third-party vectors (`cacophony`)** | 672 tests replay a 320-vector subset of the community `cacophony` corpus — the seventeen supported patterns plus three test-only `psk` placements (`NNpsk0`, `NNpsk2`, `XXpsk3`), in both roles, over `{25519, 448} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512}`, plus the staged `IK` and `IKpsk1` responder reads on each of the sixteen suites — checking every handshake ciphertext, every recovered payload, revealed statics, the final handshake hash, and every transport message. Neither hiss nor `snow` produced these vectors, they are the only cross-implementation check `448` has (snow's own harness skips its `448` vectors), they exercise the macro's `psk` token at every position, `psk0`–`psk3`, and their six-message shape is what pins `AESGCM`'s big-endian nonce, which first differs from a little-endian one at counter 1 — inside the handshake for the three-message patterns (msg3's `s`), otherwise at the second transport message for one-way patterns and the third for two-message interactive ones, whose senders alternate. Provenance and licence chain: `tests/vectors/cacophony/PROVENANCE.md`. |
 | **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
 | **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
 | **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
@@ -413,12 +414,12 @@ issue.
 
 ## Minimum supported Rust version
 
-`hiss` uses the Rust 2024 edition and declares an MSRV of **1.96**, enforced in CI by
+`hiss` uses the Rust 2024 edition and declares an MSRV of **1.97**, enforced in CI by
 the `msrv` job (`cargo check --all-features --all-targets` on the pinned toolchain).
 
 The MSRV tracks a recent stable, **floored at `stable − 3`**: it is bumped only once it
-would fall more than three releases behind current stable. It is set at the current
-stable today and will begin moving once stable advances past 1.99. The declared value
+would fall more than three releases behind current stable. It is 1.97 today, with
+stable at 1.100, and is due for 1.98 once stable reaches 1.101. The declared value
 lives in `Cargo.toml` (`rust-version`); keep it and the `msrv` CI job in lockstep.
 
 ## License

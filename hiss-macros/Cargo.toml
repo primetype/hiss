@@ -3,7 +3,7 @@ name = "hiss-macros"
 version = "0.3.3"
 edition = "2024"
 # Keep in lockstep with the `hiss` crate's MSRV policy (see ../Cargo.toml).
-rust-version = "1.96"
+rust-version = "1.97"
 authors = ["Nicolas Di Prima <nicolas@primetype.co.uk>"]
 license = "MIT OR Apache-2.0"
 description = "Compile-time Noise handshake code generation for the hiss crate."

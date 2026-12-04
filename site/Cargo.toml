@@ -5,7 +5,7 @@ edition = "2021"
 # No hiss dependency today, but phase 2 adds one as a dev-dependency (fixture
 # pinning test), which needs hiss's toolchain. `rust-toolchain.toml` pins
 # stable, which satisfies it.
-rust-version = "1.96"
+rust-version = "1.97"
 publish = false
 license = "MIT OR Apache-2.0"
 description = "The hiss one-page site (Leptos CSR + Trunk + TailwindCSS)."

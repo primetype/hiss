@@ -40,15 +40,18 @@
 //! substitution. What the AESGCM half adds is not more patterns but a second
 //! AEAD under the same third-party oracle: the tag width pins
 //! `AesGcm::TAG_SIZE` against the corpus rather than against itself, and the
-//! transport replays reach the counters where Noise §12.4's **big**-endian
-//! nonce first differs from §12.3's little-endian one. Counter 0 is twelve
-//! zero bytes either way, so a wrong-endian AESGCM agrees with the corpus
-//! through the handshake and the first transport message and diverges at
-//! transport message 2 (one-way patterns) or 4 (interactive ones, whose
-//! senders alternate); six-message vectors reach both.
+//! replays reach the counter where Noise §12.4's **big**-endian nonce first
+//! differs from §12.3's little-endian one. Counter 0 is twelve zero bytes
+//! either way, so a wrong-endian AESGCM first diverges at counter 1. The four
+//! three-message patterns (`XK`, `XX`, `XN`, `XXpsk3`) reach it inside the
+//! handshake: msg3's `s` is encrypted under it. The other sixteen reach it in
+//! the transport replays, at vector message 2 for the one-way patterns (their
+//! second transport message) and 4 for the two-message interactive ones
+//! (their third, since senders alternate); six-message vectors reach both.
 //!
 //! The two roles do not buy the same thing, and the split is worth stating.
-//! The thirteen interactive patterns have a responder-**written** message, so
+//! The sixteen interactive patterns (the thirteen built-in ones and the three
+//! psk placements) have a responder-**written** message, so
 //! their responder replay pins those bytes against the corpus. The four
 //! one-way patterns (`N`, `K`, `Kpsk0`, `X`) have none, so theirs adds no
 //! wire-byte assertion — what it pins is the recipient **read** path: msg1

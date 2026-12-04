@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **MSRV raised from 1.96 to 1.97**, for `hiss` and `hiss-macros`. This is the
+  `stable − 3` policy applied with stable at 1.100, not a response to any
+  language feature: nothing in either crate needs 1.97, and both still built
+  on 1.96 before the change. A consumer on 1.96 now gets cargo's
+  `rust-version` error instead of a build.
+
 - **`eccoxide` moved from `>=0.4.3, <0.5` to `>=0.5.0, <0.5.1` — one release, and
   deliberately not the latest.** Consumer-visible as a dependency requirement,
   not as an API change: nothing in `hiss`'s public surface moves, no `eccoxide`
@@ -40,6 +46,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   graph gets a resolution failure, not a second copy, until the ceiling is
   raised — which happens when upstream ships an inversion that *compiles*
   branch-free.
+
+### Documentation
+
+- **`SECURITY.md` corrected against the code, section by section.** No behaviour
+  changes; these are statements the document made that the repository did not
+  support. The ones that change what a reader may rely on:
+  - **Signing on the Apple Secure Enclave backend is neither RFC 6979 nor
+    low-S.** The document claimed both crate-wide; they hold for the software
+    P-256 backend only. The enclave path uses the platform's own nonces and
+    `hiss` does not normalize `s`.
+  - **Datagram mode does not reject replays or reordering.** The threat model
+    listed replay and out-of-order rejection without qualification; it is a
+    property of the in-order `Transport`, and `DatagramRecv::decrypt_at` leaves
+    it to the caller.
+  - **No Secure Enclave path runs in CI.** The document named one `#[ignore]`
+    test; every test that reaches a real enclave key is skipped.
+  - **The RFC 6979 nonce state is not wiped.** Added to the zeroization limits:
+    the HMAC-DRBG's `K` and `V` in `hiss`'s own signer are left on the stack.
+  - **The Apple provider draws its own entropy** (`SecRandomCopyBytes` and the
+    Security framework); "pulls in no entropy source" is true of the software
+    backend only.
+  - **Wrong-length handshake messages are a compile error, not a run-time
+    sweep**, and the negative sweeps cover eleven of the seventeen built-in
+    patterns, not all of them.
+
+  Also: the `KN`, `IN`, `IKpsk1` and `KK` entries give the right cause for the
+  properties they state; live snow interop is stated per pattern (eleven of
+  seventeen over P-256); stale counts, version strings (`0.1.x`) and pattern
+  lists are brought up to date.
+
+- **`NNpsk0`, `NNpsk2` and `XXpsk3` are no longer listed as supported
+  patterns**, in `README.md` or `SECURITY.md`. They were added to both lists
+  in 0.3.1, but they have only ever existed as `noise!` declarations in the
+  cacophony test: no marker in `hiss::noise::pattern`, no P-256 vectors, no
+  negative tests, no row in the per-pattern security table. The supported set
+  is the seventeen built-in patterns. The tests stay, and say what they are —
+  the macro's `psk` token exercised at every position against third-party
+  vectors. `README.md` also stops claiming parity with `snow` on PSK
+  placement.
+
+- **`README.md` corrected against the code and against `snow` 0.10.3.** The
+  comparison no longer credits `snow` with the `fallback` modifier (it rejects
+  it, as `hiss` does) or says its handshake calls are accepted in any order
+  (they are turn-checked at run time, not at compile time), and it names
+  `snow`'s optional `BLAKE3`. The interop row says what those tests assert —
+  the handshake hash is compared in most ChaChaPoly interactive tests, not in
+  all 73 — and that it is the one row that does not run on every commit. The
+  P-256 known-answer row counts 20 tests, not 17 (the three `SHA256` vectors
+  were missing). BLAKE2b is no longer said to have a standards vector
+  in-tree; the AES-GCM state size is tied to Apple Silicon, not `aarch64`;
+  the `AppleSecureEnclave` row lists Ed25519 signing and says handshake
+  ephemerals are software keys; and the second compile error shown is
+  described as rejected-by-test rather than pinned word for word.
+
+- **Three pattern doc comments corrected** in `src/noise/pattern.rs`: `KK` is
+  not the only built-in interactive pattern with an encrypted first message
+  (`IK` and `IKpsk1` have one too); `KX`'s weak-forward-secrecy caveat turns
+  on a later compromise of the *initiator's* static key, not the responder's;
+  and `IN`'s cleartext initiator identity is shared with `IX`. The crate-level
+  example now names `hiss = "0.4"`.
 
 ## [0.4.2] - 2026-09-03
 

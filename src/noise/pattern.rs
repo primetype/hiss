@@ -333,8 +333,9 @@ hiss_macros::noise! {
 
 hiss_macros::noise! {
     /// `KK` — interactive mutual authentication with **both** static keys
-    /// pre-shared, and the only built-in interactive pattern offering
-    /// **zero-RTT**: msg1's payload is already encrypted.
+    /// pre-shared, and a **zero-RTT** pattern: like [`IK`] and [`IKpsk1`],
+    /// msg1's payload is already encrypted and sender-authenticated. ([`NK`]
+    /// and [`XK`] encrypt theirs too, but authenticate no sender.)
     ///
     /// That zero-RTT payload carries two caveats, and both matter. Its sender
     /// authentication rests on the static–static `ss` DH, so it is
@@ -366,7 +367,7 @@ hiss_macros::noise! {
     ///
     /// The responder's identity has only **weak** forward secrecy: the
     /// initiator's alleged ephemeral may have been forged by an active
-    /// attacker, so a later compromise of the responder's static key can
+    /// attacker, so a later compromise of the *initiator's* static key can
     /// expose which responder answered. The initiator's own key, being
     /// pre-shared, carries the same active-attacker caveat as [`KN`].
     ///
@@ -389,7 +390,8 @@ hiss_macros::noise! {
     /// **The initiator's static key travels in msg1 in the clear**, before
     /// any DH keys the cipher — so a *passive* observer learns the
     /// initiator's identity outright. That is the weakest identity exposure
-    /// of any pattern this crate ships; prefer [`KN`] (pre-share it) or
+    /// of any pattern this crate ships — only [`IX`] shares it; prefer [`KN`]
+    /// (pre-share it) or
     /// [`XN`] (send it encrypted in msg3) whenever the initiator's identity
     /// is worth hiding.
     ///
