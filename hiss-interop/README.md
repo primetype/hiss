@@ -17,7 +17,7 @@ compiles. Moving it out took that graph from 195 packages to 132.
 | `tests/snow_aesgcm.rs` | 43 tests, X25519 × **AESGCM** × all four hashes: `N`/`NN`/`XX`/`IK`/`Kpsk0` in both role assignments against snow's RustCrypto AES-GCM, plus three guards |
 | `tests/snow_diag.rs` | 2 primitive/handshake diagnostics against snow's own dependencies |
 | `tests/generate_p256_vectors.rs` | the `#[ignore]` regenerators for hiss's frozen P-256 corpora |
-| `benches/comparison.rs` | the hiss-vs-snow benchmark, both arms in one Criterion run — handshakes over three curves, transport over **both ciphers** (round trip, encrypt-only, decrypt-only) |
+| `benches/comparison.rs` | the hiss-vs-snow benchmark, both arms in one Criterion run — handshakes over five curves, transport over **both ciphers** (round trip, encrypt-only, decrypt-only) |
 | `benches/suite_25519_aesgcm_sha256.rs` | one suite end to end, `Noise_*_25519_AESGCM_SHA256`: `N`/`IK`/`XX` handshakes and transport at 64 B / 1 KiB / 16 KiB / 65519 B, hiss vs snow, with bytes-per-second throughput |
 
 ## Running it
@@ -79,10 +79,20 @@ smaller than that as none.
 | `handshake_N` / `IK` / `XX`, X25519 | 81.6 / 246.8 / 202.1 µs | 82.1 / 243.5 / 203.9 µs |
 | `handshake_N` / `IK` / `XX`, P-256 | 207.9 / 739.6 / 578.3 µs | 556.0 µs / 1.66 ms / 1.37 ms |
 | `handshake_N` / `IK` / `XX`, X448 | 403.6 µs / 1.21 ms / 1.00 ms | — (snow has no `448`) |
+| `handshake_N` / `IK` / `XX`, P-384 † | 731.5 µs / 2.59 ms / 2.04 ms | — (snow has no P-384) |
+| `handshake_N` / `IK` / `XX`, P-521 † | 605.6 µs / 2.11 ms / 1.67 ms | — (snow has no P-521) |
 | `transport_1KiB` round trip, AESGCM | 370 ns | 635 ns |
 | `transport_1KiB` round trip, ChaChaPoly | 1.94 µs | 2.06 µs |
 | `transport_1KiB_encrypt`, AESGCM / ChaChaPoly | 170 ns / 962 ns | 304 ns / 1.02 µs |
 | `transport_1KiB_decrypt`, AESGCM / ChaChaPoly | 222 ns / 1.01 µs | 336 ns / 1.06 µs |
+
+† The P-384 and P-521 rows come from a later run the same day: hiss `main`
+at the commit that added the two curves (after 0.4.3), same toolchain and
+flags, but a busier machine. In that run every other handshake row came out
+2–10 % above its figure in this table (hiss P-256: 222.7 / 786.6 / 630.7 µs),
+so read these two rows as high by about that much. Two runs agreed to within
+3 % on them. The ratio inside that run is the steadier figure: P-384 costs
+about 3.3× P-256 and P-521 about 2.7×, in every pattern and in both runs.
 
 `benches/suite_25519_aesgcm_sha256.rs`, `Noise_*_25519_AESGCM_SHA256`:
 
@@ -102,6 +112,8 @@ What the tables say, in order of how much it matters:
   the 3 % run-to-run spread, or just outside it (ChaChaPoly round trip: hiss
   6 % ahead).
 - **P-256 handshakes are where hiss is clearly faster**: 2.3× to 2.7×.
+- **P-384 and P-521 have no snow column**: snow has neither curve. P-521 is
+  faster than P-384 in every pattern.
 - **hiss leads on AES-GCM, and the lead is mostly a per-message cost.** It is
   4.0× at 64 B, 1.7× at 1 KiB and 1.2× from 16 KiB up, where both stacks are
   at their bulk rate.
