@@ -37,6 +37,7 @@
 
 pub mod ed25519;
 pub mod p256;
+mod sec2;
 pub mod x25519;
 pub mod x448;
 

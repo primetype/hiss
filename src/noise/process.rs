@@ -237,6 +237,15 @@ where
     Ok(())
 }
 
+/// Stack scratch for a decrypted remote static key in [`recv_s`].
+///
+/// A fixed size because `[u8; Cu::PUBLIC_KEY_SIZE + Ci::TAG_SIZE]` is not
+/// expressible on stable Rust. 160 holds a 133-byte public key plus a
+/// 16-byte tag (149) with headroom; the `const` assertion in `recv_s` turns
+/// any curve/cipher pair that would not fit into a compile error at the
+/// instantiation.
+const RECV_S_SCRATCH_SIZE: usize = 160;
+
 pub(crate) fn recv_s<Cu, Ci, H, CP>(
     inner: &mut HandshakeInner<Cu, Ci, H, CP>,
     buffer: &mut RecvBuffer<'_>,
@@ -257,11 +266,11 @@ where
     // Public key size is bounded — stack-allocate the output.
     const {
         assert!(
-            Cu::PUBLIC_KEY_SIZE + Ci::TAG_SIZE <= 128,
-            "curve public key + AEAD tag exceeds the 128-byte scratch buffer"
+            Cu::PUBLIC_KEY_SIZE + Ci::TAG_SIZE <= RECV_S_SCRATCH_SIZE,
+            "curve public key + AEAD tag exceeds RECV_S_SCRATCH_SIZE"
         )
     };
-    let mut pk_buf = [0u8; 128];
+    let mut pk_buf = [0u8; RECV_S_SCRATCH_SIZE];
     let pt_len = inner.symmetric.decrypt_and_hash(ciphertext, &mut pk_buf)?;
     let rs = Cu::public_key_from_bytes(&pk_buf[..pt_len])
         .map_err(|e| HandshakeError::InvalidPublicKey(Box::new(e)))?;

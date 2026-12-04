@@ -14,7 +14,9 @@
 
 use super::{Error, P256Signature, P256r1PublicKey};
 use crate::curve::SharedSecret;
+use crate::curve::sec2::{PrivateScalar, Secp256r1};
 
+#[cfg(test)]
 use eccoxide::curve::sec2::p256r1::{Point, Scalar};
 use rand_core::CryptoRng;
 use std::fmt;
@@ -23,17 +25,11 @@ use std::fmt;
 /// big-endian encoding of the scalar `d`, in `[1, n-1]`.
 ///
 /// This is the pure-software P-256 backend; the bytes are zeroised on drop.
-pub struct P256r1PrivateKey([u8; Self::SIZE]);
+pub struct P256r1PrivateKey(PrivateScalar<Secp256r1, { Self::SIZE }>);
 
 impl P256r1PrivateKey {
     /// Length in bytes of the secp256r1 private scalar (32).
     pub const SIZE: usize = 32;
-
-    /// Upper bound on rejection-sampling iterations when generating a
-    /// scalar. A valid 256-bit value lands outside `[1, n-1]` with
-    /// probability `< 2^-32`, so this is never reached with a sound
-    /// CSPRNG; exceeding it indicates a broken RNG.
-    const MAX_SCALAR_RETRIES: usize = 128;
 
     /// Wrap 32 bytes into a private key, validating that they encode a
     /// canonical secp256r1 scalar in `[1, n-1]`.
@@ -42,17 +38,16 @@ impl P256r1PrivateKey {
     /// greater than or equal to the curve order `n`.
     #[inline]
     pub fn from_bytes(bytes: [u8; Self::SIZE]) -> Result<Self, Error> {
-        if Self::scalar_of(&bytes).is_some() {
-            Ok(Self(bytes))
-        } else {
-            Err(Error::InvalidPrivateKey)
+        match PrivateScalar::from_bytes(bytes) {
+            Some(d) => Ok(Self(d)),
+            None => Err(Error::InvalidPrivateKey),
         }
     }
 
     /// The canonical big-endian encoding of the private scalar `d`.
     #[inline]
     pub fn to_bytes(&self) -> &[u8; Self::SIZE] {
-        &self.0
+        self.0.as_bytes()
     }
 
     /// Generate a private key from a caller-supplied CSPRNG.
@@ -70,34 +65,18 @@ impl P256r1PrivateKey {
     where
         RNG: CryptoRng,
     {
-        let mut bytes = [0; Self::SIZE];
-        for _ in 0..Self::MAX_SCALAR_RETRIES {
-            rng.fill_bytes(&mut bytes);
-            if Self::scalar_of(&bytes).is_some() {
-                return Ok(Self(bytes));
-            }
-        }
-        Err(Error::ScalarSamplingFailed)
-    }
-
-    /// Parse `bytes` as a canonical scalar in `[1, n-1]`.
-    ///
-    /// Returns `None` if the value is zero or `>= n`. `from_slice`
-    /// already rejects out-of-range encodings; the explicit zero check
-    /// rejects the remaining invalid value.
-    #[inline]
-    fn scalar_of(bytes: &[u8; Self::SIZE]) -> Option<Scalar> {
-        match Scalar::from_slice(bytes) {
-            Some(s) if s != Scalar::zero() => Some(s),
-            _ => None,
+        match PrivateScalar::generate(&mut rng) {
+            Some(d) => Ok(Self(d)),
+            None => Err(Error::ScalarSamplingFailed),
         }
     }
 
-    /// The private scalar `d`. Infallible: every constructor validates
-    /// the stored bytes, so the encoding is always canonical.
-    #[inline]
+    /// The private scalar `d`, by value and un-wiped: tests only. The
+    /// library paths (`public`, `dh`) decode it inside the `sec2` layer,
+    /// which wipes the decoded copy.
+    #[cfg(test)]
     fn scalar(&self) -> Scalar {
-        Self::scalar_of(&self.0).expect("private key validated on construction")
+        self.0.scalar()
     }
 
     /// Derive the corresponding public key `d·G`.
@@ -107,8 +86,7 @@ impl P256r1PrivateKey {
         // variable-base `*` path, because the generator's multiples are
         // precomputed (requires eccoxide's `table` feature; without it
         // `mul_base` falls back to the general multiply, still correct).
-        let point = Point::mul_base(&self.scalar());
-        P256r1PublicKey::from_point(point)
+        P256r1PublicKey(self.0.public_key::<65>())
     }
 
     /// Produce a deterministic ECDSA signature over `data`.
@@ -123,7 +101,7 @@ impl P256r1PrivateKey {
     /// [`DhProviderAsync`](crate::provider::DhProviderAsync)
     /// trait; signing does not fail in practice.
     pub fn sign(&self, data: impl AsRef<[u8]>) -> Result<P256Signature, Error> {
-        Ok(super::ecdsa_sign_rfc6979(&self.0, data.as_ref()))
+        Ok(super::ecdsa_sign_rfc6979(self.0.as_bytes(), data.as_ref()))
     }
 
     /// Diffie-Hellman key agreement: derive the shared secret from this
@@ -143,22 +121,23 @@ impl P256r1PrivateKey {
     ///   is the load-bearing contract for cofactor > 1 curves and ensures
     ///   `dh` never panics on attacker-supplied input.
     pub fn dh(&self, other: &P256r1PublicKey) -> Result<SharedSecret<32>, Error> {
-        shared_secret_from(&self.scalar(), &other.to_point()?)
+        self.0
+            .shared_secret(&other.to_point()?, || Error::InvalidSharedSecret)
     }
 }
 
-/// Compute the ECDH shared secret `scalar · peer`, rejecting a degenerate
-/// (point-at-infinity) result with an error instead of panicking.
+/// Tests only: the ECDH shared secret `scalar · peer`, with a degenerate
+/// (point-at-infinity) result reported as [`Error::InvalidSharedSecret`].
 ///
-/// Factored out of [`P256r1PrivateKey::dh`] so the rejection branch can be
-/// exercised directly with an identity peer point — a state a parsed
-/// [`P256r1PublicKey`] can never represent.
+/// `dh` does not call this; it goes through the private key's `sec2`
+/// holder. Both end in the same `sec2` shared-secret function, so a test
+/// can drive its rejection branch here with an identity peer point — a
+/// state a parsed [`P256r1PublicKey`] can never represent.
+#[cfg(test)]
 fn shared_secret_from(scalar: &Scalar, peer: &Point) -> Result<SharedSecret<32>, Error> {
-    let shared = (scalar * peer)
-        .to_affine()
-        .ok_or(Error::InvalidSharedSecret)?;
-    let (x, _) = shared.to_coordinate();
-    Ok(SharedSecret::new(x.to_bytes()))
+    crate::curve::sec2::shared_secret_for_test::<Secp256r1, Error, 32>(scalar, peer, || {
+        Error::InvalidSharedSecret
+    })
 }
 
 #[cfg(not(test))]
@@ -172,14 +151,16 @@ impl fmt::Debug for P256r1PrivateKey {
 impl fmt::Debug for P256r1PrivateKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("P256r1PrivateKey")
-            .field(&hex::encode(self.0))
+            .field(&hex::encode(self.0.as_bytes()))
             .finish()
     }
 }
 
 impl Drop for P256r1PrivateKey {
     fn drop(&mut self) {
-        crate::zeroize::zeroize_array(&mut self.0);
+        // The holder's own `Drop` wipes too; this explicit call keeps the
+        // wipe at the point it ran before the move to `sec2`.
+        self.0.wipe();
     }
 }
 
@@ -317,5 +298,42 @@ mod tests {
         ) {
             prop_assert!(sk.dh(&peer_sk.public()).is_ok());
         }
+    }
+
+    /// Serves fixed bytes and counts them; panics when exhausted.
+    struct Script(Vec<u8>, usize);
+    impl rand_core::TryRng for Script {
+        type Error = core::convert::Infallible;
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            unreachable!("generate draws with fill_bytes only")
+        }
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            unreachable!("generate draws with fill_bytes only")
+        }
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            let end = self.1 + dst.len();
+            dst.copy_from_slice(&self.0[self.1..end]);
+            self.1 = end;
+            Ok(())
+        }
+    }
+    impl rand_core::TryCryptoRng for Script {}
+
+    /// One 32-byte draw per candidate: >= n and zero are skipped, the
+    /// first in-range candidate is the key.
+    #[test]
+    fn generate_draw_sequence_pinned() {
+        let mut rng = Script([[0xff; 32], [0x00; 32], [0x11; 32], [0x22; 32]].concat(), 0);
+        let key = P256r1PrivateKey::generate(&mut rng).unwrap();
+        assert_eq!((key.to_bytes(), rng.1), (&[0x11; 32], 96));
+    }
+
+    /// 128 rejected candidates, 4096 bytes, then ScalarSamplingFailed.
+    #[test]
+    fn generate_exhaustion_pinned() {
+        let mut rng = Script(vec![0xff; 32 * 128], 0);
+        let err = P256r1PrivateKey::generate(&mut rng).unwrap_err();
+        assert!(matches!(err, Error::ScalarSamplingFailed));
+        assert_eq!(rng.1, 32 * 128);
     }
 }

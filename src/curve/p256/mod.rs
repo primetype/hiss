@@ -27,14 +27,12 @@ mod software;
 #[cfg(test)]
 mod wycheproof;
 
+use super::sec2::{self, Sec1Error, Secp256r1};
 use super::{Curve, DhCurve, SharedSecret, SigningCurve};
 #[cfg(any(target_os = "macos", target_os = "ios", test))]
 use crate::asn1::ASN1Reader;
 use cryptoxide::hashing::sha2::Sha256;
-use eccoxide::curve::{
-    Sign,
-    sec2::p256r1::{FieldElement, Point, PointAffine, Scalar},
-};
+use eccoxide::curve::sec2::p256r1::{Point, Scalar};
 use packtool::Packed;
 use std::fmt;
 
@@ -138,6 +136,19 @@ pub enum Error {
     Platform(String),
 }
 
+impl Error {
+    /// The P-256 variant for each SEC1 decoding failure of the shared
+    /// `sec2` layer; the variants correspond one to one.
+    fn from_sec1(e: Sec1Error) -> Self {
+        match e {
+            Sec1Error::InvalidPublicKeyLength => Self::InvalidPublicKeyLength,
+            Sec1Error::UnknownPrefix(p) => Self::UnknownPrefix(p),
+            Sec1Error::InvalidFieldElement => Self::InvalidFieldElement,
+            Sec1Error::InvalidPoint => Self::InvalidPoint,
+        }
+    }
+}
+
 // ── Public key ──────────────────────────────────────────────────
 
 /// A P-256 (secp256r1) public key.
@@ -150,10 +161,6 @@ pub enum Error {
 pub struct P256r1PublicKey([u8; 65]);
 
 impl P256r1PublicKey {
-    pub(self) fn from_point(point: Point) -> Self {
-        Self(point_to_bytes(point))
-    }
-
     /// Decode the stored SEC1 encoding into a curve [`Point`].
     ///
     /// Parses the coordinates as field elements and reconstructs the affine
@@ -167,31 +174,7 @@ impl P256r1PublicKey {
     /// [`from_bytes`](Self::from_bytes), whose bytes are already a validated,
     /// on-curve uncompressed encoding.
     pub fn to_point(&self) -> Result<Point, Error> {
-        let prefix = self.0[0];
-        let x = FieldElement::from_slice(&self.0[1..33]).ok_or(Error::InvalidFieldElement)?;
-
-        let pa = match prefix {
-            0x04 => {
-                let y =
-                    FieldElement::from_slice(&self.0[33..65]).ok_or(Error::InvalidFieldElement)?;
-                PointAffine::from_coordinate(&x, &y).ok_or(Error::InvalidPoint)?
-            }
-            // `decompress` returns eccoxide's constant-time `CtOption`, whose
-            // presence bit is exactly the "x is a valid compressed
-            // x-coordinate" predicate. `into_option` leaves the constant-time
-            // domain, which is sound here: the value branched on is a peer's
-            // *public* SEC1 encoding, and `?` surfaces the failure as an error
-            // regardless.
-            0x02 => PointAffine::decompress(&x, Sign::Positive)
-                .into_option()
-                .ok_or(Error::InvalidPoint)?,
-            0x03 => PointAffine::decompress(&x, Sign::Negative)
-                .into_option()
-                .ok_or(Error::InvalidPoint)?,
-            other => return Err(Error::UnknownPrefix(other)),
-        };
-
-        Ok(Point::from(pa))
+        sec2::decode_sec1::<Secp256r1>(&self.0).map_err(Error::from_sec1)
     }
 
     /// Borrow the 65-byte uncompressed SEC1 encoding (`0x04 ‖ X ‖ Y`).
@@ -207,10 +190,7 @@ impl P256r1PublicKey {
     /// The prefix byte is `0x02` if the y-coordinate is even, `0x03`
     /// if odd.
     pub fn to_compressed(&self) -> [u8; 33] {
-        let mut out = [0u8; 33];
-        out[0] = if (self.0[64] & 1) == 0 { 0x02 } else { 0x03 };
-        out[1..33].copy_from_slice(&self.0[1..33]);
-        out
+        sec2::compressed::<Secp256r1, 33>(&self.0)
     }
 
     /// Parse a SEC1-encoded P-256 public key, validating it lies on the curve.
@@ -235,39 +215,8 @@ impl P256r1PublicKey {
     /// On success the key is re-serialised to the canonical 65-byte
     /// uncompressed form for internal storage.
     pub fn from_bytes(public_key: &[u8]) -> Result<Self, Error> {
-        // Validate length against the encoding before indexing, so
-        // truncated/empty input yields an error rather than a panic.
-        let prefix = *public_key.first().ok_or(Error::InvalidPublicKeyLength)?;
-        let expected = match prefix {
-            0x04 => 65,
-            0x02 | 0x03 => 33,
-            other => return Err(Error::UnknownPrefix(other)),
-        };
-        if public_key.len() < expected {
-            return Err(Error::InvalidPublicKeyLength);
-        }
-
-        let x = FieldElement::from_slice(&public_key[1..33]).ok_or(Error::InvalidFieldElement)?;
-
-        let pa = match prefix {
-            0x04 => {
-                let y = FieldElement::from_slice(&public_key[33..65])
-                    .ok_or(Error::InvalidFieldElement)?;
-                PointAffine::from_coordinate(&x, &y).ok_or(Error::InvalidPoint)?
-            }
-            // See `to_point` — `into_option` collapses eccoxide's constant-time
-            // `CtOption` on a public value we already branch on via `?`.
-            0x02 => PointAffine::decompress(&x, Sign::Positive)
-                .into_option()
-                .ok_or(Error::InvalidPoint)?,
-            0x03 => PointAffine::decompress(&x, Sign::Negative)
-                .into_option()
-                .ok_or(Error::InvalidPoint)?,
-            _ => unreachable!("prefix already validated above"),
-        };
-
-        let point = Point::from(pa);
-        Ok(Self(point_to_bytes(point)))
+        let point = sec2::decode_sec1::<Secp256r1>(public_key).map_err(Error::from_sec1)?;
+        Ok(Self(sec2::point_to_bytes::<Secp256r1, 65>(point)))
     }
 
     /// Verify an ECDSA signature over `message` under this public key.
@@ -474,22 +423,6 @@ impl fmt::Display for P256Signature {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────
-
-fn point_to_bytes(point: Point) -> [u8; 65] {
-    // Internal invariant: only ever called on points produced by `d·G`
-    // (d ∈ [1, n-1]) or by lifting an already-validated, on-curve affine
-    // peer key — never the identity, so `to_affine` always succeeds.
-    let point = point
-        .to_affine()
-        .expect("internal point is never the identity (d·G or validated on-curve parse)");
-    let (x, y) = point.to_coordinate();
-
-    let mut pk = [0; 65];
-    pk[0] = 0x04;
-    pk[1..33].copy_from_slice(&x.to_bytes());
-    pk[33..].copy_from_slice(&y.to_bytes());
-    pk
-}
 
 pub(crate) fn input_to_scalar(message: impl AsRef<[u8]>) -> Scalar {
     let mut context = Sha256::new();
@@ -1190,5 +1123,112 @@ mod tests {
         let reduced = reduce_be_mod_order(&[0xFF; 32]).to_bytes();
         // 2^256 - 1 is in [n, 2n), so the result is non-zero and < n.
         assert_ne!(reduced, Scalar::zero().to_bytes());
+    }
+
+    // ── Pinned SEC1 decoding contract (added before the sec2 refactor) ──
+
+    /// The P-256 field prime `p`, big-endian.
+    const P_BYTES: [u8; 32] = [
+        0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff,
+    ];
+
+    fn rfc6979_pk() -> [u8; 65] {
+        let x = hex32("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721");
+        P256r1PrivateKey::from_bytes(x)
+            .unwrap()
+            .public()
+            .to_bytes()
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    fn pk_from_bytes_error_variants_pinned() {
+        let pk = rfc6979_pk();
+        let err = |b: &[u8]| P256r1PublicKey::from_bytes(b).unwrap_err();
+
+        // The prefix is judged before the length: a lone unknown prefix is
+        // UnknownPrefix, not InvalidPublicKeyLength.
+        for p in [0x00u8, 0x01, 0x05, 0x06, 0x07, 0xff] {
+            assert!(matches!(err(&[p]), Error::UnknownPrefix(q) if q == p));
+        }
+        // x >= p, uncompressed and compressed; then y >= p with a valid x.
+        let mut b = pk;
+        b[1..33].copy_from_slice(&P_BYTES);
+        assert!(matches!(err(&b), Error::InvalidFieldElement));
+        let mut c = [0u8; 33];
+        c[0] = 0x02;
+        c[1..].copy_from_slice(&P_BYTES);
+        assert!(matches!(err(&c), Error::InvalidFieldElement));
+        let mut b = pk;
+        b[33..65].copy_from_slice(&P_BYTES);
+        assert!(matches!(err(&b), Error::InvalidFieldElement));
+        // x is decoded before y: both bad reports the field element.
+        let mut b = [0xffu8; 65];
+        b[0] = 0x04;
+        assert!(matches!(err(&b), Error::InvalidFieldElement));
+        // Off-curve (y flipped by one bit).
+        let mut b = pk;
+        b[64] ^= 1;
+        assert!(matches!(err(&b), Error::InvalidPoint));
+    }
+
+    #[test]
+    fn pk_from_bytes_ignores_trailing_bytes() {
+        let pk = rfc6979_pk();
+        let mut long = pk.to_vec();
+        long.extend_from_slice(&[0xAA; 7]);
+        assert_eq!(
+            P256r1PublicKey::from_bytes(&long).unwrap().to_bytes(),
+            &pk[..]
+        );
+        let mut c = P256r1PublicKey::from_bytes(&pk)
+            .unwrap()
+            .to_compressed()
+            .to_vec();
+        c.push(0x55);
+        assert_eq!(P256r1PublicKey::from_bytes(&c).unwrap().to_bytes(), &pk[..]);
+    }
+
+    /// For small x, a compressed key either decodes to the root whose parity
+    /// the prefix names or is rejected as InvalidPoint (no square root);
+    /// both outcomes occur, and the two prefixes give negated points.
+    #[test]
+    fn pk_from_bytes_compressed_parity_and_non_residues() {
+        let (mut ok, mut no_root) = (0, 0);
+        for x in 1u8..=64 {
+            let mut even = [0u8; 33];
+            even[0] = 0x02;
+            even[32] = x;
+            let mut odd = even;
+            odd[0] = 0x03;
+            match (
+                P256r1PublicKey::from_bytes(&even),
+                P256r1PublicKey::from_bytes(&odd),
+            ) {
+                (Ok(e), Ok(o)) => {
+                    ok += 1;
+                    assert_eq!(e.to_bytes()[64] & 1, 0);
+                    assert_eq!(o.to_bytes()[64] & 1, 1);
+                    assert_eq!(e.to_bytes()[..33], o.to_bytes()[..33]);
+                    assert_eq!(e.to_compressed(), even);
+                    assert_eq!(o.to_compressed(), odd);
+                }
+                (Err(Error::InvalidPoint), Err(Error::InvalidPoint)) => no_root += 1,
+                other => panic!("x={x}: {other:?}"),
+            }
+        }
+        assert!(ok > 0 && no_root > 0, "ok={ok} no_root={no_root}");
+    }
+
+    #[test]
+    fn to_point_agrees_with_from_bytes() {
+        let pk = P256r1PublicKey::from_bytes(&rfc6979_pk()).unwrap();
+        let a = pk.to_point().unwrap().to_affine().unwrap();
+        let (x, y) = a.to_coordinate();
+        assert_eq!(x.to_bytes(), pk.to_bytes()[1..33]);
+        assert_eq!(y.to_bytes(), pk.to_bytes()[33..65]);
     }
 }

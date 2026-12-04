@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **P-256's key-agreement code now runs on a shared, crate-private SEC 2
+  layer.** Private-key storage and its wipe, decoding and range check, key
+  generation by rejection sampling, public-key derivation, ECDH with identity
+  rejection, and SEC1 public-key parsing and encoding moved out of
+  `curve::p256` into a crate-private generic layer over `eccoxide`, which
+  `P256r1PrivateKey` and `P256r1PublicKey` delegate to. Nothing public
+  changes: the same items, signatures, trait impls, error variants and wire
+  bytes; `generate` draws the same RNG bytes and accepts the same
+  candidates, so the frozen Noise vectors are untouched. ECDSA signing and
+  verification and the Secure Enclave code are not part of the move.
+
+- **Two internal hygiene tightenings.** `public` and `dh` now decode the
+  private scalar into a single slot that is volatile-wiped when the operation
+  returns; before, that value and a moved copy of it were not wiped. Values
+  `eccoxide` creates internally are still not wiped. And `generate` samples
+  straight into the key's own storage, so when it gives up after its retry
+  budget the last rejected candidate is wiped with it rather than left in a
+  local.
+
+- **A larger `Curve` public key now fits in a handshake.** The stack buffer a
+  remote static key is decrypted into grew from 128 to 160 bytes, so a
+  `Curve` whose `PUBLIC_KEY_SIZE` plus its cipher's `TAG_SIZE` is at most 160
+  — up to 144 bytes with a 16-byte-tag cipher, as both built-in ones are —
+  now compiles in a pattern that receives a static key. Before, the bound on
+  that sum was 128.
+
 ## [0.4.3] - 2026-12-04
 
 ### Changed

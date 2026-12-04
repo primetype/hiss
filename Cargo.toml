@@ -103,7 +103,7 @@ cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = [
 # the policy for eccoxide is latest-only, not the widest range that still
 # compiles. (The API floor underneath is older and still worth knowing:
 # 0.4.3 changed `PointAffine::decompress` from `Option` to the constant-time
-# `CtOption`, which `src/curve/p256/mod.rs` unwraps with `.into_option()`.)
+# `CtOption`, which `src/curve/sec2.rs` unwraps with `.into_option()`.)
 #
 # Upper bound — `<0.5.1`, deliberately one release short of latest. 0.5.1
 # switched every field's `inverse` from a fixed addition chain to a batched
