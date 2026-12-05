@@ -12,8 +12,8 @@ it is fixed, not deferred to "the next patch."
 | Format | `cargo fmt --all --check` | no diff |
 | Lints | `cargo clippy --all-features --all-targets -- -D warnings` | zero warnings |
 | Docs | `cargo doc --no-deps` and `--all-features`, `RUSTDOCFLAGS=-D warnings` | no broken intra-doc links |
-| Tests | `cargo test` **and** `cargo test --all-features` | all pass |
-| KAT | `cargo test --all-features --test noise_kat --test noise_cacophony` (Noise known-answer vectors: snow-generated P-256 + third-party cacophony over both ciphers) | all pass |
+| Tests | `cargo test` **and** `cargo test --all-features`, and `cargo test -p hiss-macros` (the macro crate's unit tests, which pin what generated docs say a read proves and the rules `noise!` checks) | all pass |
+| KAT | `cargo test --all-features --test noise_kat --test noise_cacophony --test pqnoise_kat` (Noise known-answer vectors: snow-generated P-256 + third-party cacophony over both ciphers + clatter-generated PQNoise, with a self-generated pqN lock) | all pass |
 | Wycheproof | P-256 ECDSA/ECDH and AES-GCM Wycheproof vectors — lib unit tests, run under `cargo test --all-features` | all pass |
 | MSRV | `cargo +<MSRV> check --all-features --all-targets` | passes on the declared MSRV |
 | Coverage | `cargo llvm-cov` (gated total — see `.github/workflows/coverage.yml`) | ≥ 80% lines / 75% regions |
@@ -53,22 +53,43 @@ So what the gate adds, concretely:
    via a dev-dependency surfaces as a build failure only here.
 3. The README quickstart is compiled *and executed* against the exact
    dependency pairing the README advertises (`hiss` + `rand = "0.10"`).
-4. The `# Usage` doctests `noise!` emits are compiled — over five
-   patterns chosen to reach every arm of the generator, not just one
-   shape: pre-message keys (local and remote), a plain PSK and a
-   per-peer lookup, declared payloads on a sent and a received message,
-   the identity hook on a read that reveals `s`, a one-way role that
-   only writes, and the staged intro/complete walkthrough on a msg1
-   ending `…, s, ss` (with a payload on one arm, a psk ahead of the `s`
-   on another, and a trailing psk — which `complete()` takes as an
-   argument — on a third). Nothing else compiles them: doctests do not run for
-   binaries, and hiss's own `noise!` invocations are marker-mode, which
-   emits no walkthrough. Sabotage one arm and every other gate stays
-   green while this one goes red — which is the point. The arms also
-   spell every suite type in the macro's `HISS_SUITE_TYPES` list, and a
-   sketch-sentinel grep goes red when a walkthrough silently degrades to
-   an uncompiled sketch — the exact failure of a type missing from that
-   list, which leaves every other gate green.
+4. The `# Usage` doctests `noise!` emits are compiled — over fourteen patterns
+   chosen to reach every arm of its two walkthrough generators. Eight
+   classical: pre-message keys (local and remote), a plain PSK and a per-peer
+   lookup, declared payloads on a sent and a received message, the identity
+   hook on a read that reveals `s`, a one-way role that only writes (its
+   halves bound as `TransportSend` / `TransportRecv`), the staged
+   intro/complete walkthrough on a msg1 ending `…, s, ss` (with a payload on
+   one arm, a psk ahead of the `s` on another, a trailing psk — which
+   `complete()` takes as an argument — on a third, and a one-way read on a
+   fourth, `X`), a payload and a static keyed only from public values on a
+   read no DH has yet proven (`INpsk2`), and a static first proven by a later
+   handshake message of its writer (`I1N`). Six PQNoise: a pending responder
+   that `confirm`s and `vouch`es a `Claimed` msg-1 payload (pqIK);
+   `claimed_static()` after an `s` read mid-handshake, with `Claimed` payloads
+   on msgs 2 and 3 (pqXX); a pending initiator (pqNX); pre-known statics on
+   both sides shown as `claimed_static()` right after construction (pqKK); the
+   one-way `TransportSend` / `TransportRecv` (pqN); and a PSK lookup over a
+   `Claimed` identity (pqIKpsk1). Nothing else compiles them: doctests do not
+   run for binaries, and hiss's own `noise!` invocations are marker-mode,
+   which emits no walkthrough. Each arm's rendered walkthroughs are also
+   grepped, inside the example blocks only, for the lines it exists for (a
+   `vouch`, a `confirm`, the identity hook's call on XX, IK and pqIK, a
+   one-way half bound by type), and the reading role's method docs for the
+   generated sentences on what a read proves and how a payload or static is
+   keyed — for the cases these arms reach (proven at once; `ss` alone, with
+   and without a PSK, until the first transport message or never, including
+   what a staged mid-state's `claimed_static` says stands behind the key;
+   unproven until the first transport message or a later handshake message),
+   not for every sentence the generator can write: the rest are pinned by
+   `cargo test -p hiss-macros` in the Tests row. Sabotage one arm so that it
+   stops compiling or drops one of those lines, and every other gate stays
+   green while this one goes red — which is the point. The arms also spell
+   every suite type in the macro's `HISS_SUITE_TYPES` list, both KEMs
+   included; a per-arm doctest count goes red when a walkthrough vanishes, and
+   a sketch-sentinel grep goes red when one silently degrades to an uncompiled
+   sketch — the exact failure of a type missing from that list, which leaves
+   every other gate green.
 5. The `default-features = false` consumer is covered.
 6. On its monthly cron it catches an upstream break during an idle window,
    rather than at the next push — which, after a quiet stretch, is the
@@ -85,14 +106,15 @@ Two rules follow:
 ### Occasional checks (not gates)
 
 `hiss-interop/` (out-of-workspace, unpublished, own lockfile) holds everything
-that links `snow`: the live interop tests, the `#[ignore]` generators behind
-the frozen P-256 corpora, and the hiss-vs-snow comparison bench. It runs on
-its own workflow (`interop.yml`: monthly cron with a fresh `cargo update`,
-manual dispatch, push to `main`) — no gate above depends on it, and `cargo
-test` in this repo builds nothing snow-shaped. Convention: **dispatch the
-Interop workflow before cutting a release**; it is not a gate and does not
-block, but a red run means the comparison harness — usually a moved `snow` —
-needs attention before the next vector regeneration.
+that links `snow` or `clatter`: the live interop tests, the `#[ignore]`
+generators behind the frozen P-256 and PQNoise corpora, and the hiss-vs-snow
+and hiss-vs-clatter comparison benches. It runs on its own workflow
+(`interop.yml`: monthly cron with a fresh `cargo update`, manual dispatch,
+push to `main`) — no gate above depends on it, and `cargo test` in this repo
+builds nothing snow- or clatter-shaped. Convention: **dispatch the Interop
+workflow before cutting a release**; it is not a gate and does not block, but
+a red run means the comparison harness — usually a moved `snow` or `clatter`
+— needs attention before the next vector regeneration.
 
 ### MSRV policy
 
@@ -111,6 +133,11 @@ whenever it changed — in particular whenever `HISS_SUITE_TYPES` gained a
 name, since a consumer's `# Usage` doctests are emitted by whichever macro
 version it resolves, and hiss over a stale `hiss-macros` documents the new
 suite type as an uncompiled sketch.
+It also goes first whenever the code it generates calls a `#[doc(hidden)]`
+`hiss::noise::support` function that is new in the paired `hiss` (here
+`into_send_only`, `into_recv_only`, `recv_tail_kem`): the two crates' hidden
+interface moves together, and `cargo release`'s dependent-version upgrade is
+what pins hiss to the macro version that matches it.
 
 1. Every gate above green on the release commit, `cargo bench` included.
    Dispatch the Interop workflow (not a gate; see above).
