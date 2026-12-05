@@ -4,7 +4,7 @@
 [Noise Protocol Framework](https://noiseprotocol.org/), with a pluggable
 crypto-provider abstraction (software and Apple Secure Enclave backends).
 
-> ⚠️ **`hiss` is pre-1.0 (`0.4.x`) and has not been independently audited.**
+> ⚠️ **`hiss` is pre-1.0 (`0.5.x`) and has not been independently audited.**
 > Do not use it to protect anything you cannot afford to lose. The API and the
 > security posture described here may change before 1.0.
 
@@ -36,10 +36,10 @@ If you cannot use GitHub advisories, contact the maintainer listed in
 
 | `hiss` version | Supported |
 |----------------|-----------|
-| `0.4.x` (latest) | ✅ |
+| `0.5.x` (latest) | ✅ |
 | anything older   | ❌ |
 
-Being pre-1.0, only the most recent `0.4.x` release of `hiss` receives fixes;
+Being pre-1.0, only the most recent `0.5.x` release of `hiss` receives fixes;
 there are no backports. The Apple-platform companion crate `hiss-apple` is
 versioned separately: only its latest release receives fixes.
 
@@ -849,5 +849,5 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
 
 ---
 
-*This document describes the security posture of `hiss` as of `0.4.x`. If you find a
+*This document describes the security posture of `hiss` as of `0.5.x`. If you find a
 discrepancy between this document and the code, that is itself a bug worth reporting.*

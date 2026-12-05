@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
 PQNoise handshakes over ML-KEM-768 and ML-KEM-1024, P-384 and P-521 as Noise
 DH curves, and stricter checks on custom patterns. Upgrading from 0.4.x: the
 six breaking changes are the first six entries under Changed — one-way

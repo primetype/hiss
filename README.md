@@ -6,7 +6,7 @@ checked by the compiler, and private keys that can stay in an Apple Secure Encla
 Built on the [Noise Protocol Framework][noise]: you write the handshake in Noise's own
 notation; `hiss` generates it, sizes every message at compile time, and rejects malformed ones.
 
-> **Status: `0.4` — pre-1.0: unstable API, not independently audited.** See
+> **Status: `0.5` — pre-1.0: unstable API, not independently audited.** See
 > [How this is tested](#how-this-is-tested) and [Security](#security) before relying on it.
 
 [noise]: https://noiseprotocol.org/
@@ -21,7 +21,7 @@ runs; assembled, they are [`examples/quickstart.rs`](examples/quickstart.rs).
 
 ```toml
 [dependencies]
-hiss = "0.4"
+hiss = "0.5"
 rand = "0.10"
 ```
 
