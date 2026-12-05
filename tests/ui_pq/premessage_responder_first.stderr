@@ -1,0 +1,5 @@
+error: the initiator's pre-message (`->`) must be written before the responder's (`<-`). Noise §5.3: "If both initiator and responder have pre-messages, the initiator's public keys are hashed first." `noise!` hashes pre-message keys in the order written; move this line above the `<-` one
+ --> tests/ui_pq/premessage_responder_first.rs:7:12
+  |
+7 |         -> s
+  |            ^

@@ -363,11 +363,12 @@ telling you your protocol is insecure, at the definition, before anything else c
 The same guard rejects a Diffie–Hellman over a key that has not been transmitted yet, a
 key sent twice, and a Diffie–Hellman in a pre-message — the rules of Noise §7.3, checked
 by the type system. The macro adds Noise §7.1's message order (the initiator sends
-first, then the two sides alternate) and the two rules that are about encryption rather
-than structure — Noise §7.3 rule 4 (no encrypting after a DH with your static key unless
-your ephemeral has met the same remote key) and §9.3 (no encrypting after a `psk` before
-sending an `e`) — and names the token where the pattern breaks one. Every classical pattern
-`hiss` ships passes all three; they matter for patterns you write yourself.
+first, then the two sides alternate), the order of pre-messages (the initiator's first,
+which is the order Noise §5.3 hashes them in) and the two rules that are about encryption
+rather than structure — Noise §7.3 rule 4 (no encrypting after a DH with your static key
+unless your ephemeral has met the same remote key) and §9.3 (no encrypting after a `psk`
+before sending an `e`) — and names the token where the pattern breaks one. Every classical
+pattern `hiss` ships passes them all; they matter for patterns you write yourself.
 
 The first message is pinned verbatim by `tests/ui/duplicate_token.stderr`. For the
 second, a `compile_fail` doctest on `WellFormed` pins that such a pattern is rejected,
@@ -470,7 +471,7 @@ CI on each commit, except the live clatter interop the PQNoise row mentions.
 | **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, 790 ECDH `secp384r1` and 661 ECDH `secp521r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
 | **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
 | **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
-| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 16 more pin Noise §7.1's message order, §7.3 rule 4, §9.3 and the one-way transports, and 30 the PQNoise rules, wire names and API misuse — each of those 46 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
+| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 17 more pin Noise §7.1's message order, the order of pre-messages, §7.3 rule 4, §9.3 and the one-way transports, and 31 the PQNoise rules, wire names and API misuse — each of those 48 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
 | **PQNoise** | Round trips of all fourteen patterns over eight suites (both parameter sets, both ciphers, all four hashes), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 40 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over two suites, `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
 

@@ -68,8 +68,9 @@ pattern's must not.
 ## Tokens
 
 The prologue is `MixHash`ed, as in Noise. A pre-message `s` (written
-`-> s` or `<- s` before `...`) is `MixHash`ed only. Then each token of each
-message, in order:
+`-> s` or `<- s` before `...`) is `MixHash`ed only, the initiator's first
+when both parties have one (Noise §5.3; `noise!` rejects a pattern that
+writes `<- s` above `-> s`). Then each token of each message, in order:
 
 | Token | Writer | Reader |
 |---|---|---|

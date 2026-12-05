@@ -290,6 +290,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Bob-initiated in canonical form (Noise §7.2: reverse the arrows and swap
   `es` with `se`), so the party that sends first is the initiator.
 
+- **Breaking for custom patterns: the initiator's pre-message is written
+  first.** A pattern, DH or PQNoise, that writes the responder's pre-message
+  (`<- s`) above the initiator's (`-> s`) is rejected at the `->` line.
+  Noise §5.3: "If both initiator and responder have pre-messages, the
+  initiator's public keys are hashed first." The generated constructors hash
+  pre-message keys in the order written, so before, such a pattern compiled
+  and hashed the responder's key first: a handshake that agrees with itself
+  and with no other implementation of the same pattern. No pattern hiss
+  ships is written that way.
+  Migration: swap the two lines. The handshake hash changes with them, so
+  both ends of such a pattern must move together.
+
 - **Generated payload docs say when a payload's encryption is public.** In a
   pattern with a `psk`, every `e` keys the cipher, so a payload after the
   first `e` but before any DH, KEM secret or the PSK was documented as

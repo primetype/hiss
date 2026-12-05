@@ -3,7 +3,8 @@
 // not an unrelated typo's.
 
 // rule4_responder_es_without_ee twin: the responder's `ee` (and `se`)
-// before its payload — Noise's KK.
+// before its payload — Noise's KK. Also the order_premessage_responder_first
+// twin: the initiator's pre-message above the responder's.
 hiss::noise! {
     pub KK<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
         -> s

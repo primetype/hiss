@@ -23,6 +23,7 @@ hiss::noise! { pub PqXN as "pqXN" { -> e <- ekem -> s <- skem } }
 // rule4_unconfirmable_static twin.
 hiss::noise! { pub PqNX as "pqNX" { -> e <- ekem, s -> skem } }
 // rule5_skem_after_static_decap twin: the initiator's ephemeral first.
+// Also the premessage_responder_first twin: `-> s` above `<- s`.
 hiss::noise! { pub PqKK as "pqKK" { -> s <- s ... -> skem, e <- ekem, skem } }
 // rule5_psk_then_skem twin: psk after own fresh material.
 hiss::noise! { pub PqIKpsk1 as "pqIKpsk1" { <- s ... -> skem, e, s, psk <- ekem, skem } }

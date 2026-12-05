@@ -2428,6 +2428,42 @@ mod tests {
     }
 
     #[test]
+    fn the_initiators_pre_message_is_written_first() {
+        // Noise §5.3 hashes the initiator's pre-message keys first, and the
+        // generated constructors hash them in the order written.
+        let parse = |body: &str| {
+            let head = if body.contains("kem") {
+                "pub P as \"pqP\""
+            } else {
+                "pub P"
+            };
+            syn::parse_str::<NoiseInput>(&format!("{head} {{ {body} }}"))
+        };
+        for body in [
+            "-> s <- s ... -> e, es, ss <- e, ee, se",
+            "-> s ... -> e <- e, ee, se",
+            "<- s ... -> e, es <- e, ee",
+            "-> s <- s ... -> skem, e <- ekem, skem",
+        ] {
+            assert!(parse(body).is_ok(), "{body}");
+        }
+        for body in [
+            "<- s -> s ... -> e, es, ss <- e, ee, se",
+            "<- s -> s ... -> skem, e <- ekem, skem",
+        ] {
+            let error = match parse(body) {
+                Ok(_) => panic!("{body} parsed"),
+                Err(error) => error.to_string(),
+            };
+            assert!(
+                error.starts_with("the initiator's pre-message"),
+                "{body}: {error}"
+            );
+            assert!(error.contains("Noise §5.3"), "{body}: {error}");
+        }
+    }
+
+    #[test]
     fn a_claimed_static_under_a_mixed_psk_names_it() {
         let inpsk1: NoiseInput =
             syn::parse_str("pub INpsk1 { -> e, s, psk <- e, ee, se }").expect("parses");
