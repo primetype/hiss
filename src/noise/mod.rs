@@ -20,8 +20,8 @@
 //!
 //! | Parameter | Trait    | Example        | What it provides                |
 //! |-----------|----------|----------------|---------------------------------|
-//! | `P`       | [`Pattern`] | [`IKpsk1`](pattern::IKpsk1) | Token sequences, pre-messages |
-//! | `Cu`      | [`Curve`]   | [`P256`]    | Key sizes, DH output length     |
+//! | `P`       | [`Pattern`] | [`PqXX`](pattern::pq::PqXX), [`IKpsk1`](pattern::IKpsk1) | Token sequences, pre-messages |
+//! | `Cu`      | [`Curve`]   | [`MlKem768`], [`P256`] | Key / ciphertext sizes, shared-secret length |
 //! | `Ci`      | [`Cipher`]  | [`ChaChaPoly`], [`AesGcm`] | Tag size, AEAD operations    |
 //! | `H`       | [`Hash`]    | [`Blake2b`] | Hash length, HMAC, HKDF         |
 //!
@@ -30,10 +30,10 @@
 //! ```
 //! use hiss::noise::*;
 //!
-//! type Channel = Noise<pattern::IKpsk1, P256, ChaChaPoly, Blake2b>;
+//! type Channel = Noise<pattern::pq::PqXX, MlKem768, ChaChaPoly, Blake2b>;
 //!
 //! let proto = Channel::new();
-//! assert_eq!(proto.to_string(), "Noise_IKpsk1_P256_ChaChaPoly_BLAKE2b");
+//! assert_eq!(proto.to_string(), "Noise_pqXX_MLKEM768_ChaChaPoly_BLAKE2b");
 //! ```
 //!
 //! Because every component is a ZST, `Noise` itself is zero-sized and
@@ -41,10 +41,11 @@
 //!
 //! ```
 //! # use hiss::noise::*;
-//! # type Channel = Noise<pattern::IKpsk1, P256, ChaChaPoly, Blake2b>;
-//! assert_eq!(Channel::PUBLIC_KEY_SIZE, 65);   // P-256 SEC1 uncompressed
-//! assert_eq!(Channel::TAG_SIZE, 16);           // Poly1305
-//! assert_eq!(Channel::HASH_LEN, 64);           // BLAKE2b
+//! # type Channel = Noise<pattern::pq::PqXX, MlKem768, ChaChaPoly, Blake2b>;
+//! assert_eq!(Channel::PUBLIC_KEY_SIZE, 1184); // ML-KEM-768 encapsulation key
+//! assert_eq!(Channel::CIPHERTEXT_SIZE, 1088); // ML-KEM-768 ciphertext
+//! assert_eq!(Channel::TAG_SIZE, 16);          // Poly1305
+//! assert_eq!(Channel::HASH_LEN, 64);          // BLAKE2b
 //! assert_eq!(std::mem::size_of::<Channel>(), 0);
 //! ```
 //!
@@ -52,12 +53,13 @@
 //!
 //! Handshake patterns are expressed as nested type-level linked lists.
 //! Each handshake token ([`E`], [`S`], [`Es`], [`Ee`], [`Se`],
-//! [`Psk`]) is a ZST. Tokens within a message are chained with
-//! [`Cons<Token, Rest>`], terminated by [`Nil`]. Messages carry a
-//! direction ([`ToResponder`] or [`ToInitiator`]) and their token
-//! list. The full pattern is a Cons-list of Messages.
+//! [`Psk`], and PQNoise's [`Ekem`], [`Skem`]) is a ZST. Tokens within a
+//! message are chained with [`Cons<Token, Rest>`], terminated by
+//! [`Nil`]. Messages carry a direction ([`ToResponder`] or
+//! [`ToInitiator`]) and their token list. The full pattern is a
+//! Cons-list of Messages.
 //!
-//! For example, IKpsk1 encodes as:
+//! For example, the classical IKpsk1 encodes as:
 //!
 //! ```text
 //! PreMessages:
@@ -122,29 +124,39 @@
 //!
 //! # Compile-time message sizes
 //!
-//! Because every component size is a `const` — public key size from
-//! the [`Curve`], tag size from the [`Cipher`], hash length from the
-//! [`Hash`] — the exact byte size of every handshake message is
-//! known at compile time (see [`noise_message_size!`](crate::noise_message_size)).
-//! For `Noise_IKpsk1_P256_ChaChaPoly_BLAKE2b`:
+//! Because every component size is a `const` — public key (and, for a
+//! KEM, ciphertext) size from the [`Curve`], tag size from the
+//! [`Cipher`], hash length from the [`Hash`] — the exact byte size of
+//! every handshake message is known at compile time (see
+//! [`noise_message_size!`](crate::noise_message_size)).
+//! For `Noise_pqXX_MLKEM768_ChaChaPoly_BLAKE2b`:
 //!
-//! | Message | Contents                                   | Size (bytes)              |
-//! |---------|--------------------------------------------|---------------------------|
-//! | msg1    | `e_pub` + `encrypted(s_pub)` + payload tag | 65 + (65 + 16) + 16 = 162 |
-//! | msg2    | `e_pub` + payload tag                      | 65 + 16 = 81              |
+//! | Message | Contents                                           | Size (bytes)                          |
+//! |---------|----------------------------------------------------|---------------------------------------|
+//! | msg1    | `e_pub` (in the clear, no payload tag)             | 1184                                  |
+//! | msg2    | `ct` + `encrypted(s_pub)` + payload tag            | 1088 + (1184 + 16) + 16 = 2304        |
+//! | msg3    | `encrypted(ct)` + `encrypted(s_pub)` + payload tag | (1088 + 16) + (1184 + 16) + 16 = 2320 |
+//! | msg4    | `encrypted(ct)` + payload tag                      | (1088 + 16) + 16 = 1120               |
 //!
 //! # Pluggable crypto provider
 //!
 //! The generated state machine is generic over the crypto provider, so
-//! the per-token DH and key generation can use any backend:
+//! the per-token key agreement (ML-KEM encapsulation and decapsulation,
+//! or DH) and key generation can use any backend that implements the
+//! provider trait for that key type. The two in this crate:
 //!
-//! - **Software** (`eccoxide`/`cryptoxide`) — resolves immediately.
-//! - **Secure Enclave** (Apple Security framework) — the blocking
-//!   Security-framework calls run on the calling thread; may prompt for
-//!   biometric authentication.
+//! - **Software** (`eccoxide`/`cryptoxide`; ML-KEM and every curve) —
+//!   resolves immediately.
+//! - **Secure Enclave** (Apple Security framework; P-256, classical
+//!   patterns only) — the blocking Security-framework calls run on the
+//!   calling thread; may prompt for biometric authentication.
 //!
-//! It takes a synchronous
-//! [`DhProvider`](crate::provider::DhProvider); the
+//! For a PQNoise pattern, Secure Enclave custody of a static ML-KEM key
+//! is the companion crate `hiss-apple`, not this provider.
+//!
+//! It takes a synchronous [`KemProvider`](crate::provider::KemProvider)
+//! for a PQNoise pattern, and a synchronous
+//! [`DhProvider`](crate::provider::DhProvider) for a classical one; the
 //! [`DhProviderAsync`](crate::provider::DhProviderAsync) refinement
 //! exists for backends whose work is awaitable.
 //!

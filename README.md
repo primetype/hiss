@@ -1,21 +1,37 @@
 # hiss
 
-**Encrypted, authenticated channels between two peers you control — with the handshake
-checked by the compiler, and private keys that can stay in an Apple Secure Enclave.**
+**Encrypted, authenticated channels between two peers you control — post-quantum key
+agreement over ML-KEM, and a handshake checked by the compiler.**
 
 Built on the [Noise Protocol Framework][noise]: you write the handshake in Noise's own
 notation; `hiss` generates it, sizes every message at compile time, and rejects malformed ones.
+Its post-quantum handshakes are [PQNoise](#pqnoise): key agreement by ML-KEM (FIPS 203)
+instead of Diffie–Hellman, with no elliptic-curve operation in the handshake. The classical
+Noise suites, over elliptic-curve Diffie–Hellman, are there for peers that speak classical
+Noise. On macOS and iOS 26 or later, a static ML-KEM key can stay in the Secure Enclave
+through the companion crate [`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple).
 
-> **Status: `0.5` — pre-1.0: unstable API, not independently audited.** See
-> [How this is tested](#how-this-is-tested) and [Security](#security) before relying on it.
+`hiss` leads with post-quantum handshakes because of NIST's
+[statement of December 3, 2026](https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security):
+"organizations should aggressively accelerate their planned transition to post quantum
+cryptography (PQC), emphasizing and prioritizing high-risk and critical applications and
+systems."
+
+> **Status: `0.5` — pre-1.0: unstable API, not independently audited.** The post-quantum
+> handshakes are **pure ML-KEM, with no hybrid mode** — their security rests on ML-KEM
+> alone — and **PQNoise is a published design, not yet a standard**: no specification
+> beyond the paper and no standards-body test vectors. Their messages are large: an ML-KEM-768 encapsulation key
+> is 1184 bytes and a ciphertext 1088, so the Quickstart's `pqXX` sends 1184, 2304, 2320
+> and 1120 bytes. See [PQNoise](#pqnoise), [How this is tested](#how-this-is-tested) and
+> [Security](#security) before relying on it.
 
 [noise]: https://noiseprotocol.org/
 
 ## Quickstart
 
-Two peers authenticate each other and exchange an encrypted message in each direction,
-neither knowing the other's key in advance. Four steps, each a doctest that compiles and
-runs; assembled, they are [`examples/quickstart.rs`](examples/quickstart.rs).
+Two peers authenticate each other over a post-quantum handshake and exchange an encrypted
+message in each direction, neither knowing the other's key in advance. Four steps, each a
+doctest that compiles and runs; assembled, they are [`examples/quickstart.rs`](examples/quickstart.rs).
 
 `hiss` never picks a random-number generator for you, so the CSPRNG is yours to choose:
 
@@ -25,54 +41,45 @@ hiss = "0.5"
 rand = "0.10"
 ```
 
-**1. Describe the handshake you want.** This one is `XX`: three messages, both sides
-proving who they are along the way. Name the type after its pattern — the name you write
-goes on the wire as part of the protocol identity.
+**1. Describe the handshake you want.** This one is `pqXX`: four messages, key agreement
+by ML-KEM-768, nothing arranged in advance. Both sides end up authenticated, but not at
+the same moment: the responder is proven by message 4, the initiator by the first
+transport message it sends afterwards (step 4). ML-KEM keys and ciphertexts are large, so
+its messages are 1184, 2304, 2320 and 1120 bytes. The wire name, after `as`, must start
+with `pq` for a post-quantum pattern; it goes on the wire as part of the protocol
+identity.
 
 ```rust
-use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
 
 hiss::noise! {
-    /// Mutual authentication; neither side pre-knows the other's key.
-    pub XX<X25519, ChaChaPoly, Blake2b> {
+    /// Mutual authentication over ML-KEM; neither side pre-knows the other's key.
+    pub PqXX as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
         -> e
-        <- e, ee, s, es
-        -> s, se
+        <- ekem, s
+        -> skem, s
+        <- skem
     }
 }
 ```
 
-**2. Give each side a long-term key.** `XX` authenticates both parties, so each owns
-a key pair that outlives the connection; nothing is shared in advance. Keep the public
-halves — step 3 is where each side checks the other against one.
-
-```rust
-use hiss::provider::{EphemeralOnly, ProviderExt};
-
-let mut alice_keys = EphemeralOnly::new(rand::rng());
-let alice_static = alice_keys.generate::<X25519>()?;
-let alice_pub = alice_keys.public(&alice_static)?;
-
-let mut bob_keys = EphemeralOnly::new(rand::rng());
-let bob_static = bob_keys.generate::<X25519>()?;
-let bob_pub = bob_keys.public(&bob_static)?;
-```
-
-**3. Run the handshake — and decide whether to trust the peer.** Each call hands you the
-bytes to send; moving them — socket, queue, QR code — is yours, because `hiss` does no I/O.
-
-Completing `XX` proves the peer holds *a* static private key, never that it is one you
-trust. `read_message_N_with` is where that decision goes: the closure sees the peer's key
-as it decrypts, and an `Err` aborts before any `Transport` exists. Leave it out and you
-have an encrypted channel to a stranger.
-
-The *prologue* is any context both sides already agree on — a protocol version, a channel
-name — mixed into the handshake so a mismatch fails it; pass `&[]` if you have none.
+**2. Give each side a long-term key, and decide whom to trust.** `pqXX` authenticates
+both parties, so each owns an ML-KEM key pair that outlives the connection; nothing is
+shared in advance. Keep the public halves: your trust policy — a pin, an enrolment
+record, an allow-list — is what step 3 checks each peer against. Here it is simply the
+one key each side expects.
 
 ```rust
 use hiss::noise::HandshakeError;
+use hiss::provider::{EphemeralOnly, ProviderExt};
 
-const PROLOGUE: &[u8] = b"prologue";
+let mut alice_keys = EphemeralOnly::new(rand::rng());
+let alice_static = alice_keys.generate::<MlKem768>()?;
+let alice_pub = alice_keys.public(&alice_static)?;
+
+let mut bob_keys = EphemeralOnly::new(rand::rng());
+let bob_static = bob_keys.generate::<MlKem768>()?;
+let bob_pub = bob_keys.public(&bob_static)?;
 
 // Your trust policy: a pin, an enrolment record, an allow-list. Here, the key we expect.
 let accept = |ok: bool| match ok {
@@ -81,28 +88,55 @@ let accept = |ok: bool| match ok {
         reason: "unknown peer".into(),
     }),
 };
-
-let (msg1, alice) = XX::initiator(alice_keys, PROLOGUE).write_message_1()?;
-let bob = XX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
-let (msg2, bob) = bob.write_message_2(bob_static)?;
-let alice = alice.read_message_2_with(&msg2, |peer| accept(peer == &bob_pub))?;
-let (msg3, mut alice) = alice.write_message_3(alice_static)?;
-let mut bob = bob.read_message_3_with(&msg3, |peer| accept(peer == &alice_pub))?;
 ```
 
-**4. Talk.** Both ends now hold a `Transport`. `OVERHEAD` is what the authentication tag
-costs you per message: give `send` a buffer of `plaintext.len() + OVERHEAD`, and `receive`
-one that fits the plaintext. `b"ping"` is 4 bytes, so 4 is the size below. One record
-carries at most 65519 bytes of plaintext — chunk anything larger yourself.
+**3. Run the handshake.** Each call hands you the bytes to send; moving them — socket,
+queue, QR code — is yours, because `hiss` does no I/O. The *prologue* is any context both
+sides already agree on — a protocol version, a channel name — mixed into the handshake so
+a mismatch fails it; pass `&[]` if you have none.
+
+A KEM proves a static key only when its owner uses a secret encapsulated to it, so each
+side first reads the other's key as a *claim*. `read_message_N_with` is where you check
+it: the closure sees the claimed key, and an `Err` aborts the handshake.
+`into_unverified()` is the named, unchecked read of a claim — enough to reject on, never
+to act on. Rejecting a claim is always safe; accepting one is not yet trusting it. Leave
+the check out and you have an encrypted channel to a stranger. Proof comes later, and it
+proves only that the peer holds the private half of the key it sent — the key your check
+already matched to the one you expect: Alice's read of message 4 proves Bob's; Bob
+finishes first, holding a `PendingTransport`, and Alice's first transport message proves
+hers (step 4).
+
+```rust
+const PROLOGUE: &[u8] = b"prologue";
+
+let (msg1, alice) = PqXX::initiator(alice_keys, PROLOGUE).write_message_1()?;
+let bob = PqXX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
+let (msg2, bob) = bob.write_message_2(bob_static)?;
+// Each `peer` is a claim: reject it unless it is the key you expect; do not act on it yet.
+let alice = alice.read_message_2_with(&msg2, |peer| accept(peer.into_unverified() == &bob_pub))?;
+let (msg3, alice) = alice.write_message_3(alice_static)?;
+let bob = bob.read_message_3_with(&msg3, |peer| accept(peer.into_unverified() == &alice_pub))?;
+let (msg4, bob) = bob.write_message_4()?; // Bob: a `PendingTransport`; Alice still a claim
+let mut alice = alice.read_message_4(&msg4)?; // Alice: a `Transport`; Bob is proven
+```
+
+**4. Talk.** Alice holds a `Transport`. Bob holds a `PendingTransport`: it could already
+`send`, with only weak forward secrecy until it is confirmed, but it cannot receive —
+`confirm` takes Alice's first record, which proves her key, and hands Bob a `Transport`.
+If `confirm` rejects the record, the session is over: tear it down. `OVERHEAD` is what the
+authentication tag costs you per message: give `send` a buffer of
+`plaintext.len() + OVERHEAD`, and `receive` (or `confirm`) one that fits the plaintext.
+`b"ping"` is 4 bytes, so 4 is the size below. One record carries at most 65519 bytes of
+plaintext — chunk anything larger yourself.
 
 ```rust
 use hiss::noise::Transport;
 
-let mut wire = [0u8; 4 + Transport::<XX>::OVERHEAD];
+let mut wire = [0u8; 4 + Transport::<PqXX>::OVERHEAD];
 let mut got = [0u8; 4];
 
 let n = alice.send(b"ping", &mut wire)?;
-let m = bob.receive(&wire[..n], &mut got)?;
+let (m, mut bob) = bob.confirm(&wire[..n], &mut got)?; // Bob: a `Transport`; Alice is proven
 assert_eq!(&got[..m], b"ping");
 
 let n = bob.send(b"pong", &mut wire)?;
@@ -110,8 +144,14 @@ let m = alice.receive(&wire[..n], &mut got)?;
 assert_eq!(&got[..m], b"pong");
 ```
 
-Framed on a real socket, same trust check: [`tcp_xx_channel.rs`](examples/tcp_xx_channel.rs);
-plus a PSK ceremony: [`tcp_ikpsk1_ceremony.rs`](examples/tcp_ikpsk1_ceremony.rs).
+Two socket examples run post-quantum handshakes over TCP: the same `pqXX`, framed by its
+compile-time message sizes, in [`tcp_pqxx_channel.rs`](examples/tcp_pqxx_channel.rs), and
+an enrolment ceremony over `pqIKpsk1` with a PSK per device in
+[`tcp_pqikpsk1_ceremony.rs`](examples/tcp_pqikpsk1_ceremony.rs). What differs from
+classical Noise, pattern by pattern, is under [PQNoise](#pqnoise). For a peer that speaks
+classical Noise, their classical counterparts are
+[`tcp_xx_channel.rs`](examples/tcp_xx_channel.rs) (`XX`) and
+[`tcp_ikpsk1_ceremony.rs`](examples/tcp_ikpsk1_ceremony.rs) (`IKpsk1`).
 
 ## Why this and not `snow`
 
@@ -124,7 +164,7 @@ page. Three things differ.
 parses `"Noise_XX_25519_ChaChaPoly_BLAKE2s"` at runtime, and every session is the same
 `HandshakeState` type, whose `read_message` / `write_message` take `&mut self`, so an
 out-of-turn call compiles and is caught only at runtime. In `hiss`, the `noise!` block compiles the pattern into its own state
-machine: `XX` from the Quickstart is a type, each message is its own method, and each call
+machine: `PqXX` from the Quickstart is a type, each message is its own method, and each call
 consumes the state before it. Wrong order, a skipped message, or using the channel before
 the handshake finishes will not compile — nor will [a pattern that never keys the
 cipher](#when-you-get-it-wrong).
@@ -133,14 +173,19 @@ cipher](#when-you-get-it-wrong).
 arrives, so buffers are sized for the ceiling — snow's own example opens
 `let mut buf = [0u8; 65535]`. In `hiss`, the macro has already computed every handshake
 message's exact size and hangs each on the pattern type as an associated constant:
-`XX::MSG1_SIZE` is a compile-time `usize`, so framing a handshake is a `read_exact` into
-`[u8; XX::MSG1_SIZE]` — no length prefix, no scratch buffer.
+`PqXX::MSG1_SIZE` is a compile-time `usize`, so framing a handshake is a `read_exact` into
+`[u8; PqXX::MSG1_SIZE]` — no length prefix, no scratch buffer.
 
 **Private keys can stay in hardware.** `snow`'s builder takes the static private key as
 bytes, so the key passes through your process's memory wherever it actually lives. In
-`hiss`, every key operation goes through a *provider*; on macOS and iOS that provider can
-be the Apple Secure Enclave, which generates the static key internally and never releases
-it — your process only ever holds a handle. See [Providers](#providers).
+`hiss`, every key operation goes through a *provider*. For a post-quantum handshake on
+macOS and iOS 26 or later, the companion crate
+[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple) keeps the static
+ML-KEM key in the Secure Enclave: decapsulation with it runs inside the enclave, and the
+key cannot be exported. Where the device has no Secure Enclave available, it falls back to
+`hiss`'s software ML-KEM, and each key reports which custody it has. For a classical
+handshake, `hiss`'s own Secure Enclave provider holds a P-256 static key the same way —
+your process only ever holds a handle. See [Providers](#providers).
 
 **Choose snow** if you need more of Noise than this covers — the **23 deferred
 patterns** (spec §7.6), PSK variants other than `Kpsk0` and `IKpsk1`, the
@@ -151,7 +196,9 @@ specification's four hashes; and the specification's two ciphers, `ChaChaPoly` a
 `AESGCM`.
 
 One choice that isn't a comparison: production cryptography here is `cryptoxide` and
-`eccoxide`, nothing else — apart from the Secure Enclave provider, whose P-256 is Apple's.
+`eccoxide`, nothing else — apart from the Secure Enclave provider, whose P-256 is Apple's
+(and, in the companion crate `hiss-apple`, the Secure Enclave's decapsulation with a
+static ML-KEM key, which is CryptoKit's).
 
 ## Supported suite
 
@@ -159,23 +206,12 @@ This release targets a narrow suite matrix and a fixed set of patterns:
 
 | Axis    | Supported |
 |---------|-----------|
-| Patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` |
-| Curves  | NIST **P-256** (secp256r1), **P-384** (secp384r1) and **P-521** (secp521r1), **X25519** (Curve25519, the Noise `25519` curve), and **X448** (the Noise `448` curve) |
+| PQNoise patterns | `pqN`, `pqNN`, `pqNK`, `pqNX`, `pqKN`, `pqKK`, `pqKX`, `pqXN`, `pqXK`, `pqXX`, `pqIN`, `pqIK`, `pqIX`, `pqIKpsk1` |
+| KEMs (PQNoise) | **ML-KEM-768** and **ML-KEM-1024** (FIPS 203) |
+| Classical patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` |
+| Curves (classical patterns) | **X25519** (Curve25519, the Noise `25519` curve), **X448** (the Noise `448` curve), and NIST **P-256** (secp256r1), **P-384** (secp384r1) and **P-521** (secp521r1) |
 | Cipher  | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four |
-| PQNoise patterns | `pqN`, `pqNN`, `pqNK`, `pqNX`, `pqKN`, `pqKK`, `pqKX`, `pqXN`, `pqXK`, `pqXX`, `pqIN`, `pqIK`, `pqIX`, `pqIKpsk1` |
-| KEMs (PQNoise only) | **ML-KEM-768** and **ML-KEM-1024** (FIPS 203) |
-
-That pattern row is **all fifteen** of Noise's fundamental patterns plus two PSK
-variants, `Kpsk0` and `IKpsk1`. The `noise!` macro itself takes a `psk` token anywhere
-in any message, and the test suite declares three more placements (`NNpsk0`, `NNpsk2`,
-`XXpsk3`) so that every `pskN` position is replayed against a third-party vector — but
-those are test declarations, not supported patterns: they have no P-256 vectors, no
-negative tests and no entry in [SECURITY.md](SECURITY.md). Conformance is anchored against
-[`snow`](https://crates.io/crates/snow) — by the frozen vectors snow generated, which
-every build replays, and by the live interop suite in `hiss-interop`, which runs
-occasionally. What is planned beyond
-this — and what is deliberately not — is in [TODO.md](TODO.md).
 
 The PQNoise rows are handshakes whose key agreement is ML-KEM instead of
 Diffie–Hellman: the thirteen patterns of the PQNoise paper and `pqIKpsk1`, which the
@@ -189,35 +225,103 @@ predictable RNG costs authentication as well as confidentiality. See
 [PQNoise](#pqnoise) below, and read the PQNoise section of [SECURITY.md](SECURITY.md)
 before using them.
 
-There is no default suite — every `noise!` declaration names its curve, cipher and hash,
-and one that omits them generates a bare pattern marker rather than a working protocol.
-For the cipher, **use `ChaChaPoly`**, as the Quickstart does: it is what every frozen
-P-256 vector was generated over, and it is fast in portable code everywhere. `AesGcm` is
-pinned by the same third-party `cacophony` corpus and by live `snow` interop; on Apple
-Silicon, where `cryptoxide` reaches the ARMv8 AES and `pmull` instructions, it is over
-five times as fast, but on every other target `cryptoxide`'s AES-GCM is portable software,
-and it is the cipher that costs memory — a cipher state holds the *expanded* key, which for
-AES-256-GCM makes the state 528 bytes on Apple Silicon and 992 on the portable path,
-against `ChaChaPoly`'s 48. So reach for it when a peer requires it or you have measured
-on your hardware. For the curve,
-**use `X25519`**, as the Quickstart does, unless you need the Apple Secure Enclave, which
-speaks no DH curve but `P256`, or want `X448`'s larger margin. `P384` and `P521` are for
-a peer or a policy that requires a NIST curve above P-256: their names, like `P256`, are
-not in the Noise specification, no other Noise implementation is known to speak them,
-and the only handshake-level vectors for them are `hiss`'s own. For the hash, **use
-`Blake2b`** — it is what the Quickstart uses and the only one with the full
-seventeen-pattern frozen P-256 matrix; the other three are there for peers that require
-them. SHA-256, SHA-512 and BLAKE2s are covered by primitive vectors from the relevant
-standard (BLAKE2b has none in-tree), and all four by frozen **third-party**
-(`cacophony`) Noise vectors over `25519` and `448` across all seventeen patterns, plus live `snow` interop on `XX` in `hiss-interop`. With `X448`, `P384`
-or `P521`, prefer a 512-bit hash
-(`Blake2b` or `Sha512`).
+The classical pattern row is **all fifteen** of Noise's fundamental patterns plus two PSK
+variants, `Kpsk0` and `IKpsk1`, over elliptic-curve Diffie–Hellman. The `noise!` macro
+itself takes a `psk` token anywhere in any message, and the test suite declares three
+more placements (`NNpsk0`, `NNpsk2`, `XXpsk3`) so that every `pskN` position is replayed
+against a third-party vector — but those are test declarations, not supported patterns:
+they have no P-256 vectors, no negative tests and no entry in [SECURITY.md](SECURITY.md).
+Conformance of the classical patterns is anchored against
+[`snow`](https://crates.io/crates/snow) — by the frozen vectors snow generated, which
+every build replays, and by the live interop suite in `hiss-interop`, which runs
+occasionally. What is planned beyond
+this — and what is deliberately not — is in [TODO.md](TODO.md).
+
+There is no default suite — every `noise!` declaration names its key agreement (an ML-KEM
+parameter set or a curve), cipher and hash, and one that omits them generates a bare
+pattern marker rather than a working protocol.
+
+For key agreement, **use ML-KEM** with a PQNoise pattern: `MlKem768`, as the Quickstart
+does, or `MlKem1024`, the larger parameter set, whose keys and ciphertexts are larger
+again (see the sizes under [PQNoise](#pqnoise)). Either way the handshake is pure ML-KEM,
+with no hybrid mode, and PQNoise is not yet a standard. Use a classical curve when the peer
+speaks classical Noise: `X25519` and `X448` are the Noise specification's own curves
+(`25519` and `448`); `P256` is the one curve the classical Secure Enclave provider speaks;
+`P384` and `P521` are for a peer or a policy that requires a NIST curve above P-256.
+`P256`, `P384` and `P521` are not in the Noise specification, no other Noise
+implementation is known to speak `P384` or `P521`, and the only handshake-level vectors
+for those two are `hiss`'s own.
+
+For the cipher, **use `ChaChaPoly`**, as the Quickstart does: it is in the PQNoise suite
+on which clatter's frozen vectors pin every pattern the two implementations share
+(`MlKem768` / `ChaChaPoly` / `Sha256`), every frozen P-256 vector was generated over it,
+and it is fast in portable code everywhere. `AesGcm` is pinned by the third-party
+`cacophony` corpus, by live `snow` interop, and, with `MlKem1024` and `Sha512`, by
+clatter's frozen vectors; on Apple Silicon, where `cryptoxide` reaches the ARMv8 AES and
+`pmull` instructions, it is over five times as fast, but on every other target
+`cryptoxide`'s AES-GCM is portable software, and it is the cipher that costs memory — a
+cipher state holds the *expanded* key, which for AES-256-GCM makes the state 528 bytes on
+Apple Silicon and 992 on the portable path, against `ChaChaPoly`'s 48. So reach for it
+when a peer requires it or you have measured on your hardware.
+
+For the hash, **use `Blake2b`**, as the Quickstart does. With a classical pattern it is
+the only hash with the full seventeen-pattern frozen P-256 matrix. With a PQNoise pattern
+its third-party pin is narrower: clatter's frozen vectors cover the Quickstart's suite for
+`pqIKpsk1` only, while `hiss`'s own round trips run all fourteen patterns on it and the
+live clatter interop in `hiss-interop`, which runs occasionally, covers every pattern the
+two share. The suites clatter's frozen vectors pin for every shared pattern are `MlKem768`
+/ `ChaChaPoly` / `Sha256` and `MlKem1024` / `AesGcm` / `Sha512`; pick one of those if that
+pin matters more to you than the hash. SHA-256, SHA-512 and BLAKE2s are covered by
+primitive vectors from the relevant standard (BLAKE2b has none in-tree), and all four by
+frozen **third-party** (`cacophony`) Noise vectors over `25519` and `448` across all
+seventeen classical patterns, plus live `snow` interop on `XX` in `hiss-interop`. With
+`X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`).
 
 ## Which pattern?
 
-**If you are not sure, use `XX`** — the Quickstart's pattern. It needs nothing arranged in
-advance, authenticates both sides, and hides both identities from anyone watching the
-wire. Move off it only when a row below describes your situation better.
+**If you are not sure, use `pqXX`** — the Quickstart's pattern. It needs nothing arranged
+in advance and ends with both sides proven: the responder by message 4, the initiator by
+its first transport message. Move off it only when a row below describes your situation
+better. Its four messages are 1184, 2304, 2320 and 1120 bytes over ML-KEM-768; the caveats
+in the status note at the top apply to every row.
+
+In PQNoise a static key is proven only when its owner uses a secret encapsulated to it,
+so who is proven when is not the classical pattern's answer: read this table, not the
+classical one below. "Proven" means the peer has shown it holds the static private key it
+claimed, never that it is a key you trust.
+
+| Pattern | Msgs | Who is proven, and when | Must be arranged in advance | Reach for it when |
+|---------|:----:|-------------------------|-----------------------------|-------------------|
+| **`pqXX`** | 4 | responder by message 4; initiator by its first transport message | nothing | **Start here.** Neither side pre-knows the other |
+| `pqIK` | 2 | responder by message 2; initiator by its first transport message | initiator knows the responder's public key | You already ship the server's key inside the client — fewest messages for mutual authentication |
+| `pqIKpsk1` | 2 | as `pqIK`; message 1 also needs the pre-shared key | responder's public key **and** a pre-shared key | `pqIK` for devices enrolled in a ceremony that issued them a per-device secret. Not in the PQNoise paper, and without a security proof |
+| `pqXK` | 4 | responder by message 2; initiator by its first transport message | initiator knows the responder's public key | Like `pqIK`, but the initiator's static key is sent in message 3 rather than message 1 — costs an extra round trip |
+| `pqIX` | 3 | initiator by message 3; responder by its first transport message | nothing | Mutual authentication with nothing pre-shared, when the initiator's identity need not be private — its static key goes out in the clear |
+| `pqNK` | 2 | responder by message 2; the initiator stays anonymous | initiator knows the responder's public key | Anonymous client, known server, and you want a reply |
+| `pqNN` | 2 | **neither** | nothing | Only with authentication layered on top |
+
+The side that finishes before its peer is proven gets a `PendingTransport` (see
+[PQNoise](#pqnoise)). What it sends until then, and some handshake payloads, have at most
+weak forward secrecy against an active attacker; a payload in message 1 of `pqIK`,
+`pqIKpsk1`, `pqXK` or `pqNK` has none against a later compromise of the recipient's static
+key (and the pre-shared key, for `pqIKpsk1`); a payload in message 1 of `pqXX`, `pqNN` or
+`pqIX` is not encrypted at all. [docs/pqnoise.md](docs/pqnoise.md) lists all three pattern
+by pattern, and the patterns not shown here (`pqNX`, `pqKN`, `pqKK`, `pqKX`, `pqXN`,
+`pqIN`). Identity hiding is not analysed for any PQNoise pattern.
+
+**One-way.** `pqN` seals a message to a known public key; the sender is anonymous, and the
+recipient's key is never confirmed to it. Nothing `pqN` carries — the message or the
+transport data after it — has forward secrecy against a later compromise of the
+recipient's static key. There is no PQNoise `K`, `X` or `Kpsk0`: a KEM authenticates only
+the party that decapsulates, so a one-way message cannot authenticate its sender.
+
+### Classical patterns — for peers that speak classical Noise
+
+These are classical Noise, over elliptic-curve Diffie–Hellman, for a peer that speaks
+classical Noise. `XX` is the classical counterpart of `pqXX`: nothing arranged in advance,
+both sides authenticated. Classical `XX` also hides both identities from a passive
+eavesdropper; that is a property of `XX`, not a claim about `pqXX`, whose identity hiding
+is not analysed.
 
 **Interactive — both sides talk.** Every one of these mixes both ephemerals (`ee`), so
 once that token lands the session has forward secrecy against a passive eavesdropper;
@@ -227,7 +331,7 @@ to be arranged beforehand.
 
 | Pattern | Msgs | Whose identity is proven | Must be arranged in advance | Reach for it when |
 |---------|:----:|--------------------------|-----------------------------|-------------------|
-| **`XX`** | 3 | both | nothing | **The default.** Neither side pre-knows the other, and both identities stay hidden from a passive eavesdropper |
+| `XX` | 3 | both | nothing | Neither side pre-knows the other, and both identities stay hidden from a passive eavesdropper |
 | `IK` | 2 | both | initiator knows the responder's public key | You already ship the server's key inside the client — fewest round trips for mutual authentication |
 | `IKpsk1` | 2 | both, plus a shared secret | responder's public key **and** a pre-shared key | `IK` for devices enrolled in a ceremony that issued them a per-device secret |
 | `XK` | 3 | both | initiator knows the responder's public key | Like `IK`, but the initiator's identity must stay hidden from an eavesdropper — costs an extra round trip |
@@ -375,7 +479,9 @@ error: token `e` appears twice in the same message
   |               ^
 ```
 
-And — more usefully — a pattern that parses fine but is not a sound protocol:
+And — more usefully — a pattern that parses fine but is not a sound protocol (here a
+classical one; KEM patterns have validity rules of their own, also checked at compile
+time):
 
 ```text
 error[E0277]: this Noise pattern never keys the cipher: it performs no DH
@@ -410,20 +516,26 @@ A *provider* is where your private keys live and what performs the key agreement
 never picks one for you: you construct it and hand it to `initiator` / `responder`, which
 is the `alice_keys` argument in the Quickstart. Two ship with the crate:
 
-| Provider | Platforms | Where the private key lives | Curves |
-|----------|-----------|-----------------------------|--------|
-| `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | P-256, P-384, P-521, X25519, X448 (DH); ML-KEM-768, ML-KEM-1024 (KEM); Ed25519 (signing only) |
-| `AppleSecureEnclave` | macOS, iOS | the static key inside the enclave — your process only ever holds a handle (handshake ephemerals are software `SecKey`s) | P-256 (DH); Ed25519 (software keys, signing only) |
+| Provider | Platforms | Where the private key lives | Key types |
+|----------|-----------|-----------------------------|-----------|
+| `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | ML-KEM-768, ML-KEM-1024 (KEM); X25519, X448, P-256, P-384, P-521 (DH); Ed25519 (signing only) |
+| `AppleSecureEnclave` | macOS, iOS | the static key inside the enclave — your process only ever holds a handle (handshake ephemerals are software `SecKey`s) | P-256 (DH, classical handshakes only); Ed25519 (software keys, signing only) |
+
+For a post-quantum handshake, Secure Enclave custody of the static ML-KEM key is the
+companion crate [`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple)
+(macOS and iOS 26 or later), whose `KemProvider` falls back to `hiss`'s software ML-KEM
+where no Secure Enclave is available — see [PQNoise](#pqnoise).
 
 `EphemeralOnly` is the default, and what the Quickstart uses. Its name means *no built-in
-persistence*, not "no long-term keys": it does generate the static key that `XX`
+persistence*, not "no long-term keys": it does generate the static key that `pqXX`
 authenticates you by. Storing that key between runs, and distributing the public halves
 your peers pin, are yours to do — `EphemeralOnly` will not do them behind your back.
 
-Moving to the enclave is a two-line change in your code; the enclave itself still needs
-setting up, which on macOS means a team-prefixed keychain entitlement carried by an
-embedded provisioning profile (the `hiss::provider::apple` module docs list what it
-takes). Everything after those two lines is identical to the [Quickstart](#quickstart):
+For a classical handshake, moving to `AppleSecureEnclave` is a two-line change in your
+code; the enclave itself still needs setting up, which on macOS means a team-prefixed
+keychain entitlement carried by an embedded provisioning profile (the
+`hiss::provider::apple` module docs list what it takes). Everything after those two lines
+is the same as with `EphemeralOnly`:
 
 ```rust
 use hiss::noise::{Blake2b, ChaChaPoly, P256};
@@ -471,7 +583,9 @@ ciphertext, such as an unavailable key, and is reported as `HandshakeError::Cryp
 ## Platforms
 
 - **All platforms:** the software backend (`EphemeralOnly`).
-- **macOS / iOS:** the Apple Secure Enclave backend.
+- **macOS / iOS:** the Apple Secure Enclave backend (`AppleSecureEnclave`, P-256, for
+  classical handshakes); for post-quantum handshakes, Secure Enclave custody of static
+  ML-KEM keys is the companion crate `hiss-apple` (macOS and iOS 26 or later).
 
 `hiss` depends on **no async runtime** on any platform. The `*Async` provider traits exist
 for backends that genuinely await I/O; where the underlying calls are blocking — as
@@ -503,7 +617,7 @@ CI on each commit, except the live clatter interop the PQNoise row mentions.
 | **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
 | **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
 | **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 17 more pin Noise §7.1's message order, the order of pre-messages, §7.3 rule 4, §9.3 and the one-way transports, and 32 the PQNoise rules, wire names and API misuse — each of those 49 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
-| **PQNoise** | Round trips of all fourteen patterns over eight suites (both parameter sets, both ciphers, all four hashes), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 40 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over two suites, `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
+| **PQNoise** | Round trips of all fourteen patterns over nine suites (both parameter sets, both ciphers, all four hashes, the Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b` among them), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 40 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over two suites, `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
 
 Alongside these, each commit is gated on `clippy` with warnings denied, a documentation

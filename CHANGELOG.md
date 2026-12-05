@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Two post-quantum socket examples.** `examples/tcp_pqxx_channel.rs` runs
+  `pqXX` over ML-KEM-768 on a localhost TCP socket (tokio), framing each
+  handshake message by its compile-time size; the responder `confirm`s the
+  initiator on its first transport record. `examples/tcp_pqikpsk1_ceremony.rs`
+  runs a `pqIKpsk1` enrolment ceremony (std), choosing the PSK by the
+  identity the device claims and confirming the device on its first record.
+- PQNoise round trips of all fourteen patterns over a ninth suite,
+  `MlKem768` / `ChaChaPoly` / `Blake2b`, the Quickstart's.
+
+### Documentation
+
+- **Post-quantum first.** The README and the crate documentation lead with
+  the PQNoise handshakes: the Quickstart is now `pqXX` over `MlKem768` /
+  `ChaChaPoly` / `Blake2b`, with the responder's `PendingTransport` confirmed
+  by the initiator's first record; "which suite" recommends ML-KEM and
+  "which pattern" starts from `pqXX`. The README and the crate documentation each link NIST's
+  statement of December 3, 2026, as the reason. The classical patterns and curves (X25519, X448, P-256,
+  P-384, P-521) are unchanged and still documented, as the suites for peers
+  that speak classical Noise. `examples/quickstart.rs` is the new
+  Quickstart; `tcp_xx_channel.rs` and `tcp_ikpsk1_ceremony.rs` are labelled
+  as the classical counterparts.
+- The `noise!` documentation (the `hiss::noise!` re-export and
+  `hiss-macros`), the `hiss-macros` README and the `hiss::noise` module docs
+  lead with PQNoise examples.
+- Package metadata: the description names the post-quantum handshakes;
+  keywords `post-quantum`, `ml-kem` and `pqnoise` replace `secure-enclave`,
+  `x25519` and `keychain`.
+- `scripts/downstream-build.sh` follows the Quickstart to `pqXX`, keeps the
+  classical `XX` walkthrough compiled and grepped as an arm of its own, and
+  executes a classical `XX` over X25519 beside the Quickstart, so the
+  `default-features = false` consumer still runs the eccoxide X25519
+  backend.
+
 ## [0.5.0] - 2026-12-05
 
 PQNoise handshakes over ML-KEM-768 and ML-KEM-1024, P-384 and P-521 as Noise

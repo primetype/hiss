@@ -2,8 +2,9 @@
 //!
 //! This crate provides exactly one macro, [`noise!`](macro@noise): it
 //! takes a Noise handshake pattern written in the notation of the
-//! [Noise specification](https://noiseprotocol.org/noise.html) and a
-//! concrete suite, and generates a pair of documented, sans-io,
+//! [Noise specification](https://noiseprotocol.org/noise.html), plus
+//! PQNoise's `ekem` / `skem` tokens for post-quantum handshakes over
+//! ML-KEM, and a concrete suite, and generates a pair of documented, sans-io,
 //! type-state handshake state machines for it.
 //!
 //! Use it through the `hiss` crate, which re-exports it as `hiss::noise!`
@@ -24,18 +25,23 @@ use syn::parse_macro_input;
 /// ```text
 /// noise! {
 ///     /// Doc comments become the docs of the generated pattern type.
-///     pub IKpsk1<X25519, ChaChaPoly, Blake2b> {
+///     pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
 ///         <- s
 ///         ...
-///         -> e, es, s, ss, psk
-///         <- e, ee, se
+///         -> skem, e, s, psk
+///         <- ekem, skem
 ///     }
 /// }
 /// ```
 ///
-/// The three angle-bracketed types are the suite — the DH curve, AEAD
-/// cipher, and hash, e.g. `hiss::noise::{X25519, ChaChaPoly, Blake2b}`.
-/// They must be concrete: that is what lets every handshake message be
+/// The three angle-bracketed types are the suite — the key agreement (an
+/// ML-KEM parameter set, `MlKem768` or `MlKem1024`, for a PQNoise pattern;
+/// a DH curve for a classical one), the AEAD cipher and the hash, e.g.
+/// `hiss::noise::{MlKem768, ChaChaPoly, Blake2b}`. The name after `as` is
+/// the wire name (see PQNoise patterns below); `pqIKpsk1` is an extension
+/// the PQNoise paper does not define, and it has no security proof (see
+/// `docs/pqnoise.md` in `hiss`).
+/// The suite types must be concrete: that is what lets every handshake message be
 /// a fixed-size `[u8; N]` computed at compile time. Lines before `...`
 /// are pre-messages (keys known before the handshake); lines after it
 /// are the handshake messages. A pattern with no pre-messages (`NN`,
@@ -46,7 +52,7 @@ use syn::parse_macro_input;
 /// pre-message keys in the order written.
 ///
 /// A handshake message line may end with a bracketed byte length —
-/// `-> e, es, s, ss [12]` — declaring a fixed-size **application
+/// `-> skem, e, s [12]` — declaring a fixed-size **application
 /// payload** carried in that message's tail (Noise sanctions a payload
 /// on every handshake message; the suffix is this DSL's one extension
 /// to the specification's notation, whose tables leave payloads
@@ -139,9 +145,9 @@ use syn::parse_macro_input;
 ///
 /// # PQNoise (KEM) patterns
 ///
-/// Two further tokens write a PQNoise pattern, whose key agreement is a
-/// key-encapsulation mechanism (ML-KEM) instead of Diffie–Hellman:
-/// `ekem` encapsulates to the recipient's ephemeral and `skem` to the
+/// Two tokens, `ekem` and `skem`, write a PQNoise pattern, whose key
+/// agreement is a key-encapsulation mechanism (ML-KEM) instead of
+/// Diffie–Hellman: `ekem` encapsulates to the recipient's ephemeral and `skem` to the
 /// recipient's static. A pattern uses DH tokens or KEM tokens, never
 /// both, and a KEM pattern's suite names a KEM (`MlKem768`,
 /// `MlKem1024`) where a DH pattern names a curve. Its wire name, which
@@ -155,7 +161,7 @@ use syn::parse_macro_input;
 ///
 /// ```text
 /// noise! {
-///     pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Sha256> {
+///     pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Blake2b> {
 ///         <- s
 ///         ...
 ///         -> skem, e, s [32]
@@ -204,18 +210,21 @@ use syn::parse_macro_input;
 ///
 /// # Example
 ///
-/// The worked example — an `IKpsk1` ceremony, both roles in one program,
-/// the PSK lookup keyed on the identity msg1 reveals, and the transports
-/// that come out of it — is a doctest that compiles and runs. It hangs
+/// The worked example — a `pqIKpsk1` ceremony (and its classical `IKpsk1`
+/// counterpart), both roles in one program, the PSK lookup keyed on the
+/// identity msg1 claims, and the transports that come out of it — is a
+/// doctest that compiles and runs. It hangs
 /// off `hiss`'s re-export of this macro, [`hiss::noise!`], and so sits
 /// further up that page.
 ///
 /// It is there rather than here because a doctest can only exercise
 /// generated code where the runtime types are, and this crate cannot
-/// depend on `hiss` — `hiss` depends on this one. Two runnable programs
-/// in the repository cover the same ground: `examples/quickstart.rs`
-/// (`XX`, both roles in one process) and
-/// `examples/tcp_ikpsk1_ceremony.rs` (this pattern, over a socket).
+/// depend on `hiss` — `hiss` depends on this one. Runnable programs in
+/// the repository cover the same ground: `examples/quickstart.rs`
+/// (`pqXX`, both roles in one process), `examples/tcp_pqxx_channel.rs`
+/// and `examples/tcp_pqikpsk1_ceremony.rs` (over a socket), and their
+/// classical counterparts `examples/tcp_xx_channel.rs` and
+/// `examples/tcp_ikpsk1_ceremony.rs`.
 ///
 /// Each type this macro generates also carries its own walkthrough: a
 /// `# Usage` section, per role, written against that pattern's messages

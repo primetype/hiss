@@ -3,6 +3,10 @@
 //! each direction. `hiss` itself does no I/O; the socket work below is
 //! ordinary `tokio` code.
 //!
+//! **Classical Noise** (elliptic-curve Diffie–Hellman over P-256), for peers
+//! that speak classical Noise. The post-quantum counterpart is
+//! `tcp_pqxx_channel.rs`.
+//!
 //! Run with:
 //!
 //! ```text

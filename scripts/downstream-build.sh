@@ -18,11 +18,14 @@
 #     dev-dependencies are absent. In-repo builds unify features across the
 #     dev graph; a consumer gets none of that, and a feature that only ever
 #     arrives via a dev-dependency shows up as a build failure only here.
-#   * The README quickstart is compiled *and executed* against the exact
-#     dependency pairing the README advertises (`hiss` + `rand = "0.10"`),
-#     so the advertised snippets cannot silently rot.
+#   * The README quickstart (PQNoise `pqXX`) is compiled *and executed*
+#     against the exact dependency pairing the README advertises (`hiss` +
+#     `rand = "0.10"`), so the advertised snippets cannot silently rot.
+#     Beside it, a classical `XX` over X25519 is compiled and executed too
+#     (the quickstart this README showed before it moved to `pqXX`), so the
+#     X25519 backend each consumer selects is run, not only built.
 #   * The `default-features = false` consumer is covered (eccoxide X25519
-#     backend rather than cryptoxide).
+#     backend rather than cryptoxide), and runs that classical `XX`.
 #   * On its monthly cron (.github/workflows/downstream.yml) it catches an
 #     upstream release that breaks hiss while nobody is pushing — eccoxide
 #     0.4.3 changed `PointAffine::decompress` from `Option` to `CtOption` in
@@ -34,11 +37,14 @@
 #      plus `rand = "0.10"` — the dependency set the README advertises.
 #   2. Stitches the four ```rust blocks of README.md's "## Quickstart" into
 #      its main.rs, so the advertised snippets are compiled and executed
-#      against the advertised dependency set.
+#      against the advertised dependency set, and adds a second binary,
+#      `classical_xx`, a classical `XX` handshake over X25519 that is
+#      executed as well.
 #   3. Resolves and builds it WITHOUT `--offline`, so Cargo picks the newest
-#      semver-compatible release of every dependency, then runs it.
-#   4. Builds a lib target — the README's `hiss::noise!` invocation plus
-#      seven more classical and six PQNoise patterns chosen to reach every
+#      semver-compatible release of every dependency, then runs both
+#      binaries.
+#   4. Builds a lib target — the README's `hiss::noise!` invocation (pqXX)
+#      plus eight classical and six more PQNoise patterns chosen to reach every
 #      arm of the two walkthrough generators (see section 1b) — and runs
 #      `cargo test --doc` over it. `noise!` emits a
 #      `# Usage` walkthrough onto every pattern type it generates, as a
@@ -64,7 +70,9 @@
 #      (`cargo test -p hiss-macros`).
 #   5. Repeats with `default-features = false`, which swaps the X25519
 #      backend from cryptoxide to eccoxide — a path the rest of CI treats as
-#      first-class.
+#      first-class. The README quickstart is PQNoise and touches no X25519
+#      code, so it is the `classical_xx` binary that runs the eccoxide
+#      backend here.
 #
 # Exits non-zero on any failure. Set KEEP=1 to leave the generated crate in
 # place for inspection.
@@ -146,6 +154,68 @@ main_rs="$work/main.rs"
     echo '}'
 } > "$main_rs"
 
+# A classical `XX` over X25519, stitched the same way: the README quickstart
+# before it moved to `pqXX`, kept verbatim. The quickstart is PQNoise and
+# runs no X25519 code, so without this binary neither consumer — in
+# particular the `default-features = false` one, which swaps the X25519
+# backend to eccoxide — would execute a classical handshake at all.
+classical_rs="$work/classical_xx.rs"
+cat > "$classical_rs" <<'RS'
+use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+
+hiss::noise! {
+    /// Mutual authentication; neither side pre-knows the other's key.
+    pub XX<X25519, ChaChaPoly, Blake2b> {
+        -> e
+        <- e, ee, s, es
+        -> s, se
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+use hiss::provider::{EphemeralOnly, ProviderExt};
+
+let mut alice_keys = EphemeralOnly::new(rand::rng());
+let alice_static = alice_keys.generate::<X25519>()?;
+let alice_pub = alice_keys.public(&alice_static)?;
+
+let mut bob_keys = EphemeralOnly::new(rand::rng());
+let bob_static = bob_keys.generate::<X25519>()?;
+let bob_pub = bob_keys.public(&bob_static)?;
+use hiss::noise::HandshakeError;
+
+const PROLOGUE: &[u8] = b"prologue";
+
+// Your trust policy: a pin, an enrolment record, an allow-list. Here, the key we expect.
+let accept = |ok: bool| match ok {
+    true => Ok(()),
+    false => Err(HandshakeError::PeerRejected {
+        reason: "unknown peer".into(),
+    }),
+};
+
+let (msg1, alice) = XX::initiator(alice_keys, PROLOGUE).write_message_1()?;
+let bob = XX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
+let (msg2, bob) = bob.write_message_2(bob_static)?;
+let alice = alice.read_message_2_with(&msg2, |peer| accept(peer == &bob_pub))?;
+let (msg3, mut alice) = alice.write_message_3(alice_static)?;
+let mut bob = bob.read_message_3_with(&msg3, |peer| accept(peer == &alice_pub))?;
+use hiss::noise::Transport;
+
+let mut wire = [0u8; 4 + Transport::<XX>::OVERHEAD];
+let mut got = [0u8; 4];
+
+let n = alice.send(b"ping", &mut wire)?;
+let m = bob.receive(&wire[..n], &mut got)?;
+assert_eq!(&got[..m], b"ping");
+
+let n = bob.send(b"pong", &mut wire)?;
+let m = alice.receive(&wire[..n], &mut got)?;
+assert_eq!(&got[..m], b"pong");
+    Ok(())
+}
+RS
+
 # ── 1b. The lib target the emitted doctests need ─────────────────────
 #
 # `noise!` writes a `# Usage` walkthrough onto every pattern type it
@@ -155,11 +225,12 @@ main_rs="$work/main.rs"
 # writes — and, on a msg1 ending `…, s, ss` (optionally with a trailing
 # `psk`) or, for a KEM pattern, on a msg1 whose `s` follows an `skem`
 # (pqIK, pqIKpsk1), the staged third walkthrough (`read_message_1_intro` →
-# `complete`). The README's `XX` reaches none of those arms, so on its own
+# `complete`). The README's `PqXX` reaches few of those arms, so on its own
 # this gate would let a walkthrough that does not compile ship to every
 # consumer of every other pattern. These eight cover the DH generator:
 #
-#   XX      (from the README) — verify hook, no pre-messages, no PSK.
+#   XX      — verify hook, no pre-messages, no PSK: the classical
+#             counterpart of the README's pqXX.
 #             X25519 / ChaChaPoly / Blake2b
 #   IKpsk1  — pre-messages, `s` ahead of `psk` (per-peer lookup), payloads
 #             on both a sent and a received message; msg1 ends
@@ -188,8 +259,11 @@ main_rs="$work/main.rs"
 #             the writer's own message 3. P256 / AesGcm / Sha256
 #
 # PQNoise (KEM) patterns get their own walkthrough generator, with its own
-# arms. Six patterns in `pq_arms` reach them all:
+# arms. The README's `PqXX` and six patterns in `pq_arms` reach them all:
 #
+#   PqXX      (from the README) — the quickstart: identity hook on both
+#               reads, responder pending and confirming, no payloads.
+#               MlKem768 / ChaChaPoly / Blake2b
 #   PqIK      — responder completes into a `PendingTransport` and confirms;
 #               `Claimed` identity hook; `Claimed` msg-1 payload released by
 #               `vouch`; plain msg-2 payload; and the staged third
@@ -211,7 +285,7 @@ main_rs="$work/main.rs"
 # The suites are spread deliberately: between them the arms spell **every**
 # type in `hiss-macros`' `HISS_SUITE_TYPES` — five DH curves and both KEMs
 # (`MlKem768`, `MlKem1024`), two ciphers, four hashes. `X25519` is spelled
-# by the README's `XX` and by `INpsk2`. The sketch-degrade guard below only fires for a type some
+# by `XX` and by `INpsk2`. The sketch-degrade guard below only fires for a type some
 # arm actually writes, so this is what makes it total rather than
 # per-suite. Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm
 # spells is guarded by nothing.
@@ -225,6 +299,15 @@ pub mod arms {
     use hiss::noise::{
         AesGcm, Blake2b, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha512, X448, X25519,
     };
+
+    hiss::noise! {
+        /// The classical starting point: identity hook, no pre-messages, no PSK.
+        pub XX<X25519, ChaChaPoly, Blake2b> {
+            -> e
+            <- e, ee, s, es
+            -> s, se
+        }
+    }
 
     hiss::noise! {
         /// Pre-messages, a per-peer PSK lookup, and declared payloads.
@@ -444,8 +527,9 @@ build_downstream() {
     local name="$1" hiss_dep="$2"
     local dir="$work/$name"
 
-    mkdir -p "$dir/src"
+    mkdir -p "$dir/src/bin"
     cp "$main_rs" "$dir/src/main.rs"
+    cp "$classical_rs" "$dir/src/bin/classical_xx.rs"
     # A lib target is what the emitted `# Usage` doctests need: rustdoc does
     # not collect doctests from a binary.
     cp "$lib_rs" "$dir/src/lib.rs"
@@ -475,10 +559,13 @@ EOF
     # No `--offline`: Cargo hits the index and picks the newest
     # semver-compatible release of every requirement, exactly as a real
     # downstream crate would.
-    ( cd "$dir" && cargo run --quiet )
+    ( cd "$dir" && cargo run --quiet --bin "$name" )
+    # The classical `XX` over X25519: on this consumer's X25519 backend.
+    echo "── $name: running a classical XX over X25519 ──"
+    ( cd "$dir" && cargo run --quiet --bin classical_xx )
 
-    # The `# Usage` walkthroughs `noise!` emitted onto the quickstart's `XX`
-    # type, compiled in a consumer — where they are read and where nothing
+    # The `# Usage` walkthroughs `noise!` emitted onto the quickstart's `PqXX`
+    # type and every arm, compiled in a consumer — where they are read and where nothing
     # else ever compiles them.
     echo "── $name: compiling the doctests \`noise!\` emitted ──"
     ( cd "$dir" && cargo test --doc --quiet )
@@ -492,7 +579,7 @@ EOF
     echo "── $name: checking every arm carries its walkthrough doctests ──"
     local listed arm want got
     listed=$(cd "$dir" && cargo test --doc --quiet -- --list 2>/dev/null)
-    for arm in XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3 arms::INpsk2:2 \
+    for arm in PqXX:2 arms::XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3 arms::INpsk2:2 \
                arms::X:3 arms::I1N:2 pq_arms::PqIK:3 pq_arms::PqXX:2 pq_arms::PqNX:2 \
                pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:3; do
         want=${arm##*:}
@@ -530,9 +617,9 @@ EOF
     # `@Initiator` / `@Responder` pins which read carries it: XX's msg-2
     # read (the initiator's) and msg-3 read (the responder's) must each say
     # what they prove, so a regression on one cannot hide behind the other.
-    require_in_docs "$docdir" XX@Initiator \
+    require_in_docs "$docdir" arms::XX@Initiator \
         'a completed read proves the peer holds its private key, resistantly to key-compromise impersonation'
-    require_in_docs "$docdir" XX@Responder \
+    require_in_docs "$docdir" arms::XX@Responder \
         'a completed read proves the peer holds its private key, resistantly to key-compromise impersonation'
     require_in_docs "$docdir" arms::IK@Responder \
         'Only this message’s ss stands behind the key' 'source property 1' \
@@ -563,7 +650,7 @@ EOF
         'once the handshake completes, before any split or into_datagram' \
         'The responder releases it with vouch on the Transport that PendingTransport::confirm returns, before any split or into_datagram'
     # Walkthrough lines, in the rendered example blocks only.
-    require_in_examples "$docdir" XX \
+    require_in_examples "$docdir" arms::XX \
         'hs.read_message_2_with(&msg2, accept_peer)' \
         'hs.read_message_3_with(&msg3, accept_peer)' \
         '// This message proves the peer holds this key'
@@ -591,6 +678,17 @@ EOF
         'hs.claimed_static(); // still a claim' \
         'transport.vouch(payload2)' 'transport.vouch(payload3)'
     require_in_examples "$docdir" pq_arms::PqNX 'pending.confirm(first_record, buf)'
+    # The README quickstart's own pattern: an identity hook on each side's
+    # read of a claimed static, a pending responder that confirms, and the
+    # generated sentence that tells each hook what it may do with a claim.
+    require_in_docs "$docdir" PqXX@Initiator \
+        'The identity is a claim: rejecting is always safe, but side effects in the closure must not treat the key as authenticated'
+    require_in_docs "$docdir" PqXX@Responder \
+        'The identity is a claim: rejecting is always safe, but side effects in the closure must not treat the key as authenticated'
+    require_in_examples "$docdir" PqXX \
+        'hs.read_message_2_with(&msg2, accept_peer)' \
+        'hs.read_message_3_with(&msg3, accept_peer)' \
+        'pending.confirm(first_record, buf)'
     require_in_examples "$docdir" pq_arms::PqKK \
         'let claimed_peer = hs.claimed_static();' 'transport.vouch(payload1)'
     require_in_examples "$docdir" pq_arms::PqN \

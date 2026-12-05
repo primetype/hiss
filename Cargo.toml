@@ -14,14 +14,14 @@ edition = "2024"
 rust-version = "1.97"
 authors = ["Nicolas Di Prima <nicolas@primetype.co.uk>"]
 license = "MIT OR Apache-2.0"
-description = "Static, type-level Noise Protocol Framework with pluggable hardware-backed crypto."
+description = "Compile-time Noise Protocol Framework: post-quantum handshakes over ML-KEM (PQNoise) and classical Noise, with pluggable key providers."
 readme = "README.md"
 repository = "https://github.com/primetype/hiss"
 # The one-page site (site/), served by GitHub Pages under the org's custom
 # domain — primetype.github.io/hiss redirects here.
 homepage = "https://primetype.co.uk/hiss/"
 documentation = "https://docs.rs/hiss"
-keywords = ["noise", "handshake", "secure-enclave", "x25519", "keychain"]
+keywords = ["noise", "post-quantum", "ml-kem", "pqnoise", "handshake"]
 categories = ["cryptography", "network-programming"]
 # `site/` (the one-page site) and `hiss-interop/` (the `snow` and `clatter`
 # comparison suite) are separate, non-published crates that depend on this
@@ -196,3 +196,9 @@ name = "tcp_xx_channel"
 
 [[example]]
 name = "tcp_ikpsk1_ceremony"
+
+[[example]]
+name = "tcp_pqxx_channel"
+
+[[example]]
+name = "tcp_pqikpsk1_ceremony"

@@ -2,24 +2,28 @@
 
 Proc-macro companion to the [`hiss`](https://crates.io/crates/hiss) crate:
 the `noise!` macro turns a Noise handshake pattern — written in the exact
-notation of the [Noise specification](https://noiseprotocol.org/noise.html)
-— into a pair of documented, sans-io, type-state handshake state machines
-with compile-time message sizes.
+notation of the [Noise specification](https://noiseprotocol.org/noise.html),
+plus PQNoise's `ekem` / `skem` tokens for post-quantum handshakes over
+ML-KEM — into a pair of documented, sans-io, type-state handshake state
+machines with compile-time message sizes.
 
 Do not depend on this crate directly. `hiss` requires it and re-exports the
 macro as `hiss::noise!` — there is no feature to enable.
 
 ```rust
 hiss::noise! {
-    /// Ceremony channel between two enrolled devices.
-    pub IKpsk1<X25519, ChaChaPoly, Blake2b> {
+    /// Enrolment channel between a device and the server it was enrolled with.
+    pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
         <- s
         ...
-        -> e, es, s, ss, psk
-        <- e, ee, se
+        -> skem, e, s, psk
+        <- ekem, skem
     }
 }
 ```
+
+`pqIKpsk1` is an extension the PQNoise paper does not define, and it has no
+security proof; see `docs/pqnoise.md` in `hiss`.
 
 ## License
 

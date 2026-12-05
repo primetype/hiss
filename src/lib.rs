@@ -1,10 +1,27 @@
 //! `hiss` — the [Noise Protocol Framework][noise], resolved at compile time.
 //!
 //! `hiss` is a Noise Protocol Framework implementation in which the
-//! handshake is chosen at compile time: you name a pattern, a curve, a
-//! cipher, and a hash, and the compiler builds — and checks — exactly
-//! that protocol for you. There is nothing to configure at runtime and
-//! nothing to negotiate; if it builds, the handshake is well-formed.
+//! handshake is chosen at compile time: you name a pattern, a key
+//! agreement (an ML-KEM parameter set or an elliptic curve), a cipher, and
+//! a hash, and the compiler builds — and checks — exactly that protocol
+//! for you. There is nothing to configure at runtime and nothing to
+//! negotiate; if it builds, the handshake is well-formed.
+//!
+//! Its post-quantum handshakes are **PQNoise**: key agreement by ML-KEM
+//! (FIPS 203) instead of Diffie–Hellman, with no elliptic-curve operation
+//! in the handshake. They are pure ML-KEM, with no hybrid mode, and PQNoise
+//! is a published design, not yet a standard (see
+//! [Suite and breadth](#suite-and-breadth)). Their
+//! messages are large: an ML-KEM-768 encapsulation key is 1184 bytes and a
+//! ciphertext 1088, and the Quickstart's four messages are 1184, 2304, 2320
+//! and 1120 bytes. The classical Noise suites, over elliptic-curve
+//! Diffie–Hellman, are there for peers that speak classical Noise.
+//!
+//! `hiss` leads with post-quantum handshakes because of NIST's
+//! [statement of December 3, 2026](https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security):
+//! "organizations should aggressively accelerate their planned transition
+//! to post quantum cryptography (PQC), emphasizing and prioritizing
+//! high-risk and critical applications and systems."
 //!
 //! Concretely, a [`Noise<Pattern, Curve, Cipher, Hash>`](noise::Noise)
 //! is *zero-sized*: the pattern, curve, cipher, and hash are type
@@ -16,11 +33,11 @@
 //!
 //! # Quickstart
 //!
-//! Two peers authenticate each other and exchange an encrypted message in
-//! each direction, neither knowing the other's key in advance. Four steps,
-//! each one a doctest that compiles and runs. Assembled into a single
-//! program it is the `quickstart` example in the repository —
-//! `cargo run --example quickstart`.
+//! Two peers authenticate each other over a post-quantum handshake and
+//! exchange an encrypted message in each direction, neither knowing the
+//! other's key in advance. Four steps, each one a doctest that compiles
+//! and runs. Assembled into a single program it is the `quickstart`
+//! example in the repository — `cargo run --example quickstart`.
 //!
 //! You write the pattern in Noise's own notation together with a concrete
 //! suite, and the [`noise!`](crate::noise!) macro generates a type-state
@@ -41,92 +58,61 @@
 //!
 //! ### 1. Describe the handshake you want
 //!
-//! This one is `XX`: three messages, both sides proving who they are
-//! along the way. Name the type after its pattern — the name you write
-//! goes on the wire as part of the protocol identity, as
-//! [`noise!`](crate::noise!) spells out.
+//! This one is `pqXX`: four messages, key agreement by ML-KEM-768,
+//! nothing arranged in advance. Both sides end up authenticated, but not
+//! at the same moment: the responder is proven by message 4, the
+//! initiator by the first transport message it sends afterwards (step 4).
+//! ML-KEM keys and ciphertexts are large, so its messages are 1184, 2304,
+//! 2320 and 1120 bytes. The wire name, after `as`, must start with `pq`
+//! for a post-quantum pattern; it goes on the wire as part of the protocol
+//! identity, as [`noise!`](crate::noise!) spells out.
 //!
 //! ```rust
-//! use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+//! use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
 //!
 //! hiss::noise! {
-//!     /// Mutual authentication; neither side pre-knows the other's key.
-//!     pub XX<X25519, ChaChaPoly, Blake2b> {
+//!     /// Mutual authentication over ML-KEM; neither side pre-knows the other's key.
+//!     pub PqXX as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
 //!         -> e
-//!         <- e, ee, s, es
-//!         -> s, se
+//!         <- ekem, s
+//!         -> skem, s
+//!         <- skem
 //!     }
 //! }
 //! # fn main() {}
 //! ```
 //!
-//! ### 2. Give each side a long-term key
+//! ### 2. Give each side a long-term key, and decide whom to trust
 //!
-//! `XX` authenticates both parties, so each owns a key pair that
-//! outlives the connection; nothing is shared in advance. Keep the
-//! public halves — step 3 is where each side checks the other against
-//! one.
+//! `pqXX` authenticates both parties, so each owns an ML-KEM key pair that
+//! outlives the connection; nothing is shared in advance. Keep the public
+//! halves: your trust policy — a pin, an enrolment record, an allow-list —
+//! is what step 3 checks each peer against. Here it is simply the one key
+//! each side expects.
 //!
 //! ```rust
-//! # use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+//! # use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+//! #
 //! # hiss::noise! {
-//! #     pub XX<X25519, ChaChaPoly, Blake2b> {
+//! #     /// Mutual authentication over ML-KEM; neither side pre-knows the other's key.
+//! #     pub PqXX as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
 //! #         -> e
-//! #         <- e, ee, s, es
-//! #         -> s, se
+//! #         <- ekem, s
+//! #         -> skem, s
+//! #         <- skem
 //! #     }
 //! # }
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! use hiss::noise::HandshakeError;
 //! use hiss::provider::{EphemeralOnly, ProviderExt};
 //!
 //! let mut alice_keys = EphemeralOnly::new(rand::rng());
-//! let alice_static = alice_keys.generate::<X25519>()?;
+//! let alice_static = alice_keys.generate::<MlKem768>()?;
 //! let alice_pub = alice_keys.public(&alice_static)?;
 //!
 //! let mut bob_keys = EphemeralOnly::new(rand::rng());
-//! let bob_static = bob_keys.generate::<X25519>()?;
+//! let bob_static = bob_keys.generate::<MlKem768>()?;
 //! let bob_pub = bob_keys.public(&bob_static)?;
-//! # let _ = (&alice_static, &bob_static, &alice_keys, &bob_keys);
-//! # let _ = (&alice_pub, &bob_pub);
-//! # Ok(())
-//! # }
-//! ```
-//!
-//! ### 3. Run the handshake — and decide whether to trust the peer
-//!
-//! Each call hands you the bytes to send; moving them — socket, queue,
-//! QR code — is yours, because `hiss` does no I/O.
-//!
-//! Completing `XX` proves the peer holds *a* static private key, never
-//! that it is one you trust. `read_message_N_with` is where that
-//! decision goes: the closure sees the peer's key as it decrypts, and an
-//! `Err` aborts before any [`Transport`](noise::Transport) exists. Leave
-//! it out and you have an encrypted channel to a stranger.
-//!
-//! The *prologue* is any context both sides already agree on — a protocol
-//! version, a channel name — mixed into the handshake so a mismatch fails
-//! it; pass `&[]` if you have none.
-//!
-//! ```rust
-//! # use hiss::noise::{Blake2b, ChaChaPoly, X25519};
-//! # hiss::noise! {
-//! #     pub XX<X25519, ChaChaPoly, Blake2b> {
-//! #         -> e
-//! #         <- e, ee, s, es
-//! #         -> s, se
-//! #     }
-//! # }
-//! # use hiss::provider::{EphemeralOnly, ProviderExt};
-//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! # let mut alice_keys = EphemeralOnly::new(rand::rng());
-//! # let alice_static = alice_keys.generate::<X25519>()?;
-//! # let alice_pub = alice_keys.public(&alice_static)?;
-//! # let mut bob_keys = EphemeralOnly::new(rand::rng());
-//! # let bob_static = bob_keys.generate::<X25519>()?;
-//! # let bob_pub = bob_keys.public(&bob_static)?;
-//! use hiss::noise::HandshakeError;
-//!
-//! const PROLOGUE: &[u8] = b"prologue";
 //!
 //! // Your trust policy: a pin, an enrolment record, an allow-list. Here, the key we expect.
 //! let accept = |ok: bool| match ok {
@@ -135,61 +121,127 @@
 //!         reason: "unknown peer".into(),
 //!     }),
 //! };
+//! # let _ = (&alice_static, &bob_static, &alice_keys, &bob_keys);
+//! # let _ = (&alice_pub, &bob_pub, &accept);
+//! # Ok(())
+//! # }
+//! ```
 //!
-//! let (msg1, alice) = XX::initiator(alice_keys, PROLOGUE).write_message_1()?;
-//! let bob = XX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
+//! ### 3. Run the handshake
+//!
+//! Each call hands you the bytes to send; moving them — socket, queue,
+//! QR code — is yours, because `hiss` does no I/O. The *prologue* is any
+//! context both sides already agree on — a protocol version, a channel
+//! name — mixed into the handshake so a mismatch fails it; pass `&[]` if
+//! you have none.
+//!
+//! A KEM proves a static key only when its owner uses a secret
+//! encapsulated to it, so each side first reads the other's key as a
+//! *claim* ([`Claimed`](noise::Claimed)). `read_message_N_with` is where
+//! you check it: the closure sees the claimed key, and an `Err` aborts the
+//! handshake. `into_unverified()` is the named, unchecked read of a claim
+//! — enough to reject on, never to act on. Rejecting a claim is always
+//! safe; accepting one is not yet trusting it. Leave the check out and you
+//! have an encrypted channel to a stranger. Proof comes later, and it
+//! proves only that the peer holds the private half of the key it sent —
+//! the key your check already matched to the one you expect: Alice's read
+//! of message 4 proves Bob's; Bob finishes first, holding a
+//! [`PendingTransport`](noise::PendingTransport), and Alice's first
+//! transport message proves hers (step 4).
+//!
+//! ```rust
+//! # use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+//! #
+//! # hiss::noise! {
+//! #     /// Mutual authentication over ML-KEM; neither side pre-knows the other's key.
+//! #     pub PqXX as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
+//! #         -> e
+//! #         <- ekem, s
+//! #         -> skem, s
+//! #         <- skem
+//! #     }
+//! # }
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! # use hiss::noise::HandshakeError;
+//! # use hiss::provider::{EphemeralOnly, ProviderExt};
+//! # let mut alice_keys = EphemeralOnly::new(rand::rng());
+//! # let alice_static = alice_keys.generate::<MlKem768>()?;
+//! # let alice_pub = alice_keys.public(&alice_static)?;
+//! # let mut bob_keys = EphemeralOnly::new(rand::rng());
+//! # let bob_static = bob_keys.generate::<MlKem768>()?;
+//! # let bob_pub = bob_keys.public(&bob_static)?;
+//! # let accept = |ok: bool| if ok { Ok(()) } else {
+//! #     Err(HandshakeError::PeerRejected { reason: "unknown peer".into() })
+//! # };
+//! const PROLOGUE: &[u8] = b"prologue";
+//!
+//! let (msg1, alice) = PqXX::initiator(alice_keys, PROLOGUE).write_message_1()?;
+//! let bob = PqXX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
 //! let (msg2, bob) = bob.write_message_2(bob_static)?;
-//! let alice = alice.read_message_2_with(&msg2, |peer| accept(peer == &bob_pub))?;
-//! let (msg3, mut alice) = alice.write_message_3(alice_static)?;
-//! let mut bob = bob.read_message_3_with(&msg3, |peer| accept(peer == &alice_pub))?;
-//! # let _ = (&mut alice, &mut bob, &msg3);
+//! // Each `peer` is a claim: reject it unless it is the key you expect; do not act on it yet.
+//! let alice = alice.read_message_2_with(&msg2, |peer| accept(peer.into_unverified() == &bob_pub))?;
+//! let (msg3, alice) = alice.write_message_3(alice_static)?;
+//! let bob = bob.read_message_3_with(&msg3, |peer| accept(peer.into_unverified() == &alice_pub))?;
+//! let (msg4, bob) = bob.write_message_4()?; // Bob: a `PendingTransport`; Alice still a claim
+//! let mut alice = alice.read_message_4(&msg4)?; // Alice: a `Transport`; Bob is proven
+//! # let _ = (&mut alice, &bob);
 //! # Ok(())
 //! # }
 //! ```
 //!
 //! ### 4. Talk
 //!
-//! Both ends now hold a `Transport`. `OVERHEAD` is what the authentication
-//! tag costs you per message: give `send` a buffer of
-//! `plaintext.len() + OVERHEAD`, and `receive` one that fits the plaintext.
-//! `b"ping"` is 4 bytes, so 4 is the size below. One record carries at most
-//! 65519 bytes of plaintext — chunk anything larger yourself.
+//! Alice holds a `Transport`. Bob holds a `PendingTransport`: it could
+//! already `send`, with only weak forward secrecy until it is confirmed,
+//! but it cannot receive — [`confirm`](noise::PendingTransport::confirm)
+//! takes Alice's first record, which proves her key, and hands Bob a
+//! `Transport`. If `confirm` rejects the record, the session is over: tear
+//! it down. `OVERHEAD` is what the authentication tag costs you per
+//! message: give `send` a buffer of `plaintext.len() + OVERHEAD`, and
+//! `receive` (or `confirm`) one that fits the plaintext. `b"ping"` is 4
+//! bytes, so 4 is the size below. One record carries at most 65519 bytes
+//! of plaintext — chunk anything larger yourself.
 //!
 //! ```rust
-//! # use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+//! # use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+//! #
 //! # hiss::noise! {
-//! #     pub XX<X25519, ChaChaPoly, Blake2b> {
+//! #     /// Mutual authentication over ML-KEM; neither side pre-knows the other's key.
+//! #     pub PqXX as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
 //! #         -> e
-//! #         <- e, ee, s, es
-//! #         -> s, se
+//! #         <- ekem, s
+//! #         -> skem, s
+//! #         <- skem
 //! #     }
 //! # }
-//! # use hiss::provider::{EphemeralOnly, ProviderExt};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! # use hiss::noise::HandshakeError;
+//! # use hiss::provider::{EphemeralOnly, ProviderExt};
 //! # let mut alice_keys = EphemeralOnly::new(rand::rng());
-//! # let alice_static = alice_keys.generate::<X25519>()?;
+//! # let alice_static = alice_keys.generate::<MlKem768>()?;
 //! # let alice_pub = alice_keys.public(&alice_static)?;
 //! # let mut bob_keys = EphemeralOnly::new(rand::rng());
-//! # let bob_static = bob_keys.generate::<X25519>()?;
+//! # let bob_static = bob_keys.generate::<MlKem768>()?;
 //! # let bob_pub = bob_keys.public(&bob_static)?;
 //! # let accept = |ok: bool| if ok { Ok(()) } else {
 //! #     Err(HandshakeError::PeerRejected { reason: "unknown peer".into() })
 //! # };
 //! # const PROLOGUE: &[u8] = b"prologue";
-//! # let (msg1, alice) = XX::initiator(alice_keys, PROLOGUE).write_message_1()?;
-//! # let bob = XX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
+//! # let (msg1, alice) = PqXX::initiator(alice_keys, PROLOGUE).write_message_1()?;
+//! # let bob = PqXX::responder(bob_keys, PROLOGUE).read_message_1(&msg1)?;
 //! # let (msg2, bob) = bob.write_message_2(bob_static)?;
-//! # let alice = alice.read_message_2_with(&msg2, |peer| accept(peer == &bob_pub))?;
-//! # let (msg3, mut alice) = alice.write_message_3(alice_static)?;
-//! # let mut bob = bob.read_message_3_with(&msg3, |peer| accept(peer == &alice_pub))?;
+//! # let alice = alice.read_message_2_with(&msg2, |peer| accept(peer.into_unverified() == &bob_pub))?;
+//! # let (msg3, alice) = alice.write_message_3(alice_static)?;
+//! # let bob = bob.read_message_3_with(&msg3, |peer| accept(peer.into_unverified() == &alice_pub))?;
+//! # let (msg4, bob) = bob.write_message_4()?;
+//! # let mut alice = alice.read_message_4(&msg4)?;
 //! use hiss::noise::Transport;
 //!
-//! let mut wire = [0u8; 4 + Transport::<XX>::OVERHEAD];
+//! let mut wire = [0u8; 4 + Transport::<PqXX>::OVERHEAD];
 //! let mut got = [0u8; 4];
 //!
 //! let n = alice.send(b"ping", &mut wire)?;
-//! let m = bob.receive(&wire[..n], &mut got)?;
+//! let (m, mut bob) = bob.confirm(&wire[..n], &mut got)?; // Bob: a `Transport`; Alice is proven
 //! assert_eq!(&got[..m], b"ping");
 //!
 //! let n = bob.send(b"pong", &mut wire)?;
@@ -198,6 +250,12 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! The repository's `tcp_pqxx_channel` example runs the same `pqXX` over
+//! a real socket, and `tcp_pqikpsk1_ceremony` an enrolment ceremony over
+//! `pqIKpsk1`. For a peer that speaks classical Noise, declare a classical
+//! pattern instead; `tcp_xx_channel` and `tcp_ikpsk1_ceremony` are the
+//! classical counterparts.
 //!
 //! # Suite and breadth
 //!
@@ -208,37 +266,71 @@
 //! with no state machine and no wire-size constants. Every usable
 //! declaration names all three.
 //!
+//! For key agreement, **use ML-KEM** with a PQNoise pattern:
+//! [`MlKem768`](noise::MlKem768), what the Quickstart uses, or
+//! [`MlKem1024`](noise::MlKem1024), the larger parameter set, with larger
+//! keys and ciphertexts again. Either way the handshake is pure ML-KEM,
+//! with no hybrid mode, and PQNoise is not yet a standard; an ML-KEM-768
+//! handshake message is 1104 to 3488 bytes. Use a classical curve when the
+//! peer speaks classical Noise: [`X25519`](noise::X25519) and [`X448`](noise::X448)
+//! are the Noise specification's own curves; [`P256`](noise::P256) is the
+//! one curve the classical Apple Secure Enclave provider speaks;
+//! [`P384`](noise::P384) and [`P521`](noise::P521) are for a peer or a
+//! policy that requires a NIST curve above P-256. Like `P256` they are not
+//! in the Noise specification, and no other Noise implementation is known
+//! to speak them.
+//!
 //! Both of the specification's ciphers ship. [`ChaChaPoly`](noise::ChaChaPoly)
-//! is what the Quickstart uses and what every frozen P-256 vector was
-//! generated over; [`AesGcm`](noise::AesGcm) (§12.4) is pinned by the same
+//! is what the Quickstart uses, it is in the PQNoise suite clatter's
+//! frozen vectors pin for every shared pattern (`MlKem768` / `ChaChaPoly` /
+//! `Sha256`), and it is what every frozen P-256 vector was generated over;
+//! [`AesGcm`](noise::AesGcm) (§12.4) is pinned by the same
 //! third-party `cacophony` corpus over `25519` and `448`, and is over five
 //! times as fast on Apple Silicon, where `cryptoxide` reaches the ARMv8 AES
 //! and `pmull` instructions — on every other target its AES-GCM is portable
 //! software, and `ChaChaPoly` stays the performance default. The speed has a
 //! price in space: [`Cipher`](noise::Cipher) holds each cipher's *expanded*
 //! key, so an AES-GCM `CipherState` is 528 bytes on `aarch64` (992 on the
-//! portable path) where a `ChaChaPoly` one is 48. For
-//! the curve, reach for [`X25519`](noise::X25519) — what the Quickstart
-//! uses — unless you need the Apple Secure Enclave, which speaks
-//! [`P256`](noise::P256) and nothing else, or want [`X448`](noise::X448)'s
-//! larger margin. [`P384`](noise::P384) and [`P521`](noise::P521) are for a
-//! peer or a policy that requires a NIST curve above P-256; like `P256` they
-//! are not in the Noise specification, and no other Noise implementation
-//! is known to speak them. All four of the Noise specification's official
+//! portable path) where a `ChaChaPoly` one is 48.
+//!
+//! All four of the Noise specification's official
 //! hashes ship: [`Blake2b`](noise::Blake2b) and [`Sha512`](noise::Sha512) at
 //! HASHLEN 64, [`Sha256`](noise::Sha256) and [`Blake2s`](noise::Blake2s)
-//! at HASHLEN 32. **Use `Blake2b`** — it is what the Quickstart, the
-//! examples and the crate's own sealed-message helper use, and the only
-//! hash carrying the full seventeen-pattern frozen P-256 matrix. Pick another
-//! when a peer requires it. Every one of the four is pinned as a primitive
-//! against the relevant standard, and as a Noise suite by frozen
+//! at HASHLEN 32. **Use `Blake2b`**, as the Quickstart and the examples
+//! do. It is what the crate's own sealed-message helper uses and, with a
+//! classical pattern, the only hash carrying the full seventeen-pattern
+//! frozen P-256 matrix; with a PQNoise pattern clatter's frozen vectors pin
+//! the Quickstart's suite for `pqIKpsk1` only, `hiss`'s own round trips run
+//! all fourteen patterns on it, and the suites clatter pins for every
+//! shared pattern are `MlKem768` / `ChaChaPoly` / `Sha256` and
+//! `MlKem1024` / `AesGcm` / `Sha512`. Pick another when a peer requires
+//! it. Every one of the four is pinned as a primitive
+//! against the relevant standard, and as a classical Noise suite by frozen
 //! third-party (`cacophony`)
 //! known-answer vectors over `25519` and `448` across all seventeen patterns.
 //! If you use `X448`, prefer a 512-bit hash with it (`Blake2b` or
 //! `Sha512`), per the specification's §13 guidance; `hiss` recommends the
 //! same for `P384` and `P521`.
 //!
-//! Seventeen patterns are provided as markers in
+//! Fourteen **PQNoise** patterns, whose key agreement is ML-KEM
+//! ([`MlKem768`](noise::MlKem768), [`MlKem1024`](noise::MlKem1024)) instead
+//! of Diffie–Hellman, are markers in [`noise::pattern::pq`]: the thirteen
+//! the PQNoise paper defines (pqN, pqNN, pqNK, pqNX, pqKN, pqKK, pqKX,
+//! pqXN, pqXK, pqXX, pqIN, pqIK, pqIX) and `pqIKpsk1`, an extension the paper
+//! does not define.
+//! There is no PQNoise K, X or Kpsk0. Authentication in PQNoise is
+//! deferred: in most patterns one side finishes before its peer has proven
+//! its static key, and gets a [`PendingTransport`](noise::PendingTransport)
+//! to [`confirm`](noise::PendingTransport::confirm) instead of a
+//! `Transport`; payloads from a peer not yet proven come as
+//! [`Claimed`](noise::Claimed). There is no standard for PQNoise and no
+//! standard test vectors; the wire format hiss implements, its own validity
+//! rules and what is unproven are in `docs/pqnoise.md`, shipped with the
+//! crate. Randomness hardening is not implemented, so a predictable RNG
+//! costs authentication as well as confidentiality.
+//!
+//! Seventeen classical patterns, over elliptic-curve Diffie–Hellman, are
+//! provided as markers in
 //! [`noise::pattern`] — **all fifteen** of Noise's fundamental patterns plus
 //! two PSK variants. Each is combined with a suite
 //! through [`Noise<P, Cu, Ci, H>`](noise::Noise):
@@ -269,22 +361,6 @@
 //! enforces Noise §7.1's message order (the initiator first, then
 //! alternating), §7.3 rule 4 and, with a `psk`, §9.3 (see [`noise!`]).
 //!
-//! Fourteen **PQNoise** patterns, whose key agreement is ML-KEM
-//! ([`MlKem768`](noise::MlKem768), [`MlKem1024`](noise::MlKem1024)) instead
-//! of Diffie–Hellman, are markers in [`noise::pattern::pq`]: the thirteen
-//! the PQNoise paper defines (pqN, pqNN, pqNK, pqNX, pqKN, pqKK, pqKX,
-//! pqXN, pqXK, pqXX, pqIN, pqIK, pqIX) and `pqIKpsk1`, an extension the paper
-//! does not define.
-//! There is no PQNoise K, X or Kpsk0. Authentication in PQNoise is
-//! deferred: in most patterns one side finishes before its peer has proven
-//! its static key, and gets a [`PendingTransport`](noise::PendingTransport)
-//! to [`confirm`](noise::PendingTransport::confirm) instead of a
-//! `Transport`; payloads from a peer not yet proven come as
-//! [`Claimed`](noise::Claimed). There is no standard for PQNoise and no
-//! standard test vectors; the wire format hiss implements, its own validity
-//! rules and what is unproven are in `docs/pqnoise.md`, shipped with the
-//! crate.
-//!
 //! # Providers
 //!
 //! A *provider* is where your private keys live and what performs the key
@@ -300,8 +376,10 @@
 //!   Storing that key between runs, and distributing the public halves
 //!   your peers pin, are yours to do.
 //! * `AppleSecureEnclave` (Apple platforms) — P-256 keys generated inside
-//!   the Secure Enclave and never extractable; software Ed25519 over a
-//!   hardware-sealed seed.
+//!   the Secure Enclave and never extractable, for classical handshakes;
+//!   software Ed25519 over a hardware-sealed seed. For post-quantum
+//!   handshakes, Secure Enclave custody of static ML-KEM keys is the
+//!   companion crate `hiss-apple` (macOS and iOS 26 or later).
 //!
 //! A backend `hiss` has never heard of — an HSM, a cloud KMS, a key store
 //! you already have — plugs in by implementing the provider traits,
@@ -364,18 +442,19 @@
 //!
 //! # Modules
 //!
-//! * **[`curve`]** — Elliptic-curve math and key/handle types: ECDH on
-//!   NIST P-256 (secp256r1), P-384, P-521, X25519 and X448, signing on
-//!   P-256 (ECDSA) and Ed25519, plus the [`Curve`](curve::Curve) trait
-//!   tying them to the type-level protocol. It also holds ML-KEM-768 and
-//!   ML-KEM-1024 ([`curve::mlkem`]), the key-encapsulation mechanisms of
-//!   PQNoise suites ([`noise::pattern::pq`]).
+//! * **[`curve`]** — Key-agreement math and key/handle types:
+//!   ML-KEM-768 and ML-KEM-1024 ([`curve::mlkem`]), the
+//!   key-encapsulation mechanisms of PQNoise suites
+//!   ([`noise::pattern::pq`]); ECDH on NIST P-256 (secp256r1), P-384,
+//!   P-521, X25519 and X448; signing on P-256 (ECDSA) and Ed25519; plus
+//!   the [`Curve`](curve::Curve) trait tying them to the type-level
+//!   protocol.
 //!
 //! * **[`provider`]** — the backends that *perform* a curve's
 //!   operations: [`EphemeralOnly`](provider::EphemeralOnly) (pure
 //!   software, via `eccoxide`/`cryptoxide`) and, on Apple platforms,
-//!   `AppleSecureEnclave` (P-256 in the Secure Enclave; software Ed25519
-//!   with a hardware-sealed seed).
+//!   `AppleSecureEnclave` (P-256 in the Secure Enclave, for classical
+//!   handshakes; software Ed25519 with a hardware-sealed seed).
 //!
 //! * **[`mod@noise`]** — Compile-time Noise protocol descriptor. Encodes
 //!   the handshake pattern, curve, cipher, and hash as zero-sized
@@ -447,18 +526,50 @@ pub use rand_core;
 /// fixed-size messages; omitting it defines a suite-generic pattern
 /// marker (how [`noise::pattern`]'s built-ins are defined).
 ///
-/// # The name you choose is the protocol name
+/// # The name on the wire
 ///
-/// The identifier becomes the pattern's `NAME`, and that is what goes into
-/// the Noise protocol name — `Noise_<name>_<curve>_<cipher>_<hash>` — which
-/// seeds the initial handshake hash. So declaring `pub Ceremony<…>` over an
-/// `IKpsk1` token sequence yields `Noise_Ceremony_25519_ChaChaPoly_BLAKE2b`.
-/// That is perfectly self-consistent: two peers both built this way will
-/// talk to each other, and every round-trip test will pass. It will not
-/// interoperate with any other Noise implementation.
+/// The name after `as` is the wire name: the pattern part of
+/// `Noise_<wire name>_<KEM>_<cipher>_<hash>`, which seeds the initial
+/// handshake hash. A PQNoise pattern's wire name must start with `pq`, so
+/// it is given after `as` rather than taken from the type — a Rust type
+/// named `pqXX` would trip the naming lints — and `hiss` reserves the wire
+/// names of the PQNoise patterns it ships for their tokens: a `pqXX` with
+/// other tokens is a compile error (classical names are not policed). So
+/// the type can be named for what the channel is for.
 ///
-/// **Name the type for its pattern.** If you want a name describing what the
-/// channel is *for*, make it a type alias.
+/// ```rust
+/// use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+///
+/// hiss::noise! {
+///     /// Enrolment channel between a device and the server it was enrolled with.
+///     pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
+///         <- s
+///         ...
+///         -> skem, e, s, psk
+///         <- ekem, skem
+///     }
+/// }
+///
+/// // Noise_pqIKpsk1_MLKEM768_ChaChaPoly_BLAKE2b: the type says what it is for,
+/// // the wire name says what it is.
+/// # fn main() {
+/// assert_eq!(<Ceremony as hiss::noise::Pattern>::NAME, "pqIKpsk1");
+/// assert_eq!(Ceremony::MSG1_SIZE, 3488);
+/// # }
+/// ```
+///
+/// A classical pattern can be given a wire name after `as` too. Without
+/// one, its identifier becomes the pattern's `NAME`, and that is what goes
+/// into the Noise protocol name — `Noise_<name>_<curve>_<cipher>_<hash>`.
+/// So declaring `pub Ceremony<…>` over an `IKpsk1` token sequence yields
+/// `Noise_Ceremony_25519_ChaChaPoly_BLAKE2b`. That is perfectly
+/// self-consistent: two peers both built this way will talk to each other,
+/// and every round-trip test will pass. It will not interoperate with any
+/// other Noise implementation.
+///
+/// **Give a classical pattern its pattern's name** — as the identifier,
+/// or after `as`. If you want a name describing what the channel is *for*,
+/// put the pattern's name after `as`, or make the name a type alias.
 ///
 /// ```rust
 /// use hiss::noise::{Blake2b, ChaChaPoly, X25519};
@@ -489,23 +600,113 @@ pub use rand_core;
 /// constructed:
 ///
 /// ```compile_fail
-/// use hiss::noise::{Blake2b, ChaChaPoly, X25519};
+/// use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
 /// use hiss::provider::EphemeralOnly;
 ///
 /// hiss::noise! {
-///     pub NN<X25519, ChaChaPoly, Blake2b> { -> e <- e, ee }
+///     pub PqNN as "pqNN"<MlKem768, ChaChaPoly, Blake2b> { -> e <- ekem }
 /// }
 ///
 /// fn main() {
 ///     let truncated = [0u8; 8];
-///     // error[E0308]: mismatched types — expected `&[u8; 32]`, found `&[u8; 8]`
-///     let _ = NN::responder(EphemeralOnly::new(rand::rng()), &[])
+///     // error[E0308]: mismatched types — expected `&[u8; 1184]`, found `&[u8; 8]`
+///     let _ = PqNN::responder(EphemeralOnly::new(rand::rng()), &[])
 ///         .read_message_1(&truncated);
 /// }
 /// ```
 ///
-/// # Example: an `IKpsk1` ceremony, both roles
+/// # Example: a `pqIKpsk1` ceremony, both roles
 ///
+/// The whole generated API of a post-quantum pattern in one program: the
+/// two constructors, one method per handshake message, the PSK lookup, and
+/// the confirmation that ends the deferred authentication. Only the
+/// sockets are missing — `msg1` and `msg2` are the bytes you would put on
+/// the wire.
+///
+/// `pqIKpsk1` is `pqIK` with a `psk` after the device's `s`. It is an
+/// extension the PQNoise paper does not define, and it has no security
+/// proof (see `docs/pqnoise.md`). The hub's
+/// `read_message_1_with` takes a lookup over the identity the device
+/// *claims*: it returns the PSK enrolled for that key, or an `Err` that
+/// aborts the handshake. The claim is not proof. The key that encrypts the
+/// device's `s` precedes the `psk`, so the device's identity gets no
+/// protection from the PSK, and the device proves its static key only with
+/// its first transport record. So the device completes into a `Transport`
+/// (message 2 proves the hub), the hub into a
+/// [`PendingTransport`](noise::PendingTransport), and
+/// [`confirm`](noise::PendingTransport::confirm) on the device's first
+/// record proves the device and hands the hub a `Transport`. The hub could
+/// also read message 1 in two calls, `read_message_1_intro` and
+/// `complete(&psk)`, to choose the PSK across turns of its own event loop;
+/// that proves nothing more than the one-shot read.
+///
+/// ```rust
+/// use hiss::noise::{Blake2b, ChaChaPoly, HandshakeError, MlKem768, Transport};
+/// use hiss::provider::{EphemeralOnly, ProviderExt};
+/// use hiss::psk::Psk;
+///
+/// hiss::noise! {
+///     /// Enrolment channel between a device and the hub it was enrolled with.
+///     pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
+///         <- s
+///         ...
+///         -> skem, e, s, psk
+///         <- ekem, skem
+///     }
+/// }
+///
+/// const PROLOGUE: &[u8] = b"ceremony v1";
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// // Enrolment, done out of band: the device holds the hub's static public
+/// // key, and the hub holds the device's public key with the PSK it issued.
+/// let mut hub_keys = EphemeralOnly::new(rand::rng());
+/// let hub_static = hub_keys.generate::<MlKem768>()?;
+/// let hub_public = hub_keys.public(&hub_static)?;
+/// let mut device_keys = EphemeralOnly::new(rand::rng());
+/// let device_static = device_keys.generate::<MlKem768>()?;
+/// let device_public = device_keys.public(&device_static)?;
+/// let psk = Psk::generate(rand::rng());
+/// let enrolment = [(device_public.clone(), psk.clone())];
+///
+/// // The device — initiator. It knows `hub_public` up front (`<- s`).
+/// let device = Ceremony::initiator(device_keys, PROLOGUE, hub_public);
+/// let (msg1, device) = device.write_message_1(device_static, &psk)?;
+///
+/// // The hub — responder. The closure runs once msg1's `s` decrypts and
+/// // picks the PSK by the identity the device *claims*; a wrong PSK fails
+/// // the handshake. The claim is not proof: nothing here trusts it.
+/// let hub = Ceremony::responder(hub_keys, PROLOGUE, hub_static)?;
+/// let hub = hub.read_message_1_with(&msg1, |claimed| {
+///     let device = claimed.into_unverified();
+///     enrolment
+///         .iter()
+///         .find(|(enrolled, _)| enrolled == device)
+///         .map(|(_, psk)| psk.clone())
+///         .ok_or_else(|| HandshakeError::PeerRejected {
+///             reason: "device not enrolled".into(),
+///         })
+/// })?;
+///
+/// // Last message. The device reads it into a `Transport`: the hub is proven.
+/// // The hub finishes with the device's key still a claim — a `PendingTransport`.
+/// let (msg2, hub) = hub.write_message_2()?;
+/// let mut device = device.read_message_2(&msg2)?;
+///
+/// // The device's first record proves its key; `confirm` hands the hub a `Transport`.
+/// let mut wire = [0u8; 5 + Transport::<Ceremony>::OVERHEAD];
+/// let mut got = [0u8; 5];
+/// let n = device.send(b"hello", &mut wire)?;
+/// let (m, hub) = hub.confirm(&wire[..n], &mut got)?;
+/// assert_eq!(&got[..m], b"hello");
+/// assert_eq!(hub.remote_static(), Some(&device_public));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// # Example: a classical `IKpsk1` ceremony, both roles
+///
+/// For a peer that speaks classical Noise, the same ceremony over `IKpsk1`.
 /// The whole generated API in one program: the two constructors, one
 /// method per handshake message, and the identity hook where the hub
 /// decides whether it knows the device that just named itself. Only the

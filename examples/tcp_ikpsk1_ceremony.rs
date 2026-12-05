@@ -4,6 +4,9 @@
 //! a fixed-size byte array and the "driver" is a plain `write_all` /
 //! `read_exact` pair the caller owns.
 //!
+//! **Classical Noise** (X25519), for peers that speak classical Noise. The
+//! post-quantum counterpart is `tcp_pqikpsk1_ceremony.rs`.
+//!
 //! Run with:
 //!
 //! ```text
