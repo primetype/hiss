@@ -1,0 +1,190 @@
+name: Apple
+
+# Builds and tests `hiss-apple/`, the unpublished, out-of-workspace
+# Apple-platform companion crate, whose first content is Secure Enclave
+# custody of static ML-KEM keys (see hiss-apple/README.md). It compiles a
+# Swift shim over CryptoKit in its own build.rs, so it needs a macOS runner
+# with Xcode 26 or later; a Linux job covers its software-only build.
+#
+# A workflow of its own, like `Interop` and `Downstream`: it has a
+# `schedule:` trigger, and `Check` is the trigger for `Test` and `Coverage`
+# (both `workflow_run: workflows: ["Check"]`). A separate name is not matched
+# by those filters.
+#
+# **Not a release gate.** CLAUDE.md's gate table does not list it.
+#
+# A GitHub macOS runner is a virtual machine and is not expected to expose a
+# Secure Enclave, so the enclave tests skip there and the software path runs
+# instead (`HISS_APPLE_REQUIRE_ENCLAVE` is deliberately unset). A skipped test
+# still reports as passed; the `test` step runs with `--nocapture` so that each
+# one's SKIPPED line shows in the log. The `status` step shows what the runner
+# reported. The enclave tests are run on a Mac with a Secure Enclave before a
+# release that touches `KemProvider`, the ML-KEM types or the PQNoise engine.
+
+on:
+  push:
+    branches: [main]
+  # Unlike `Interop`, this runs on pull requests that
+  # touch the crate or the parts of hiss it builds on. To switch to the
+  # interop shape (push to main, cron, dispatch), delete this trigger.
+  pull_request:
+    paths:
+      - "hiss-apple/**"
+      - "hiss-macros/**"
+      - "src/provider/**"
+      - "src/curve/**"
+      # The PQNoise engine, and `src/noise/hash.rs`, which computes the key
+      # record's checksum: a change there breaks stored records.
+      - "src/noise/**"
+      - "src/zeroize.rs"
+      - "src/lib.rs"
+      - "Cargo.toml"
+      # The policy the `linux` job checks the companion graph against.
+      - "deny.toml"
+      - ".github/workflows/apple.yml"
+  # The crate's lockfile is untracked, so every run resolves fresh; the cron
+  # catches an upstream or Xcode-image change during a quiet stretch.
+  # Monthly, on the 1st.
+  schedule:
+    - cron: "29 6 1 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS and iOS (Swift shim)
+    # Pinned, not `macos-latest`: the shim needs the macOS 26 SDK.
+    runs-on: macos-26
+    # Bounded, rather than GitHub's six-hour default.
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: hiss-apple
+    steps:
+      - uses: actions/checkout@v7
+
+      # The newest installed Xcode, chosen explicitly: a bare glob breaks as
+      # soon as it matches more than one. Fails unless its SDKs are 26 or later.
+      - name: select Xcode 26 or later
+        run: |
+          xcode="$(ls -d /Applications/Xcode_*.app | grep -Eiv 'beta|release_candidate' | sort -V | tail -1)"
+          echo "selecting $xcode"
+          sudo xcode-select -s "$xcode"
+          for sdk in macosx iphoneos iphonesimulator; do
+            version="$(xcrun --sdk "$sdk" --show-sdk-version)"
+            echo "$sdk SDK $version"
+            if [ "${version%%.*}" -lt 26 ]; then
+              echo "::error::the $sdk SDK is $version; hiss-apple needs SDK 26 or later"
+              exit 1
+            fi
+          done
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+
+      - name: enclave_status() on this runner
+        run: cargo run --example status
+
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: doc
+        run: cargo clean --doc && cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: doc (DOCS_RS, software-only)
+        run: cargo clean --doc && cargo doc --no-deps
+        env:
+          DOCS_RS: "1"
+          RUSTDOCFLAGS: -D warnings
+      # `--nocapture`: an enclave test that skips reports as passed, and its
+      # SKIPPED line is otherwise captured and never shown.
+      - name: test
+        run: cargo test -- --nocapture
+
+      - name: iOS, iOS simulator and x86_64 simulator builds (no run)
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "13.0"
+        run: |
+          for target in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios; do
+            cargo test --no-run --target "$target"
+          done
+
+      # A plain-clang link of a staticlib consumer, the way a non-Swift app
+      # links it: no Swift driver, no extra library search paths. The native
+      # libraries rustc reports are split into an array, one word per
+      # argument.
+      - name: plain-clang staticlib links (iOS 13.0, macOS 11.0)
+        run: |
+          link() {
+            local target="$1" sdk="$2" triple="$3" out="$4" line
+            line="$(cargo rustc --release --example staticlib --target "$target" -- --print native-static-libs 2>&1 \
+              | sed -n 's/.*native-static-libs: //p' | tail -1)"
+            echo "$target: $line"
+            # Swift's autolink entries let the link succeed even with no
+            # libraries at all, so a missing line must fail here.
+            [ -n "$line" ] || { echo "::error::no native-static-libs line for $target"; exit 1; }
+            read -ra LIBS <<< "$line"
+            xcrun --sdk "$sdk" clang -target "$triple" ci/staticlib-main.c \
+              "${CARGO_TARGET_DIR:-target}/$target/release/examples/libstaticlib.a" "${LIBS[@]}" -o "$out"
+          }
+          IPHONEOS_DEPLOYMENT_TARGET=13.0 \
+            link aarch64-apple-ios iphoneos arm64-apple-ios13.0 "$RUNNER_TEMP/staticlib-ios"
+          link aarch64-apple-darwin macosx arm64-apple-macos11.0 "$RUNNER_TEMP/staticlib-macos"
+          "$RUNNER_TEMP/staticlib-macos"
+
+      # Lockstep with hiss's rust-version and check.yml's `msrv` job.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97"
+          targets: aarch64-apple-ios
+      - name: MSRV (1.97)
+        run: |
+          cargo +1.97 test
+          IPHONEOS_DEPLOYMENT_TARGET=13.0 cargo +1.97 check --target aarch64-apple-ios
+
+  linux:
+    name: Linux (software-only)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: rustfmt
+        working-directory: hiss-apple
+        run: cargo fmt --check
+      - name: clippy
+        working-directory: hiss-apple
+        run: cargo clippy --all-targets -- -D warnings
+      - name: doc
+        working-directory: hiss-apple
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: test (software path)
+        working-directory: hiss-apple
+        run: cargo test
+      # From the repository root, so both the manifest and the root deny.toml
+      # resolve.
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: hiss-apple/Cargo.toml
+          command: check
+          command-arguments: --config deny.toml

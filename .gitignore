@@ -12,3 +12,5 @@ Cargo.lock
 # (`site/Cargo.lock` is tracked for the same reason — force-added, so it needs
 # no negation here.)
 !hiss-interop/Cargo.lock
+# hiss-apple/ is out-of-workspace too but keeps its lockfile untracked: it has
+# no benchmark that needs a pinned graph, so every run resolves fresh.

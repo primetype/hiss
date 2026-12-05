@@ -21,6 +21,10 @@ Everything not stated here is standard Noise (revision 34): the
 `MixKeyAndHash`, `EncryptAndHash`, `DecryptAndHash`, HKDF, `Split`,
 transport messages and rekey.
 
+Static-key custody (software or Secure Enclave) does not change the wire
+format; see
+[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple).
+
 ## Contents
 
 - [Suites and protocol names](#suites-and-protocol-names)

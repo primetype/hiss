@@ -1,4 +1,4 @@
-# Dependabot — two ecosystems, deliberately not four.
+# Dependabot — two ecosystems, deliberately not five.
 #
 # Watched:
 #   - github-actions: the workflow pins (actions/checkout, rust-toolchain,
@@ -17,6 +17,11 @@
 #   - site/: own workspace with a committed lockfile, excluded from the
 #     published crate; it rebuilds only when its own workflow triggers fire
 #     and can trail the root at no cost.
+#   - hiss-apple/: unpublished, lockfile untracked, resolves fresh on every
+#     run of its own workflow (apple.yml); there is nothing for a bot to bump.
+#     Its dependency requirements mirror hiss's own: when a root PR widens
+#     one of those ranges, widen the matching line in hiss-apple/Cargo.toml
+#     by hand.
 
 version: 2
 updates:

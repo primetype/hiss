@@ -1,8 +1,8 @@
 [workspace]
 members = ["hiss-macros"]
-# The one-page site and the snow/clatter interop suite are each their own
-# independent crate/workspace.
-exclude = ["site", "hiss-interop"]
+# The one-page site, the snow/clatter interop suite and the Apple-platform
+# companion are each their own independent crate/workspace.
+exclude = ["site", "hiss-interop", "hiss-apple"]
 
 [package]
 name = "hiss"
@@ -23,15 +23,17 @@ homepage = "https://primetype.co.uk/hiss/"
 documentation = "https://docs.rs/hiss"
 keywords = ["noise", "handshake", "secure-enclave", "x25519", "keychain"]
 categories = ["cryptography", "network-programming"]
-# `site/` (the one-page site) and `hiss-interop/` (the `snow` and `clatter`
-# comparison suite) are separate, non-published crates that depend on this
-# one by path (`site` only as a dev-dependency of its fixture-pinning test);
-# `hiss-macros` is published separately. Keep all three out of the packaged
-# crate. The second row is repo infrastructure that means nothing outside
-# the repository; tests/ (vectors included) ships on purpose, so the KAT and
-# Wycheproof gates run against the exact published bytes.
+# `site/` (the one-page site), `hiss-interop/` (the `snow` and `clatter`
+# comparison suite) and `hiss-apple/` (the Apple-platform companion; today,
+# Secure Enclave custody of static ML-KEM keys) are separate, non-published
+# crates that depend on this one by path (`site` only as a dev-dependency of
+# its fixture-pinning test); `hiss-macros` is published separately. Keep all
+# four out of the packaged crate. The second row is repo infrastructure that
+# means nothing outside the repository; tests/ (vectors included) ships on
+# purpose, so the KAT and Wycheproof gates run against the exact published
+# bytes.
 exclude = [
-    "/site", "/hiss-macros", "/hiss-interop",
+    "/site", "/hiss-macros", "/hiss-interop", "/hiss-apple",
     "/.github", "/scripts", "/CLAUDE.md", "/TODO.md", "/deny.toml", "/.gitignore",
 ]
 

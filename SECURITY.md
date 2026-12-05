@@ -56,6 +56,11 @@ Noise matrix. The security claims below apply only to this surface:
 | Hash | **BLAKE2b-512**, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four (§12.5 SHA256, §12.6 SHA512, §12.7 BLAKE2s, §12.8 BLAKE2b) |
 | Backends | **Software** (default, all platforms incl. WASM) and **Apple Secure Enclave** (macOS/iOS, opt-in) |
 
+The unpublished Apple-platform companion crate `hiss-apple/` (today: Secure
+Enclave custody of static ML-KEM keys) is not part of the `hiss` package and is
+not in the table above; reports about it are welcome and are assessed against
+the claims [PQNoise handshakes](#pqnoise-handshakes) makes about it.
+
 > **The DH curves do not carry the same assurance surface.** All five DH
 > curves (`P-256`, `P-384`, `P-521`, `25519`, `448`) are fully shipped Noise
 > handshake curves, but the validation behind them differs:
@@ -440,6 +445,33 @@ Notes:
   initiator whose coins can be predicted accepts an impersonated responder.
   Classical `IK` keeps both authentications in that case; pqIK does not.
 
+**Static-key custody on Apple platforms (companion crate `hiss-apple/`,
+unpublished).** On macOS and iOS 26 or later, `hiss-apple/` can hold a PQNoise
+party's static ML-KEM key in the Secure Enclave. Ephemeral keys and
+encapsulation stay in software, and the wire format is unchanged.
+
+- Decapsulation with the static key runs inside the Secure Enclave, and the key
+  cannot be exported.
+- The key record is bound to the device, per Apple, but not to the app: another
+  process of the same user that obtains a copy can use it. Keep it in the Data
+  Protection Keychain under an access group, as the crate's keychain helper
+  does.
+- An attacker running code on the device can use the key while that lasts: to
+  impersonate the party, or to decrypt recorded pqIK first messages.
+- The record is checksummed, not authenticated, and the checksum can be
+  recomputed by whoever can rewrite the record. Such a writer can make loading
+  fail; under any policy, substitute a different key unless the app compares
+  the enrolled public key; and, for a software record, change the seed's second
+  half without changing the public key, which only a comparison with the record
+  fingerprint pinned at enrolment detects.
+- Where the device has no Secure Enclave available, software custody is used,
+  and each key records which custody it has.
+- **No Secure Enclave path of `hiss-apple/` is exercised in CI.** GitHub macOS
+  runners are not expected to expose a Secure Enclave, so the crate's enclave
+  tests skip there. They are run on a Mac with a Secure Enclave before
+  a release that changes the KEM provider interface, the ML-KEM types or the
+  PQNoise engine.
+
 ## Side-channel posture (per backend)
 
 ### Software P-256 (default backend, all platforms)
@@ -759,6 +791,13 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
 - **`seed()` exposes raw secret bytes.** `SoftwareEd25519PrivateKey::seed()` returns
   the raw 32-byte seed (needed to persist/seal the key). The owning key zeroizes on
   drop, but any bytes a caller copies out are the caller's responsibility.
+- **ML-KEM static keys held by `hiss-apple/`:** the shared secret is returned to the
+  process, where the crate wipes the buffer it receives it into and hands it on as a
+  `SharedSecret`, wiped on drop as described above; CryptoKit's handling of its copy
+  is not verified. A software-custody key record contains the seed in plaintext; the
+  crate's `StoredKey` is wiped on drop, but copies made by the caller or by the
+  keychain framework, and those made while computing the record's checksum, are not
+  wiped by this crate.
 
 ## Known limitations and non-goals
 

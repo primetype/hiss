@@ -201,7 +201,7 @@ AES-256-GCM makes the state 528 bytes on Apple Silicon and 992 on the portable p
 against `ChaChaPoly`'s 48. So reach for it when a peer requires it or you have measured
 on your hardware. For the curve,
 **use `X25519`**, as the Quickstart does, unless you need the Apple Secure Enclave, which
-speaks `P256` and nothing else, or want `X448`'s larger margin. `P384` and `P521` are for
+speaks no DH curve but `P256`, or want `X448`'s larger margin. `P384` and `P521` are for
 a peer or a policy that requires a NIST curve above P-256: their names, like `P256`, are
 not in the Noise specification, no other Noise implementation is known to speak them,
 and the only handshake-level vectors for them are `hiss`'s own. For the hash, **use
@@ -340,6 +340,14 @@ let server_static = MlKem768PrivateKey::generate(rand::rng())?; // once, at star
 let hs = PqIK::responder(EphemeralOnly::new(rand::rng()), &[], server_static.duplicate())?;
 ```
 
+On macOS and iOS 26 or later, the unpublished Apple-platform companion crate
+[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple) in this repository
+keeps a party's **static** ML-KEM key in the Secure Enclave through CryptoKit:
+decapsulation with that key runs inside the Secure Enclave and the key cannot be exported.
+Ephemeral keys and encapsulation stay in software. Where the device has no Secure Enclave
+available, it falls back to hiss's software ML-KEM, and each key reports which custody it
+has.
+
 There is no randomness hardening (the paper's SEEC is not implemented): a predictable RNG
 on either side costs authentication as well as confidentiality. Read the PQNoise section
 of [SECURITY.md](SECURITY.md) before using any of this.
@@ -429,7 +437,7 @@ let static_key = keys.generate::<P256>()?;
 let (msg1, hs) = XX::initiator(keys, &[]).write_message_1()?;
 ```
 
-The suite names `P256` because the Secure Enclave implements that curve and no other.
+The suite names `P256` because it is the only Noise DH curve the Secure Enclave implements.
 This snippet is a compiled doctest on `AppleSecureEnclave`, marked `no_run` — running it
 needs enclave hardware and a provisioned entitlement.
 

@@ -1,0 +1,40 @@
+[package]
+name = "hiss-apple"
+version = "0.0.0"
+edition = "2024"
+# Lockstep with hiss's rust-version, its `msrv` job, and the `+1.97` step in apple.yml.
+rust-version = "1.97"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Apple-platform key custody for hiss. Today: Secure Enclave custody of static ML-KEM keys on macOS and iOS, with a software fallback."
+build = "build.rs"
+# Two copies of the shim's C symbols in one link would collide; `links` turns
+# that into a resolver error instead of a duplicate-symbol link failure.
+links = "hiss_apple_shim"
+
+[dependencies]
+hiss = { path = "..", default-features = false }
+thiserror = "2"          # same requirement as hiss; already in its graph
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+# Keychain helper only; mirrors hiss's own requirements exactly.
+security-framework = { version = "3.5", features = ["OSX_10_15"] }
+security-framework-sys = "2.15"
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies]
+# The keychain query-shape unit tests read CFString keys out of the query.
+core-foundation = { version = "0.10", features = [] }
+
+[dev-dependencies]
+rand = "0.10"
+
+[lints.rust]
+# Declared here as well as by build.rs, so a `links` override (which skips
+# build.rs) still builds without unexpected-cfg warnings.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(hiss_apple_shim)'] }
+
+[[example]]
+name = "staticlib"
+crate-type = ["staticlib"]
+
+[workspace]   # stand alone, like hiss-interop
