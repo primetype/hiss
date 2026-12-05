@@ -69,7 +69,7 @@ pattern's must not.
 
 The prologue is `MixHash`ed, as in Noise. A pre-message `s` (written
 `-> s` or `<- s` before `...`) is `MixHash`ed only, the initiator's first
-when both parties have one (Noise §5.3; `noise!` rejects a pattern that
+when both parties have one (Noise §7.1; `noise!` rejects a pattern that
 writes `<- s` above `-> s`). Then each token of each message, in order:
 
 | Token | Writer | Reader |

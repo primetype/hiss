@@ -41,9 +41,9 @@ use syn::parse_macro_input;
 /// are the handshake messages. A pattern with no pre-messages (`NN`,
 /// `XX`, …) simply omits the `...`. When both parties have a pre-message,
 /// the initiator's (`->`) is written first; the other order is rejected.
-/// Noise §5.3: "If both initiator and responder have pre-messages, the
-/// initiator's public keys are hashed first", and the generated
-/// constructors hash pre-message keys in the order written.
+/// Noise §7.1: "If both parties have a pre-message, the initiator's is
+/// listed first, and hashed first", and the generated constructors hash
+/// pre-message keys in the order written.
 ///
 /// A handshake message line may end with a bracketed byte length —
 /// `-> e, es, s, ss [12]` — declaring a fixed-size **application

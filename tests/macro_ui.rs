@@ -48,12 +48,12 @@ fn ui_pq() {
 
 /// Classical (DH) patterns: the Noise rules `noise!` enforces on top of the
 /// `WellFormed` fold — §7.1's message order (the first message from the
-/// initiator, then strict alternation), the initiator's pre-message written
-/// first (§5.3), §7.3 rule 4 and, for `psk` patterns, §9.3 — and the one-way
-/// typestate (Noise §7.4: the recipient of
-/// `N`, `K`, `X` and `Kpsk0` holds a receive-only `TransportRecv`), including
-/// the `#[doc(hidden)]` splitters refusing, at compile time, a handshake
-/// driven by hand into the wrong transport. The rule diagnostics are
+/// initiator, then strict alternation) and pre-message order (the
+/// initiator's written first), §7.3 rule 4 and, for `psk` patterns, §9.3 —
+/// and the one-way typestate (Noise §7.4: the recipient of `N`, `K`, `X` and
+/// `Kpsk0` holds a receive-only `TransportRecv`), including the
+/// `#[doc(hidden)]` splitters refusing, at compile time, a handshake driven
+/// by hand into the wrong transport. The rule diagnostics are
 /// `noise!`'s own; the typestate cases pin rustc's E0599/E0308 text and the
 /// splitter cases its E0080 text (regenerate with `TRYBUILD=overwrite`).
 /// Every failing case has a compiling twin under `tests/ui_dh_pass/`, named

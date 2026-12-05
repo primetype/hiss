@@ -377,7 +377,7 @@ The same guard rejects a Diffie–Hellman over a key that has not been transmitt
 key sent twice, and a Diffie–Hellman in a pre-message — the rules of Noise §7.3, checked
 by the type system. The macro adds Noise §7.1's message order (the initiator sends
 first, then the two sides alternate), the order of pre-messages (the initiator's first,
-which is the order Noise §5.3 hashes them in) and the two rules that are about encryption
+which is the order Noise §7.1 lists and hashes them in) and the two rules that are about encryption
 rather than structure — Noise §7.3 rule 4 (no encrypting after a DH with your static key
 unless your ephemeral has met the same remote key) and §9.3 (no encrypting after a `psk`
 before sending an `e`) — and names the token where the pattern breaks one. Every classical

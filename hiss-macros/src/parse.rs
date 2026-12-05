@@ -447,12 +447,12 @@ impl Parse for NoiseInput {
             }
         }
 
-        // The initiator's pre-message comes first. The generated
-        // constructors hash pre-message keys in the order the lines are
-        // written, and Noise fixes that order, so the other spelling would
-        // be a handshake hash no other implementation of the pattern
-        // computes. Rejected rather than reordered: a pattern reads the way
-        // it runs.
+        // The initiator's pre-message comes first (Noise §7.1, §5.3). The
+        // generated constructors hash pre-message keys, and take them as
+        // arguments, in the order the lines are written, and Noise fixes
+        // that order, so the other spelling would be a handshake hash no
+        // other implementation of the pattern computes. Rejected rather
+        // than reordered: a pattern reads the way it runs.
         if let Some(first_responder) = pre_messages
             .iter()
             .position(|line| line.dir == Dir::ToInitiator)
@@ -463,9 +463,8 @@ impl Parse for NoiseInput {
             return Err(syn::Error::new(
                 late.tokens[0].1,
                 "the initiator's pre-message (`->`) must be written before the responder's \
-                 (`<-`). Noise §5.3: \"If both initiator and responder have pre-messages, the \
-                 initiator's public keys are hashed first.\" `noise!` hashes pre-message keys \
-                 in the order written; move this line above the `<-` one",
+                 (`<-`). Noise §7.1: \"If both parties have a pre-message, the initiator's is \
+                 listed first, and hashed first.\" Move this line above the `<-` one",
             ));
         }
 

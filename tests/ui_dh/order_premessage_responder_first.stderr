@@ -1,5 +1,3 @@
-error: the initiator's pre-message (`->`) must be written before the responder's (`<-`). Noise §5.3: "If both initiator and responder have pre-messages, the initiator's public keys are hashed first." `noise!` hashes pre-message keys in the order written; move this line above the `<-` one
- --> tests/ui_dh/order_premessage_responder_first.rs:8:12
+error[E0601]: `main` function not found in crate `$CRATE`
   |
-8 |         -> s
-  |            ^
+  = note: consider adding a `main` function to `$DIR/tests/ui_dh/order_premessage_responder_first.rs`

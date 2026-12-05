@@ -2429,8 +2429,8 @@ mod tests {
 
     #[test]
     fn the_initiators_pre_message_is_written_first() {
-        // Noise §5.3 hashes the initiator's pre-message keys first, and the
-        // generated constructors hash them in the order written.
+        // Noise §7.1 lists and hashes the initiator's pre-message first, and
+        // the generated constructors hash them in the order written.
         let parse = |body: &str| {
             let head = if body.contains("kem") {
                 "pub P as \"pqP\""
@@ -2459,7 +2459,7 @@ mod tests {
                 error.starts_with("the initiator's pre-message"),
                 "{body}: {error}"
             );
-            assert!(error.contains("Noise §5.3"), "{body}: {error}");
+            assert!(error.contains("Noise §7.1"), "{body}: {error}");
         }
     }
 
