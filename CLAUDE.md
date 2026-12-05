@@ -21,7 +21,7 @@ patch." A release of `hiss-apple` alone has its own gates instead
 | Coverage | `cargo llvm-cov` (gated total — see `.github/workflows/coverage.yml`) | ≥ 80% lines / 75% regions |
 | Benchmarks | `cargo bench` | builds and runs clean |
 | Supply chain | `cargo deny check` | clean |
-| Downstream | `scripts/downstream-build.sh` | fresh resolve, no lockfile, builds + runs the README quickstart, compiles the doctests `noise!` emits |
+| Downstream | `scripts/downstream-build.sh` | fresh resolve, no lockfile, builds + runs the README quickstart and a classical XX, compiles the doctests `noise!` emits |
 
 These mirror the CI pipeline (`Check` → `Test` → `Coverage`), plus `Downstream`,
 which runs alongside `Check` rather than inside it — it is the one gate that
@@ -54,9 +54,13 @@ So what the gate adds, concretely:
    graph; a consumer gets none of that, and a feature that only ever arrives
    via a dev-dependency surfaces as a build failure only here.
 3. The README quickstart is compiled *and executed* against the exact
-   dependency pairing the README advertises (`hiss` + `rand = "0.10"`).
-4. The `# Usage` doctests `noise!` emits are compiled — over fourteen patterns
-   chosen to reach every arm of its two walkthrough generators. Eight
+   dependency pairing the README advertises (`hiss` + `rand = "0.10"`),
+   and, the Quickstart being PQNoise, a classical `XX` over X25519 is
+   executed beside it, so the `default-features = false` consumer still
+   runs the eccoxide X25519 backend.
+4. The `# Usage` doctests `noise!` emits are compiled — over fifteen
+   invocations (fourteen distinct patterns: `pqXX` appears twice) chosen to
+   reach every arm of its two walkthrough generators. Eight
    classical: pre-message keys (local and remote), a plain PSK and a per-peer
    lookup, declared payloads on a sent and a received message, the identity
    hook on a read that reveals `s`, a one-way role that only writes (its
@@ -66,7 +70,9 @@ So what the gate adds, concretely:
    `complete()` takes as an argument — on a third, and a one-way read on a
    fourth, `X`), a payload and a static keyed only from public values on a
    read no DH has yet proven (`INpsk2`), and a static first proven by a later
-   handshake message of its writer (`I1N`). Six PQNoise: a pending responder
+   handshake message of its writer (`I1N`). Seven PQNoise: the README
+   Quickstart's own pqXX, with no payloads — the identity hook on both reads
+   and a pending responder that `confirm`s; a pending responder
    that `confirm`s and `vouch`es a `Claimed` msg-1 payload, with the staged
    `read_message_1_intro` → `complete()` walkthrough (pqIK);
    `claimed_static()` after an `s` read mid-handshake, with `Claimed` payloads
@@ -78,8 +84,9 @@ So what the gate adds, concretely:
    run for binaries, and hiss's own `noise!` invocations are marker-mode,
    which emits no walkthrough. Each arm's rendered walkthroughs are also
    grepped, inside the example blocks only, for the lines it exists for (a
-   `vouch`, a `confirm`, the identity hook's call on XX, IK and pqIK, the
-   staged intro/complete pair on pqIK and pqIKpsk1 with its comment on what
+   `vouch`, a `confirm`, the identity hook's call on XX, IK, pqIK and the
+   Quickstart's pqXX, the staged intro/complete pair on pqIK and pqIKpsk1
+   with its comment on what
    completing shows, a one-way half bound by type), and the reading role's
    method docs for the generated sentences on what a read proves and how a
    payload or static is keyed — for the cases these arms reach (proven at
@@ -88,9 +95,10 @@ So what the gate adds, concretely:
    says stands behind the key; unproven until the first transport message or
    a later handshake message; that a KEM staged read pays its `skem`
    decapsulation in the intro, and what its `complete()` does and does not
-   show, with and without a PSK; and, on pqXX, where a pending and a
-   completing reader each release a `Claimed` payload), not for every
-   sentence the generator can write: the rest are pinned by
+   show, with and without a PSK; that a KEM identity hook receives a claim,
+   always safe to reject, on the Quickstart's pqXX; and, on pqXX, where a
+   pending and a completing reader each release a `Claimed` payload), not
+   for every sentence the generator can write: the rest are pinned by
    `cargo test -p hiss-macros` in the Tests row. Sabotage one arm so that it
    stops compiling or drops one of those lines, and every other gate stays
    green while this one goes red — which is the point. The arms also spell
