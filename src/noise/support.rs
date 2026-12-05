@@ -493,6 +493,20 @@ where
     process::recv_payload(inner, &mut buffer, payload_out)
 }
 
+/// The compile-time guard of the three splitters below.
+///
+/// `#[track_caller]`, so a failed guard is reported at its call in this
+/// file rather than inside the standard library's `panic!` expansion. A
+/// diagnostic that quotes the standard library's source reads differently
+/// on a toolchain without the `rust-src` component, and the compile-fail
+/// snapshots under `tests/ui_dh/` must not depend on that.
+#[track_caller]
+const fn one_way_guard(holds: bool, message: &'static str) {
+    if !holds {
+        panic!("{}", message)
+    }
+}
+
 /// Split the completed handshake into the post-handshake [`Transport`].
 /// Interactive patterns only — a compile-time error for a one-way pattern,
 /// whose roles complete through [`into_send_only`] / [`into_recv_only`]
@@ -508,9 +522,9 @@ where
     CP: CryptoKeyProvider<Proto::Curve>,
 {
     const {
-        assert!(
+        one_way_guard(
             <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
-            "a one-way pattern completes into into_send_only / into_recv_only (Noise §7.4)"
+            "a one-way pattern completes into into_send_only / into_recv_only (Noise §7.4)",
         )
     };
     process::recv_to_transport::<Proto, R, CP>(inner)
@@ -533,9 +547,9 @@ where
     CP: CryptoKeyProvider<Proto::Curve>,
 {
     const {
-        assert!(
+        one_way_guard(
             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && R::IS_INITIATOR,
-            "into_send_only is for a one-way pattern's sender, its initiator (Noise §7.4)"
+            "into_send_only is for a one-way pattern's sender, its initiator (Noise §7.4)",
         )
     };
     process::to_send_only::<Proto, R, CP>(inner)
@@ -557,9 +571,9 @@ where
     CP: CryptoKeyProvider<Proto::Curve>,
 {
     const {
-        assert!(
+        one_way_guard(
             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
-            "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)"
+            "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)",
         )
     };
     process::to_recv_only::<Proto, R, CP>(inner)

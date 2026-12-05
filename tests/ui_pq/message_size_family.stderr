@@ -1,25 +1,7 @@
-error[E0277]: the trait bound `MlKem768: DhCurve` is not satisfied
- --> tests/ui_pq/message_size_family.rs:5:12
-  |
-5 |     curve: MlKem768,
-  |            ^^^^^^^^ the trait `DhCurve` is not implemented for `MlKem768`
-  |
-  = help: the following other types implement trait `DhCurve`:
-            P384
-            P521
-            X25519
-            X448
-            hiss::noise::P256
-note: required by a bound in `hiss::noise::__dh_token_size`
- --> src/noise/tokens.rs
-  |
-  | pub const fn __dh_token_size<Cu: DhCurve>() -> usize {
-  |                                  ^^^^^^^ required by this bound in `__dh_token_size`
-
 error[E0277]: the trait bound `X25519: KemCurve` is not satisfied
-  --> tests/ui_pq/message_size_family.rs:13:12
+  --> tests/ui_pq/message_size_family.rs:11:12
    |
-13 |     curve: X25519,
+11 |     curve: X25519,
    |            ^^^^^^ the trait `KemCurve` is not implemented for `X25519`
    |
 help: the following other types implement trait `KemCurve`

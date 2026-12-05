@@ -1,24 +1,19 @@
 error[E0080]: evaluation panicked: into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)
- --> $RUST/core/src/panic.rs
+ --> src/noise/support.rs
   |
-  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
-  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `hiss::noise::support::into_recv_only::<hiss::noise::Noise<hiss::noise::pattern::XX, hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Responder, hiss::provider::EphemeralOnly<rand::prelude::StdRng>>::{constant#0}` failed here
-  |
- ::: src/noise/support.rs
-  |
-  | /         assert!(
+  | /         one_way_guard(
   | |             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
-  | |             "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)"
+  | |             "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)",
   | |         )
-  | |_________- in this macro invocation
+  | |_________^ evaluation of `hiss::noise::support::into_recv_only::<hiss::noise::Noise<hiss::noise::pattern::XX, hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Responder, hiss::provider::EphemeralOnly<rand::prelude::StdRng>>::{constant#0}` failed here
 
 note: erroneous constant encountered
  --> src/noise/support.rs
   |
   | /     const {
-  | |         assert!(
+  | |         one_way_guard(
   | |             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
-  | |             "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)"
+  | |             "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)",
   | |         )
   | |     };
   | |_____^

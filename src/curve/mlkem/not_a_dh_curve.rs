@@ -91,6 +91,40 @@
 //! protocol::<Noise<PqXX, MlKem1024, ChaChaPoly, Sha512>>();
 //! ```
 //!
+//! `noise_message_size!` sizes a DH token only over a DH curve. (The other
+//! direction, a KEM token over a DH curve, is the compile-fail snapshot
+//! `tests/ui_pq/message_size_family.rs`. This direction cannot be one:
+//! rustc's diagnostic lists the types that implement `DhCurve`, and spells
+//! one of them differently from one platform to the next.)
+//!
+//! ```compile_fail,E0277
+//! use hiss::noise::{ChaChaPoly, MlKem768};
+//! const DH_OVER_KEM: usize = hiss::noise_message_size!(
+//!     curve: MlKem768,
+//!     cipher: ChaChaPoly,
+//!     has_psk: false,
+//!     keyed: false,
+//!     tokens: [E, Ee],
+//! );
+//! fn main() {
+//!     let _ = DH_OVER_KEM;
+//! }
+//! ```
+//!
+//! ```
+//! use hiss::noise::{ChaChaPoly, X25519};
+//! const DH_OVER_DH: usize = hiss::noise_message_size!(
+//!     curve: X25519,
+//!     cipher: ChaChaPoly,
+//!     has_psk: false,
+//!     keyed: false,
+//!     tokens: [E, Ee],
+//! );
+//! fn main() {
+//!     let _ = DH_OVER_DH;
+//! }
+//! ```
+//!
 //! An ML-KEM private key is not a DH provider's key, for any provider.
 //!
 //! ```compile_fail,E0277
