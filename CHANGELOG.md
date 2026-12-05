@@ -69,7 +69,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     by a pairwise consistency test when generated as a static key or
     imported, zeroized on drop, redacted `Debug`, not `Clone`. An expanded
     decapsulation key cannot be imported. The shared secret is the existing
-    `SharedSecret<32>`.
+    `SharedSecret<32>`;
+  - `duplicate()` on both private keys, for reusing one long-lived static
+    across handshakes, each of which consumes its static by value: a second
+    key object for the same key pair, its seed and expanded key copied from
+    the original's heap allocation straight into one of its own, wiped on
+    its own drop. It expands nothing, does not rerun the pairwise
+    consistency test and draws nothing, where re-importing with `from_seed`
+    would do the first two on every handshake.
 
   `cryptoxide`'s `mlkem` feature is now enabled; the version requirement is
   unchanged. Pinned by Project Wycheproof and NIST ACVP vectors vendored under

@@ -26,7 +26,7 @@ link neither.
 | `tests/pq_clatter/` | the clatter side shared by those two: coin streams, the pattern table, a clatter party, the reference run |
 | `benches/comparison.rs` | the hiss-vs-snow benchmark, both arms in one Criterion run — handshakes over five curves, transport over **both ciphers** (round trip, encrypt-only, decrypt-only) |
 | `benches/suite_25519_aesgcm_sha256.rs` | one suite end to end, `Noise_*_25519_AESGCM_SHA256`: `N`/`IK`/`XX` handshakes and transport at 64 B / 1 KiB / 16 KiB / 65519 B, hiss vs snow, with bytes-per-second throughput |
-| `benches/pq_comparison.rs` | the hiss-vs-clatter PQNoise benchmark, both arms in one Criterion run — `pqN`/`pqIK`/`pqXX` handshakes over ML-KEM-768 and ML-KEM-1024 (ChaChaPoly, BLAKE2b) through to two confirmed transports (for pqIK and pqXX that includes the initiator's first record, on which the pending responder confirms, on both arms); `pqN` is hiss only, clatter has none. Each party reuses one long-lived static, and the timed routine includes what reusing it costs per handshake: a `KeyPair` clone on clatter's arm, a `from_seed` import on hiss's — hiss's ML-KEM private key is not `Clone` and the handshake consumes it, so a hiss caller reusing a static with `EphemeralOnly` pays one `from_seed` (key expansion plus the pairwise consistency test) per handshake per party holding a static |
+| `benches/pq_comparison.rs` | the hiss-vs-clatter PQNoise benchmark, both arms in one Criterion run — `pqN`/`pqIK`/`pqXX` handshakes over ML-KEM-768 and ML-KEM-1024 (ChaChaPoly, BLAKE2b) through to two confirmed transports (for pqIK and pqXX that includes the initiator's first record, on which the pending responder confirms, on both arms); `pqN` is hiss only, clatter has none. Each party reuses one long-lived static, and the timed routine includes what reusing it costs per handshake: a `KeyPair` clone on clatter's arm, a `duplicate` on hiss's — hiss's ML-KEM private key is not `Clone` and the handshake consumes it, so a hiss caller reusing a static hands each handshake a `duplicate` (a copy of the seed and the expanded key into a fresh heap allocation, with no key expansion and no pairwise consistency test), one per handshake per party holding a static |
 
 ## Running it
 
@@ -156,38 +156,48 @@ two passes its decrypt does.
 
 ### PQNoise handshakes
 
-`benches/pq_comparison.rs`, from the same 2026-12-05 run as the † rows above
-(so compare with that run's classical figures, not with the table's): hiss
-`main` with PQNoise on cryptoxide 0.6.8, clatter 2.3.0 on RustCrypto
-`ml-kem`; ChaChaPoly, BLAKE2b. Criterion means; a second run agreed to
-within 2 % on every row.
+`benches/pq_comparison.rs`, from a run later on 2026-12-05 than the † rows
+above, same host, toolchain and flags: hiss `main` with PQNoise and
+`duplicate` on cryptoxide 0.6.8, clatter 2.3.0 on RustCrypto `ml-kem`
+0.2.3; ChaChaPoly, BLAKE2b. The same session first ran the X25519 and P-256
+handshake rows of `benches/comparison.rs`, to compare against (hiss X25519:
+84.4 / 263.2 / 209.3 µs; hiss P-256: 216.8 / 765.4 / 607.8 µs, within 3 %
+of the † run's), and ran hiss's own bench last. Criterion means; a second
+run of this bench straight after the first agreed to within 1 % on every
+row.
 
 | Group | hiss | clatter |
 |---|---|---|
-| `pq_handshake_N`, ML-KEM-768 / ML-KEM-1024 | 100.7 / 144.7 µs | — (clatter has no pqN) |
-| `pq_handshake_IK`, ML-KEM-768 / ML-KEM-1024 | 267.1 / 384.9 µs | 207.2 / 304.1 µs |
-| `pq_handshake_XX`, ML-KEM-768 / ML-KEM-1024 | 273.1 / 393.3 µs | 217.2 / 315.2 µs |
+| `pq_handshake_N`, ML-KEM-768 / ML-KEM-1024 | 48.9 / 68.2 µs | — (clatter has no pqN) |
+| `pq_handshake_IK`, ML-KEM-768 / ML-KEM-1024 | 162.7 / 233.4 µs | 210.6 / 307.0 µs |
+| `pq_handshake_XX`, ML-KEM-768 / ML-KEM-1024 | 168.7 / 240.4 µs | 217.4 / 317.1 µs |
 
-- **clatter is ahead by 25–29 % on both patterns it has, and the gap is the
-  static key, not the handshake.** Each arm reuses one long-lived static per
-  party. clatter clones its key pair; a hiss ML-KEM private key is consumed
-  by the handshake and is not `Clone`, so reusing one means a `from_seed`
-  per handshake per party — a key expansion plus the pairwise consistency
-  test, inside the timed routine. `pqIK` and `pqXX` pay it twice, `pqN`
-  once. hiss's own bench (`benches/noise.rs` in the parent crate), which
-  generates each static outside the timed routine and stops before the
-  confirming record, gave 48.1 / 161.2 / 167.6 µs for `pqN` / `pqIK` /
-  `pqXX` over ML-KEM-768 in the same session, and 67.7 / 231.7 / 240.7 µs
-  over ML-KEM-1024: the import costs about 53 µs per static over
-  ML-KEM-768 and about 77 µs over ML-KEM-1024.
-- **A pqIK handshake over ML-KEM-768 costs about what classical IK over
-  X25519 does** (267 µs against 256 µs in the same run), and about a third
-  of IK over P-256. What PQNoise costs is bytes, not time: pqIK's two
-  messages are 3488 and 2208 bytes with empty payloads, against 96 and 48.
+- **hiss takes 22–24 % less time than clatter on both patterns clatter
+  has.** Each arm reuses one long-lived static per party and copies it
+  inside the timed routine, once per handshake per party holding a static
+  (`pqIK` and `pqXX` twice, `pqN` once): clatter clones its key pair, and
+  hiss hands each handshake a `duplicate`, which copies the key without
+  expanding the seed again or rerunning the pairwise consistency test. The
+  copy and the confirming record are lost in the noise: hiss's own bench
+  (`benches/noise.rs` in the parent crate), which duplicates each static in
+  its unmeasured setup and stops before the confirming record, gave 48.5 /
+  161.2 / 168.2 µs for `pqN` / `pqIK` / `pqXX` over ML-KEM-768 in the same
+  session, and 67.7 / 231.0 / 239.8 µs over ML-KEM-1024, within about 1 %
+  of the hiss column. Before `duplicate` existed, this bench re-imported
+  each static with `from_seed` inside the timed routine, and hiss took
+  25–29 % more time than clatter (pqIK: 267.1 / 384.9 µs against 207.2 /
+  304.1 µs): a `from_seed` — a key expansion plus the pairwise consistency
+  test — costs about 53 µs per static over ML-KEM-768 and about 77 µs over
+  ML-KEM-1024.
+- **A pqIK handshake over ML-KEM-768 costs less than two thirds of
+  classical IK over X25519** (163 µs against 263 µs in the same session),
+  and about a fifth of IK over P-256 (765 µs). What PQNoise costs is bytes,
+  not time: pqIK's two messages are 3488 and 2208 bytes with empty
+  payloads, against 96 and 48.
 - **`pqIK` and `pqXX` land together** because they do the same ML-KEM work:
   one key generation, three encapsulations and three decapsulations.
-- **ML-KEM-1024 costs about 1.45× ML-KEM-768**, in every pattern and on both
-  implementations.
+- **ML-KEM-1024 costs about 1.4× ML-KEM-768 on hiss (1.39–1.43×) and about
+  1.46× on clatter**, in every pattern.
 
 ## This is not a release gate
 

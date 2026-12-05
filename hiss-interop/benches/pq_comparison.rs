@@ -34,23 +34,22 @@
 //! # Long-lived static keys
 //!
 //! Each arm reuses one long-lived static key pair per party, as a server
-//! would. The pairs, their seeds and clatter's pattern value are created
-//! **before** `bench_function`, once per benchmark id, in unmeasured code;
-//! every warm-up run, sample and iteration of that id shares them.
+//! would. The keys and clatter's pattern value are created **before**
+//! `bench_function`, once per benchmark id, in unmeasured code; every
+//! warm-up run, sample and iteration of that id shares them.
 //!
-//! Neither API can hand the same static to a second handshake for free, and
-//! the timed routine pays what each one asks, on every handshake:
+//! Both handshake APIs take the static by value, so neither can hand the
+//! same key to a second handshake without a copy, and the timed routine
+//! makes that copy on every handshake, the way each API offers it:
 //!
-//! * clatter's `KeyPair` is `Clone`, and its handshake constructor takes the
-//!   pair by value, so the routine clones it.
-//! * hiss's ML-KEM private key is not `Clone`, and the generated handshake
-//!   consumes its static by value, so the only way back to a usable key is
-//!   `from_seed`, which expands the seed and reruns the pairwise consistency
-//!   test. **A hiss caller that reuses a static with `EphemeralOnly` pays one
-//!   `from_seed` per handshake per party holding a static**, and the routine
-//!   includes it: one in pqN (the recipient), two in pqIK and pqXX. Each
-//!   import is a key expansion plus an encapsulation and a decapsulation, so
-//!   it is a large share of a hiss figure.
+//! * clatter's `KeyPair` is `Clone`, so the routine clones it.
+//! * hiss's ML-KEM private key is not `Clone`; its `duplicate` copies the
+//!   seed and the already expanded key into a fresh heap allocation,
+//!   without expanding the seed again or rerunning the pairwise consistency
+//!   test, so the routine duplicates it.
+//!
+//! That is two copies in pqIK and pqXX on both arms, and one in hiss's pqN
+//! (the recipient; clatter has no pqN).
 //!
 //! The unmeasured `iter_batched` setup holds the rest, on both arms alike:
 //! hiss's two providers (each seeded from OS entropy, a syscall kept out of
@@ -59,13 +58,13 @@
 //! pqN), and clatter's two copies of the pattern value, which its
 //! constructor takes by value per party.
 //!
-//! The measured routine is then, on both arms: the static-key import above,
+//! The measured routine is then, on both arms: the static-key copy above,
 //! building the two handshake states (protocol name, prologue, pre-message
 //! keys), ephemeral key generation, every encapsulation and decapsulation,
 //! the symmetric ratchet, `Split`, and the confirming record.
 //!
 //! hiss's own release-gate bench (`benches/noise.rs` at the repository
-//! root) times the same three patterns without the import and without the
+//! root) times the same three patterns without the copy and without the
 //! confirming record, so its hiss figures are not comparable with these.
 //!
 //! # Randomness
@@ -117,14 +116,13 @@ fn provider() -> EphemeralOnly<StdRng> {
     EphemeralOnly::new(rand::make_rng::<StdRng>())
 }
 
-/// The seed `d ‖ z` of a freshly generated static key: generated once per
-/// benchmark id, before `bench_function`, and re-imported with `from_seed`
-/// inside every timed iteration (see the module doc).
-macro_rules! static_seed {
-    ($curve:ident) => {{
-        let key = provider().generate::<$curve>().unwrap();
-        *key.to_seed()
-    }};
+/// A freshly generated long-lived static key: generated once per benchmark
+/// id, before `bench_function`, and duplicated inside every timed iteration
+/// (see the module doc).
+macro_rules! long_lived_static {
+    ($curve:ident) => {
+        provider().generate::<$curve>().unwrap()
+    };
 }
 
 /// Largest handshake message either clatter arm writes, with headroom:
@@ -185,14 +183,14 @@ impl rand_core06::CryptoRng for ThreadStdRng {}
 /// sender gets a send-only transport, the recipient a receive-only one.
 macro_rules! bench_n_hiss {
     ($group:expr, $curve:ident, $priv:ident, $label:expr) => {{
-        let r_seed = static_seed!($curve);
-        let r_pub = $priv::from_seed(&r_seed).unwrap().public_key().clone();
+        let r_key: $priv = long_lived_static!($curve);
+        let r_pub = r_key.public_key().clone();
         $group.bench_function(concat!("hiss-", $label), |b| {
             hiss::noise! { pub PqN as "pqN"<$curve, ChaChaPoly, Blake2b> { <- s ... -> skem } }
             b.iter_batched(
                 || (r_pub.clone(), provider(), provider()),
                 |(r_pub, i_provider, r_provider)| {
-                    let r_static = $priv::from_seed(&r_seed).unwrap();
+                    let r_static = r_key.duplicate();
                     let (msg1, i_t) = PqN::initiator(i_provider, &[], r_pub)
                         .write_message_1()
                         .unwrap();
@@ -212,9 +210,9 @@ macro_rules! bench_n_hiss {
 /// first record, on which the pending responder confirms.
 macro_rules! bench_ik_hiss {
     ($group:expr, $curve:ident, $priv:ident, $label:expr) => {{
-        let i_seed = static_seed!($curve);
-        let r_seed = static_seed!($curve);
-        let r_pub = $priv::from_seed(&r_seed).unwrap().public_key().clone();
+        let i_key: $priv = long_lived_static!($curve);
+        let r_key: $priv = long_lived_static!($curve);
+        let r_pub = r_key.public_key().clone();
         $group.bench_function(concat!("hiss-", $label), |b| {
             hiss::noise! {
                 pub PqIK as "pqIK"<$curve, ChaChaPoly, Blake2b> {
@@ -224,9 +222,9 @@ macro_rules! bench_ik_hiss {
             b.iter_batched(
                 || (r_pub.clone(), provider(), provider()),
                 |(r_pub, i_provider, r_provider)| {
-                    // Each party's long-lived static, imported for this handshake.
-                    let i_static = $priv::from_seed(&i_seed).unwrap();
-                    let r_static = $priv::from_seed(&r_seed).unwrap();
+                    // Each party's long-lived static, duplicated for this handshake.
+                    let i_static = i_key.duplicate();
+                    let r_static = r_key.duplicate();
 
                     // msg1: -> skem, e, s
                     let (msg1, i_hs) = PqIK::initiator(i_provider, &[], r_pub)
@@ -258,8 +256,8 @@ macro_rules! bench_ik_hiss {
 /// responder confirms. Neither static is pre-known.
 macro_rules! bench_xx_hiss {
     ($group:expr, $curve:ident, $priv:ident, $label:expr) => {{
-        let i_seed = static_seed!($curve);
-        let r_seed = static_seed!($curve);
+        let i_key: $priv = long_lived_static!($curve);
+        let r_key: $priv = long_lived_static!($curve);
         $group.bench_function(concat!("hiss-", $label), |b| {
             hiss::noise! {
                 pub PqXX as "pqXX"<$curve, ChaChaPoly, Blake2b> {
@@ -269,9 +267,9 @@ macro_rules! bench_xx_hiss {
             b.iter_batched(
                 || (provider(), provider()),
                 |(i_provider, r_provider)| {
-                    // Each party's long-lived static, imported for this handshake.
-                    let i_static = $priv::from_seed(&i_seed).unwrap();
-                    let r_static = $priv::from_seed(&r_seed).unwrap();
+                    // Each party's long-lived static, duplicated for this handshake.
+                    let i_static = i_key.duplicate();
+                    let r_static = r_key.duplicate();
 
                     // msg1: -> e
                     let (msg1, i_hs) = PqXX::initiator(i_provider, &[]).write_message_1().unwrap();
@@ -309,7 +307,7 @@ macro_rules! bench_xx_hiss {
 // id, before `bench_function`. Setup hands the routine two copies of the
 // pattern and, for pqIK, the responder's public key; the routine clones each
 // party's long-lived key pair (clatter's per-handshake cost of reusing a
-// static, as `from_seed` is hiss's), builds both handshake states and drives
+// static, as `duplicate` is hiss's), builds both handshake states and drives
 // the messages, then sends and receives the same confirming record as the hiss
 // arms. clatter writes into caller buffers, which live outside the routine
 // and are reused across iterations, as a caller would; hiss returns each

@@ -693,11 +693,13 @@ best-effort compiler fence:
   when signing returns, since the accepted `V` is the signature's nonce
 - ML-KEM-768 and ML-KEM-1024 private keys — the 64-byte seed, and the expanded
   decapsulation key built from it as `cryptoxide` returns it, which are copied straight
-  into the key's own heap allocation and wiped before that allocation is freed; the
-  coins `hiss` draws (`d ‖ z` for key generation, `m` for encapsulation), wiped as soon
-  as the operation returns or unwinds; the key pair, ciphertext and shared secret
-  `cryptoxide` returns, wiped in place once copied; the shared secrets (as
-  `SharedSecret`); and the values of the pairwise consistency test
+  into the key's own heap allocation and wiped before that allocation is freed (a
+  `duplicate` of a key copies both from that allocation straight into one of its own,
+  wiped the same way when the duplicate is dropped); the coins `hiss` draws (`d ‖ z` for
+  key generation, `m` for encapsulation), wiped as soon as the operation returns or
+  unwinds; the key pair, ciphertext and shared secret `cryptoxide` returns, wiped in
+  place once copied; the shared secrets (as `SharedSecret`); and the values of the
+  pairwise consistency test
 
 **The live AES-GCM key schedule is wiped by `hiss`, not left to `cryptoxide`.** Since
 0.4.0 the `Cipher` trait holds an expanded key for the life of a session, so for

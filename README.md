@@ -327,6 +327,19 @@ array, as for the classical patterns — for example, with no payload:
 | `pqIK` | 3488 / 2208 | 4736 / 3168 |
 | `pqXX` | 1184 / 2304 / 2320 / 1120 | 1568 / 3168 / 3184 / 1600 |
 
+**Reusing a static key.** A handshake takes its static key by value, and an ML-KEM
+private key is not `Clone`. A server that answers every handshake with one long-lived
+key keeps it and hands each handshake a `duplicate()`: the same key pair, already
+expanded and checked, copied into a heap allocation of its own that is wiped when the
+handshake drops it. Re-importing the key with `from_seed` would expand the seed and
+rerun the pairwise consistency test on every handshake.
+
+```rust
+let server_static = MlKem768PrivateKey::generate(rand::rng())?; // once, at start-up
+// then, for each incoming handshake:
+let hs = PqIK::responder(EphemeralOnly::new(rand::rng()), &[], server_static.duplicate())?;
+```
+
 There is no randomness hardening (the paper's SEEC is not implemented): a predictable RNG
 on either side costs authentication as well as confidentiality. Read the PQNoise section
 of [SECURITY.md](SECURITY.md) before using any of this.

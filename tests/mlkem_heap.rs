@@ -13,7 +13,8 @@
 //!   of its seed: not `d`, which only the stored seed holds, and not `z`,
 //!   which the expanded decapsulation key also embeds verbatim (FIPS 203
 //!   Algorithm 16) — so seed and expanded key were wiped before their memory
-//!   was released.
+//!   was released. The same holds for a duplicate, which allocates its own
+//!   two boxes, outlives its source, and is dropped after it.
 //!
 //! Its own test binary, with a single `#[test]`, so nothing else allocates
 //! on the measured thread while a window is open.
@@ -95,6 +96,8 @@ macro_rules! check_set {
         let d: [u8; 32] = seed[..32].try_into().unwrap();
         let z: [u8; 32] = seed[32..].try_into().unwrap();
         let imported = $private::from_seed(&seed).unwrap();
+        let (n, dup) = allocations_during(|| imported.duplicate());
+        assert_eq!(n, 2, "a duplicate holds two boxes of its own");
         drop(key);
         WATCH.with(|w| w.set(Some([d, z])));
         // Positive control: an unwiped copy of z is seen when it is freed.
@@ -108,6 +111,10 @@ macro_rules! check_set {
         );
         FREED_WITH_PATTERN.with(|c| c.set(0));
         drop(imported);
+        // The duplicate outlives its source and still decapsulates.
+        let again = KemProvider::<$marker>::decapsulate(&p, &dup, &ct).unwrap();
+        assert_eq!(again.as_bytes(), k.as_bytes());
+        drop(dup);
         WATCH.with(|w| w.set(None));
         assert_eq!(
             FREED_WITH_PATTERN.with(Cell::get),

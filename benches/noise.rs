@@ -8,22 +8,22 @@
 //!
 //! # What is measured
 //!
-//! Each handshake benchmark drives a *complete* handshake (all messages,
-//! both parties) to transport-ready state. Everything that is not
-//! per-handshake crypto is built in the **unmeasured** `iter_batched` setup:
-//! the long-lived static keys and the two providers, so RNG seeding —
-//! `rand::make_rng::<StdRng>()`, a kernel-entropy syscall — is *not* timed. The
-//! measured routine is therefore the handshake itself: ephemeral key
-//! generation, the Diffie–Hellman operations (for PQNoise, the
-//! encapsulations and decapsulations), and the symmetric ratchet. The
-//! bulk-transport benchmark is separate.
+//! Each handshake benchmark drives a *complete* handshake (all messages, both
+//! parties) to transport-ready state. Everything that is not per-handshake
+//! crypto is built in the **unmeasured** `iter_batched` setup: the static
+//! keys (for PQNoise, a `duplicate` of a long-lived one) and the two
+//! providers, so RNG seeding — `rand::make_rng::<StdRng>()`, a kernel-entropy
+//! syscall — is *not* timed. The measured routine is therefore the handshake
+//! itself: ephemeral key generation, the Diffie–Hellman operations (for
+//! PQNoise, the encapsulations and decapsulations), and the symmetric
+//! ratchet. The bulk-transport benchmark is separate.
 //!
 //! The PQNoise figures are hiss-only regression numbers, and not comparable
-//! with `hiss-interop/benches/pq_comparison.rs`: here each ML-KEM static is
-//! minted in the unmeasured setup, and a pqIK/pqXX handshake stops at its
-//! last message, so a pending responder is never confirmed; there, the
-//! routine also imports each static with `from_seed` and sends the
-//! confirming transport record.
+//! with `hiss-interop/benches/pq_comparison.rs`: here each handshake gets a
+//! `duplicate` of a long-lived ML-KEM static in the unmeasured setup, and a
+//! pqIK/pqXX handshake stops at its last message, so a pending responder is
+//! never confirmed; there, the routine also duplicates each static and sends
+//! the confirming transport record.
 //!
 //! # Matrix
 //!
@@ -173,26 +173,27 @@ macro_rules! bench_xx_hiss {
 // ── PQNoise (KEM) handshake drivers ─────────────────────────────────────
 //
 // The PQNoise counterparts of N, IK and XX, over ML-KEM-768 and ML-KEM-1024
-// (ChaChaPoly / BLAKE2b, as above). Same shape: statics and providers in the
-// unmeasured setup; the routine is the full handshake. Where a role
-// completes into a `PendingTransport` (pqIK's and pqXX's responder), the
-// routine stops there — confirmation is the first transport record, not
-// handshake work. The routine returns both ends, which `iter_batched` drops
-// outside the timed region.
+// (ChaChaPoly / BLAKE2b, as above). Same shape, with one difference: each
+// long-lived static is generated before `bench_function`, once per benchmark
+// id, so every warm-up run, sample and iteration of that id shares it, and
+// the unmeasured setup hands each handshake a `duplicate` of it, as a server
+// reusing its key would; providers are built in setup as above. The routine
+// is the full handshake. Where a role completes into a `PendingTransport`
+// (pqIK's and pqXX's responder), the routine stops there — confirmation is
+// the first transport record, not handshake work. The routine returns both
+// ends, which `iter_batched` drops outside the timed region.
 
 /// pqN — `-> skem`. One message; the sender gets a `TransportSend`, the
 /// recipient a `TransportRecv`.
 macro_rules! bench_pqn_hiss {
-    ($group:expr, $kem:ident, $label:expr) => {
+    ($group:expr, $kem:ident, $label:expr) => {{
+        let mut p = provider();
+        let r_static = p.generate::<$kem>().unwrap();
+        let r_pub = p.public(&r_static).unwrap();
         $group.bench_function(BenchmarkId::new("hiss", $label), |b| {
             hiss::noise! { pub PqN as "pqN"<$kem, ChaChaPoly, Blake2b> { <- s ... -> skem } }
             b.iter_batched(
-                || {
-                    let mut p = provider();
-                    let r_static = p.generate::<$kem>().unwrap();
-                    let r_pub = p.public(&r_static).unwrap();
-                    (r_static, r_pub, provider(), provider())
-                },
+                || (r_static.duplicate(), r_pub.clone(), provider(), provider()),
                 |(r_static, r_pub, i_provider, r_provider)| {
                     let (msg1, i_t) = PqN::initiator(i_provider, &[], r_pub)
                         .write_message_1()
@@ -206,12 +207,16 @@ macro_rules! bench_pqn_hiss {
                 BatchSize::SmallInput,
             );
         });
-    };
+    }};
 }
 
 /// pqIK — msg1 `-> skem, e, s`, msg2 `<- ekem, skem`.
 macro_rules! bench_pqik_hiss {
-    ($group:expr, $kem:ident, $label:expr) => {
+    ($group:expr, $kem:ident, $label:expr) => {{
+        let mut p = provider();
+        let i_static = p.generate::<$kem>().unwrap();
+        let r_static = p.generate::<$kem>().unwrap();
+        let r_pub = p.public(&r_static).unwrap();
         $group.bench_function(BenchmarkId::new("hiss", $label), |b| {
             hiss::noise! {
                 pub PqIK as "pqIK"<$kem, ChaChaPoly, Blake2b> {
@@ -220,11 +225,13 @@ macro_rules! bench_pqik_hiss {
             }
             b.iter_batched(
                 || {
-                    let mut p = provider();
-                    let i_static = p.generate::<$kem>().unwrap();
-                    let r_static = p.generate::<$kem>().unwrap();
-                    let r_pub = p.public(&r_static).unwrap();
-                    (i_static, r_static, r_pub, provider(), provider())
+                    (
+                        i_static.duplicate(),
+                        r_static.duplicate(),
+                        r_pub.clone(),
+                        provider(),
+                        provider(),
+                    )
                 },
                 |(i_static, r_static, r_pub, i_provider, r_provider)| {
                     let (msg1, i_hs) = PqIK::initiator(i_provider, &[], r_pub)
@@ -241,12 +248,15 @@ macro_rules! bench_pqik_hiss {
                 BatchSize::SmallInput,
             );
         });
-    };
+    }};
 }
 
 /// pqXX — msg1 `-> e`, msg2 `<- ekem, s`, msg3 `-> skem, s`, msg4 `<- skem`.
 macro_rules! bench_pqxx_hiss {
-    ($group:expr, $kem:ident, $label:expr) => {
+    ($group:expr, $kem:ident, $label:expr) => {{
+        let mut p = provider();
+        let i_static = p.generate::<$kem>().unwrap();
+        let r_static = p.generate::<$kem>().unwrap();
         $group.bench_function(BenchmarkId::new("hiss", $label), |b| {
             hiss::noise! {
                 pub PqXX as "pqXX"<$kem, ChaChaPoly, Blake2b> {
@@ -255,10 +265,12 @@ macro_rules! bench_pqxx_hiss {
             }
             b.iter_batched(
                 || {
-                    let mut p = provider();
-                    let i_static = p.generate::<$kem>().unwrap();
-                    let r_static = p.generate::<$kem>().unwrap();
-                    (i_static, r_static, provider(), provider())
+                    (
+                        i_static.duplicate(),
+                        r_static.duplicate(),
+                        provider(),
+                        provider(),
+                    )
                 },
                 |(i_static, r_static, i_provider, r_provider)| {
                     let (msg1, i_hs) = PqXX::initiator(i_provider, &[]).write_message_1().unwrap();
@@ -276,7 +288,7 @@ macro_rules! bench_pqxx_hiss {
                 BatchSize::SmallInput,
             );
         });
-    };
+    }};
 }
 
 // ── Benchmark groups: one per pattern, curve × impl matrix ─────────────

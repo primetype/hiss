@@ -456,6 +456,72 @@ macro_rules! per_set {
                 );
             }
 
+            /// A duplicate is the same key: same seed, same public key, and the
+            /// same secret from every ciphertext, valid or tampered — in a
+            /// heap allocation of its own.
+            #[test]
+            fn duplicate_is_the_same_key() {
+                let key = $private::from_seed(&seed(22)).unwrap();
+                let dup = key.duplicate();
+                assert_eq!(dup.to_seed(), key.to_seed());
+                assert_eq!(dup.public_key(), key.public_key());
+                assert_eq!(dup.secret.expanded.as_ref(), key.secret.expanded.as_ref());
+                assert!(!core::ptr::eq(&*dup.secret, &*key.secret), "a separate allocation");
+                let (ct, k) = key.public_key().encapsulate_with(&[4; 32]).unwrap();
+                assert_eq!(dup.decapsulate(&ct).as_bytes(), k.as_bytes());
+                for at in [0, $ct_len / 2, $ct_len - 1] {
+                    let mut bad = *ct.to_bytes();
+                    bad[at] ^= 0x80;
+                    let bad = $ciphertext::from(bad);
+                    let rejected = key.decapsulate(&bad);
+                    assert_ne!(rejected.as_bytes(), k.as_bytes());
+                    assert_eq!(dup.decapsulate(&bad).as_bytes(), rejected.as_bytes());
+                }
+                // A duplicate of a duplicate is still the same key.
+                assert_eq!(dup.duplicate().decapsulate(&ct).as_bytes(), k.as_bytes());
+            }
+
+            /// Duplicating recomputes nothing: no pairwise consistency test,
+            /// no RNG (the signature takes none), and no buffer wiped on the
+            /// way.
+            #[test]
+            fn duplicate_runs_no_pct_and_draws_nothing() {
+                let _: fn(&$private) -> $private = $private::duplicate;
+                let key = $private::from_seed(&seed(23)).unwrap();
+                let before = pct_runs();
+                wipe_log::take();
+                let dup = key.duplicate();
+                assert_eq!(pct_runs(), before, "a duplicate is not re-checked");
+                assert_eq!(wipe_log::take(), [] as [usize; 0], "no intermediate buffer");
+                drop(dup);
+            }
+
+            /// The two keys are independent: either can be dropped first, the
+            /// other still decapsulates, and each drop wipes its own block.
+            #[test]
+            fn duplicate_is_independent_of_its_source() {
+                let block = SEED + mlkem::$cx_dk::LENGTH;
+                for drop_source_first in [true, false] {
+                    let key = $private::from_seed(&seed(24)).unwrap();
+                    let (ct, k) = key.public_key().encapsulate_with(&[5; 32]).unwrap();
+                    let rejected = *key.decapsulate(&$ciphertext::from([6; $ct_len])).as_bytes();
+                    let dup = key.duplicate();
+                    let (first, second) = if drop_source_first { (key, dup) } else { (dup, key) };
+                    wipe_log::take();
+                    drop(first);
+                    assert_eq!(wipe_log::take(), [block], "the first drop wipes one block");
+                    assert_eq!(second.to_seed(), &seed(24));
+                    assert_eq!(second.decapsulate(&ct).as_bytes(), k.as_bytes());
+                    assert_eq!(
+                        second.decapsulate(&$ciphertext::from([6; $ct_len])).as_bytes(),
+                        &rejected
+                    );
+                    wipe_log::take();
+                    drop(second);
+                    assert_eq!(wipe_log::take(), [block], "the second drop wipes the other");
+                }
+            }
+
             /// The coin buffers are wiped when an RNG panic unwinds through
             /// the draw, on every path that draws.
             #[test]

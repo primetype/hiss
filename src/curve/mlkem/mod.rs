@@ -44,6 +44,13 @@
 //! [`generate_ephemeral_key`](crate::provider::CryptoKeyProvider::generate_ephemeral_key),
 //! skips the test.
 //!
+//! A private key is not `Clone`, and a handshake consumes its static key. A
+//! caller that reuses one long-lived static key, as a server does, keeps it
+//! and passes each handshake a
+//! [`duplicate`](MlKem768PrivateKey::duplicate): the same key pair in a
+//! heap allocation of its own, copied from the original's, with no seed
+//! expansion, no second pairwise consistency test and no RNG draw.
+//!
 //! # Validation
 //!
 //! * **Public keys.** Every [`MlKem768PublicKey`] / [`MlKem1024PublicKey`]
@@ -71,12 +78,13 @@
 //! `hiss` wipes, with the volatile writes of [`crate::zeroize`]: the seed,
 //! and the expanded decapsulation key from `cryptoxide`'s result, which are
 //! copied straight into one heap allocation and wiped before that allocation
-//! is freed when the private key is dropped; every shared secret, when its
-//! [`SharedSecret`] is dropped; the coins it draws (`d ‖ z` once the key is
-//! built, `m` once encapsulation returns, and both when an RNG panic unwinds
-//! through the draw); the key pair, ciphertext and shared secret
-//! `cryptoxide` returns, in place, once copied; and the values of the
-//! pairwise consistency test.
+//! is freed when the private key is dropped (a duplicate's allocation is
+//! filled straight from its source's, and wiped when the duplicate is
+//! dropped); every shared secret, when its [`SharedSecret`] is dropped; the
+//! coins it draws (`d ‖ z` once the key is built, `m` once encapsulation
+//! returns, and both when an RNG panic unwinds through the draw); the key
+//! pair, ciphertext and shared secret `cryptoxide` returns, in place, once
+//! copied; and the values of the pairwise consistency test.
 //!
 //! Two kinds of copies are not wiped. Values that `cryptoxide` creates
 //! internally while computing — intermediate polynomials, hash states, the
@@ -198,6 +206,10 @@ impl<Dk: PlainBytes> Secret<Dk> {
     /// Build the secret **directly in its heap allocation**, copying the seed
     /// and the expanded key into place, so that no image of either is built
     /// on the stack on the way (`Box::new(value)` builds `value` first).
+    ///
+    /// Key expansion passes the seed and the key pair `cryptoxide` returned;
+    /// a private key's `duplicate` passes its own allocation's fields, so
+    /// that copy goes from one heap allocation straight to the other.
     fn boxed(seed: &[u8; SEED], expanded: &Dk) -> Box<Wiped<Self>> {
         const {
             assert!(
@@ -215,13 +227,15 @@ impl<Dk: PlainBytes> Secret<Dk> {
         let secret = slot.as_mut_ptr().cast::<Self>();
         // SAFETY: `secret` points to an allocation sized and aligned for a
         // `Secret<Dk>`, which this function owns uniquely; `&raw mut` forms
-        // no reference to the uninitialised fields. Both fields are written
-        // in full, and `Secret` has no other bytes that need initialising, so
-        // the value is initialised before `assume_init`. The expanded key is
-        // copied bitwise: `Dk` is `PlainBytes` (`cryptoxide`'s decapsulation
-        // key, a byte array newtype; no drop glue and alignment 1, asserted
-        // above), for which a bitwise copy is an independent value equal to
-        // its `Clone`.
+        // no reference to the uninitialised fields. The allocation is fresh,
+        // so it overlaps neither source, each a live shared borrow (another
+        // key's allocation, when `duplicate` is the caller). Both fields are
+        // written in full, and `Secret` has no other bytes that need
+        // initialising, so the value is initialised before `assume_init`.
+        // The expanded key is copied bitwise: `Dk` is `PlainBytes`
+        // (`cryptoxide`'s decapsulation key, a byte array newtype; no drop
+        // glue and alignment 1, asserted above), for which a bitwise copy is
+        // an independent value equal to its `Clone`.
         unsafe {
             (&raw mut (*secret).seed).copy_from_nonoverlapping(seed, 1);
             (&raw mut (*secret).expanded).copy_from_nonoverlapping(expanded, 1);
@@ -485,8 +499,15 @@ macro_rules! mlkem_set {
         /// Holds the seed and the decapsulation key expanded from it, together
         /// in one heap allocation this key owns, and the public key. Moving
         /// the key moves pointers only. On drop the seed and the expanded key
-        /// are wiped before their allocation is freed. Not `Clone`, and its
-        /// `Debug` prints no key material.
+        /// are wiped before their allocation is freed. Its `Debug` prints no
+        /// key material.
+        ///
+        /// Not `Clone`, so that generic code never copies secret key
+        /// material unseen. A handshake consumes its static key, so to reuse
+        /// one long-lived key across handshakes, pass each handshake a
+        /// [`duplicate`](Self::duplicate): a copy of the seed and the
+        /// expanded key, where [`from_seed`](Self::from_seed) would expand
+        /// the seed and run the pairwise consistency test again.
         ///
         /// Decapsulation goes through
         /// [`KemProvider::decapsulate`](crate::provider::KemProvider::decapsulate).
@@ -530,6 +551,40 @@ macro_rules! mlkem_set {
             /// The public (encapsulation) key of this key pair.
             pub fn public_key(&self) -> &$public {
                 &self.public
+            }
+
+            /// A second key object for the same key pair, for a caller that
+            /// reuses one long-lived static key across handshakes: each
+            /// handshake consumes its static by value, so hand it a duplicate
+            /// and keep the original.
+            ///
+            /// The duplicate's secret gets a heap allocation of its own,
+            /// filled from this key's, and wipes it on its own drop; dropping
+            /// either key leaves the other usable. Nothing is recomputed:
+            /// the seed is not expanded again, the pairwise consistency test
+            /// is not run again, and nothing is drawn from any RNG. The
+            /// duplicate is exactly as checked as this key.
+            ///
+            /// It is the same key pair, not an independent one: it has the
+            /// same seed and decapsulates every ciphertext, rejected ones
+            /// included, to the same secret. Each duplicate is one more copy
+            /// of the secret in memory for as long as it lives.
+            ///
+            /// ```
+            #[doc = concat!("use hiss::curve::mlkem::", stringify!($private), ";")]
+            ///
+            #[doc = concat!("let server = ", stringify!($private), "::generate(rand::rng())?;")]
+            /// // Once per handshake: the handshake consumes the duplicate.
+            /// let for_this_handshake = server.duplicate();
+            /// assert_eq!(for_this_handshake.public_key(), server.public_key());
+            /// # Ok::<(), hiss::curve::mlkem::Error>(())
+            /// ```
+            #[must_use = "an unused duplicate is a needless copy of the secret key"]
+            pub fn duplicate(&self) -> Self {
+                Self {
+                    secret: Secret::boxed(&self.secret.seed, &self.secret.expanded),
+                    public: self.public.clone(),
+                }
             }
 
             /// Generate a static key from `rng` and check it with a pairwise
