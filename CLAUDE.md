@@ -170,8 +170,9 @@ its plan as a stop.
 emitted by whichever macro version it resolves, and hiss over a stale
 `hiss-macros` documents the new suite type as an uncompiled sketch.
 It also goes first whenever the code it generates calls a `#[doc(hidden)]`
-`hiss::noise::support` function that is new in the paired `hiss` (here
-`into_send_only`, `into_recv_only`, `recv_tail_kem`): the two crates' hidden
+`hiss::noise::support` function that is new in the paired `hiss` (for hiss
+0.5.0: `into_send_only`, `into_recv_only` and every KEM helper, from
+`new_handshake_kem` to `into_recv_only_kem`): the two crates' hidden
 interface moves together, and `cargo release`'s dependent-version upgrade is
 what pins hiss to the macro version that matches it.
 
@@ -204,9 +205,14 @@ against the `hiss` already on crates.io.
 1. Every gate above green on the release commit, `cargo bench` included.
    Dispatch the Interop workflow (not a gate; see above).
 2. `CHANGELOG.md`: retitle `[Unreleased]` as `## [x.y.z] - YYYY-MM-DD`, leave
-   a fresh empty `## [Unreleased]` above it, and commit. `cargo release`
-   refuses a dirty tree — dry run included — so nothing below runs before
-   this commit exists. If `x.y.z` falls outside `hiss-apple/Cargo.toml`'s
+   a fresh empty `## [Unreleased]` above it; on a 0.x minor, also move every
+   line that names the current minor to the new one — README.md's status line
+   and Quickstart `hiss = "0.y"`, src/lib.rs's crate-docs `hiss = "0.y"`,
+   and SECURITY.md's `0.y.x` (the banner, the supported-versions table and
+   the sentence under it, the closing footer); no gate reads any of them
+   (`scripts/downstream-build.sh` builds hiss by path); and commit.
+   `cargo release` refuses a dirty tree — dry run included — so nothing below
+   runs before this commit exists. If `x.y.z` falls outside `hiss-apple/Cargo.toml`'s
    `hiss` requirement, raise that requirement's upper bound in the same
    commit so it admits both versions (`">=0.5.0, <0.6"` → `">=0.5.0, <0.7"`
    for a hiss 0.6.0); otherwise `hiss-apple` stops resolving at hiss's
