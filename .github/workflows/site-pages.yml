@@ -26,6 +26,7 @@ on:
       - "site/**"
       - "src/**"
       - "hiss-macros/**"
+      - "tests/ui_pq/**"
       - ".github/workflows/site-pages.yml"
   workflow_dispatch:
 

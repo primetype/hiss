@@ -77,7 +77,7 @@ d.text(
 )
 d.text(
     (W / 2, 478),
-    "the handshake checked by the compiler",
+    "post-quantum noise handshakes · checked by the compiler",
     font=font(26),
     fill=SILVER_FAINT,
     anchor="mm",
@@ -85,7 +85,7 @@ d.text(
 
 # ---- footer row ----
 ff = font(22)
-d.text((100, 566), "unaudited · pre-1.0", font=ff, fill=WARN, anchor="lm")
+d.text((100, 566), "unaudited · pre-1.0 · no hybrid mode", font=ff, fill=WARN, anchor="lm")
 d.text((1100, 566), "primetype.co.uk/hiss", font=ff, fill=SILVER_FAINT, anchor="rm")
 
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "og.png")

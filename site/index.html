@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>hiss — encrypted channels, checked by the compiler</title>
+    <title>hiss — post-quantum Noise handshakes, checked by the compiler</title>
     <meta
       name="description"
-      content="hiss is a Rust Noise Protocol implementation: encrypted, authenticated channels between two peers you control, with classical and post-quantum (ML-KEM) handshakes checked by the compiler."
+      content="hiss is a Rust implementation of the Noise Protocol Framework with post-quantum handshakes: PQNoise, key agreement by ML-KEM (FIPS 203) instead of Diffie–Hellman, checked by the compiler. Encrypted, authenticated channels between two peers you control."
     />
-    <meta property="og:title" content="hiss — encrypted channels, checked by the compiler" />
+    <meta property="og:title" content="hiss — post-quantum Noise handshakes, checked by the compiler" />
     <meta
       property="og:description"
-      content="You decide who proves themselves — the handshake enforces it, the compiler checks it. A Rust Noise Protocol implementation."
+      content="Post-quantum Noise handshakes over ML-KEM, in Rust. You decide who proves themselves — the handshake enforces it, the compiler checks it."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://primetype.co.uk/hiss/" />
@@ -46,24 +46,36 @@
     <noscript>
       <div class="mx-auto max-w-2xl px-5 py-16">
         <p class="mb-4 text-[11.5px] uppercase tracking-[0.16em] text-silver-dim">
-          noise protocol framework · post-quantum handshakes · rust · sans-io · no async runtime
+          post-quantum noise handshakes · ML-KEM (FIPS 203) · rust · sans-io · no async runtime
         </p>
         <h1 class="text-3xl font-semibold leading-tight text-silver-bright">
           Encrypted, authenticated channels between two peers you control.
         </h1>
         <p class="mt-4 text-[15px] text-silver-dim">
-          You decide who proves themselves — the handshake enforces it, the
-          compiler checks it. This page's interactive parts need JavaScript
+          Post-quantum handshakes — PQNoise over ML-KEM — written as Noise
+          patterns. You decide who proves themselves — the handshake enforces
+          it, the compiler checks it. This page's interactive parts need JavaScript
           (it is a WASM app), but everything it says lives in the README too.
         </p>
-        <p class="mt-4 inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
-          unaudited · pre-1.0 — use at your own risk
+        <p class="mt-4 text-xs leading-5 text-silver-dim">
+          NIST, 3 December 2026: “organizations should aggressively accelerate
+          their planned transition to post quantum cryptography (PQC)”.
+          <a class="text-cyan" href="https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security">read the statement ↗</a>
+        </p>
+        <p class="mt-4 flex flex-wrap gap-2">
+          <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
+            unaudited · pre-1.0 — use at your own risk
+          </span>
+          <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
+            post-quantum: pure ML-KEM, no hybrid mode
+          </span>
         </p>
         <pre class="mt-6 overflow-x-auto rounded-sm border border-line-soft bg-panel p-4 text-xs leading-6 text-silver-dim"><code><span class="text-cyan">hiss::noise!</span> {
-    pub XX&lt;X25519, ChaChaPoly, Blake2b&gt; {
+    pub PqXX as "pqXX"&lt;MlKem768, ChaChaPoly, Blake2b&gt; {
         -&gt; e
-        &lt;- e, ee, s, es
-        -&gt; s, se
+        &lt;- ekem, s
+        -&gt; skem, s
+        &lt;- skem
     }
 }</code></pre>
         <p class="mt-6 text-[13px]">
@@ -75,6 +87,8 @@
           <a class="text-cyan" href="https://crates.io/crates/hiss">crates.io</a>
           ·
           <a class="text-cyan" href="https://github.com/primetype/hiss">github</a>
+          ·
+          <a class="text-cyan" href="https://github.com/primetype/hiss#pqnoise">PQNoise</a>
           ·
           <a class="text-cyan" href="https://github.com/primetype/hiss#how-this-is-tested">how this is tested</a>
         </p>
