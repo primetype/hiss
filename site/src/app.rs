@@ -87,7 +87,7 @@ fn Hero() -> impl IntoView {
     view! {
         <header class="text-center lg:flex-1 lg:text-left">
             <p class="mb-5 text-[clamp(11px,0.75vw,13px)] uppercase tracking-[0.16em] text-silver-dim">
-                "noise protocol framework · rust · sans-io · no async runtime"
+                "noise protocol framework · post-quantum handshakes · rust · sans-io · no async runtime"
             </p>
             <h1 class="mx-auto max-w-[20ch] text-[clamp(30px,3.4vw,58px)] font-semibold leading-[1.12] tracking-tight text-silver-bright [text-wrap:balance] lg:mx-0">
                 "Encrypted, authenticated channels between two peers you control."
@@ -491,9 +491,9 @@ fn Wizard(open: RwSignal<bool>, invite_btn: NodeRef<html::Button>) -> impl IntoV
                                 <p class="mt-4 text-xs text-silver-dim">
                                     "Suite: "
                                     <span class="text-silver">"X25519 · ChaChaPoly · Blake2b"</span>
-                                    " — the quickstart default. Keys living in an Apple Secure Enclave? Use "
-                                    <span class="text-silver">"P256"</span>
-                                    " — the only curve the enclave speaks."
+                                    " — the quickstart default. Need post-quantum key exchange? Its PQNoise counterpart is "
+                                    <span class="text-silver">{format!("pq{sel}")}</span>
+                                    ", over ML-KEM-768 or ML-KEM-1024."
                                 </p>
                                 <div class="mt-5 flex flex-wrap items-center gap-4 border-t border-line-soft pt-4 text-xs">
                                     <a
@@ -682,7 +682,11 @@ fn ProofStrip() -> impl IntoView {
             </a>
             <span class="text-silver-faint">"·"</span>
             <a class="text-silver-dim hover:text-cyan" href=TESTED>
-                "Wycheproof 484 + 355 + 66 ✓"
+                "Wycheproof vectors ✓"
+            </a>
+            <span class="text-silver-faint">"·"</span>
+            <a class="text-silver-dim hover:text-cyan" href=TESTED>
+                "PQNoise · clatter vectors ✓"
             </a>
             <span class="text-silver-faint">"·"</span>
             <a class="text-silver-dim hover:text-cyan" href=TESTED>
@@ -709,9 +713,11 @@ fn PageFooter() -> impl IntoView {
     view! {
         <footer class="mt-5 border-t border-line-soft pt-5 text-xs leading-6 text-silver-faint">
             <p class="mb-3">
-                "0.2 is unreleased — the 0.1.0 on crates.io predates the "
-                <span class="text-silver-dim">"noise!"</span>
-                " macro this page describes."
+                "0.5 on crates.io adds post-quantum handshakes: PQNoise over "
+                <span class="text-silver-dim">"ML-KEM-768"</span>
+                " and "
+                <span class="text-silver-dim">"ML-KEM-1024"</span>
+                "."
             </p>
             <div class="mb-3 flex flex-wrap gap-x-5 gap-y-1">
                 <a class="text-silver-dim hover:text-cyan" href="https://docs.rs/hiss">
