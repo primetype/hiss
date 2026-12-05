@@ -205,11 +205,11 @@ jobs:
           git ls-files | sort > "$RUNNER_TEMP/tracked"
           diff -u "$RUNNER_TEMP/tracked" "$RUNNER_TEMP/packaged"
           test -s LICENSE-MIT && test -s LICENSE-APACHE
-      # From the repository root, so both the manifest and the root deny.toml
-      # resolve. One word, `--config=…`: the action passes `command-arguments`
-      # to cargo-deny as a single argument.
+      # No `--config`: cargo-deny looks for deny.toml beside the manifest and
+      # then in each directory above it, which finds the repository's own.
+      # (Where the flag goes on the command line differs between cargo-deny
+      # versions, so naming the file would tie this step to one of them.)
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: hiss-apple/Cargo.toml
           command: check
-          command-arguments: --config=deny.toml
