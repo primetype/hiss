@@ -1949,6 +1949,134 @@ mod tests {
         assert_eq!(&pt[..pt_len], b"honest");
     }
 
+    /// What a datagram's sender — or a forger — controls (the counter, the
+    /// associated data, the ciphertext and its length) gives errors about
+    /// that datagram only, on a plain and on an epoch-ratcheting half: a
+    /// claimed counter of `u64::MAX` fails as `DecryptionFailed`, never as
+    /// `NonceOverflow`, whatever the record's bytes; an over-cap record is
+    /// `MessageTooLong`; a record longer than `output` allows is
+    /// `OutputBufferTooSmall`. None of them changes the half: afterwards the
+    /// genuine records still open, the epoch half still commits the next
+    /// epoch, and the previous epoch's straggler still opens.
+    #[test]
+    fn datagram_peer_chosen_inputs_fail_without_touching_the_half() {
+        for ratchet in [false, true] {
+            let split = |t: Transport<IKpsk1>| {
+                if ratchet {
+                    t.into_datagram_with_epoch(epoch(4))
+                } else {
+                    t.into_datagram()
+                }
+            };
+            let (mut send, _) = split(fixed_epoch_transport());
+            let (_, mut recv) = split(fixed_epoch_transport());
+
+            let mut ctbuf = [0u8; 64];
+            let mut sealed: Vec<Vec<u8>> = Vec::new();
+            for i in 0..6u64 {
+                let (c, n) = send
+                    .encrypt_next(b"hdr", format!("m{i}").as_bytes(), &mut ctbuf)
+                    .unwrap();
+                assert_eq!(c, i);
+                sealed.push(ctbuf[..n].to_vec());
+            }
+            let mut pt = [0u8; 64];
+
+            for record in [&[0xA5u8; 40][..], &sealed[0], &sealed[4]] {
+                let err = recv
+                    .decrypt_at(u64::MAX, b"hdr", record, &mut pt)
+                    .unwrap_err();
+                assert!(
+                    matches!(err, error::HandshakeError::DecryptionFailed),
+                    "ratchet={ratchet}: counter u64::MAX gave {err:?}"
+                );
+            }
+            let err = recv
+                .decrypt_at(0, b"hdr", &vec![0u8; 65536], &mut vec![0u8; 65536])
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                error::HandshakeError::MessageTooLong { len: 65536 }
+            ));
+            let err = recv
+                .decrypt_at(1, b"hdr", &sealed[1], &mut pt[..1])
+                .unwrap_err();
+            assert!(matches!(
+                err,
+                error::HandshakeError::OutputBufferTooSmall {
+                    needed: 2,
+                    actual: 1
+                }
+            ));
+
+            // Nothing moved: epoch 0 opens, epoch 1 commits, and the epoch-0
+            // straggler that was refused for its buffer opens under `prev` —
+            // also after the reserved counter is refused once more, on a half
+            // that by then holds a previous key.
+            for i in [0usize, 4, 5] {
+                let n = recv
+                    .decrypt_at(i as u64, b"hdr", &sealed[i], &mut pt)
+                    .unwrap();
+                assert_eq!(&pt[..n], format!("m{i}").as_bytes());
+            }
+            let err = recv
+                .decrypt_at(u64::MAX, b"hdr", &sealed[4], &mut pt)
+                .unwrap_err();
+            assert!(matches!(err, error::HandshakeError::DecryptionFailed));
+            let n = recv.decrypt_at(1, b"hdr", &sealed[1], &mut pt).unwrap();
+            assert_eq!(&pt[..n], b"m1");
+        }
+    }
+
+    /// The reserved counter is refused by the guard, not by the tag: a record
+    /// the AEAD itself accepts at nonce `u64::MAX`, under the very key the
+    /// half would open it with, still fails as `DecryptionFailed` and leaves
+    /// `output` untouched. On a plain half that key is the session key; on an
+    /// epoch-ratcheting half whose `epoch_size` puts `u64::MAX` one epoch
+    /// ahead it is the next epoch's key, and without the guard the record
+    /// would open and commit that epoch.
+    #[test]
+    fn datagram_reserved_counter_is_refused_even_when_the_tag_verifies() {
+        use super::cipher_state::rekey_key;
+
+        // `fixed_epoch_transport`'s key, and the key one `Rekey()` after it.
+        let base = ChaChaPoly::key(&[0x24u8; 32]);
+        let next = rekey_key::<ChaChaPoly>(&base).unwrap();
+        let seal = |key: &ChaChaPolyKey| {
+            let mut out = [0u8; 64];
+            let n = ChaChaPoly::encrypt(key, u64::MAX, b"hdr", b"reserved", &mut out).unwrap();
+            out[..n].to_vec()
+        };
+
+        let (_, plain) = fixed_epoch_transport().into_datagram();
+        let (_, whole) = fixed_epoch_transport().into_datagram_with_epoch(epoch(u64::MAX));
+        let (_, almost) = fixed_epoch_transport().into_datagram_with_epoch(epoch(u64::MAX - 1));
+        // A half that has already committed the epoch `u64::MAX` falls in:
+        // the record would open under its current key, with no candidate to
+        // derive first.
+        let (_, mut last) = fixed_epoch_transport().into_datagram_with_epoch(epoch(1 << 63));
+        let mut commit = [0u8; 64];
+        let n = ChaChaPoly::encrypt(&next, 1 << 63, b"hdr", b"commit", &mut commit).unwrap();
+        last.decrypt_at(1 << 63, b"hdr", &commit[..n], &mut [0u8; 64])
+            .expect("the last epoch commits");
+        for (name, mut recv, record) in [
+            ("plain", plain, seal(&base)),
+            ("epoch_size u64::MAX", whole, seal(&next)),
+            ("epoch_size u64::MAX - 1", almost, seal(&next)),
+            ("last epoch committed", last, seal(&next)),
+        ] {
+            let mut pt = [0xCCu8; 64];
+            let err = recv
+                .decrypt_at(u64::MAX, b"hdr", &record, &mut pt)
+                .expect_err(name);
+            assert!(
+                matches!(err, error::HandshakeError::DecryptionFailed),
+                "{name}: counter u64::MAX gave {err:?}"
+            );
+            assert_eq!(pt, [0xCCu8; 64], "{name}: output written");
+        }
+    }
+
     /// The send counter refuses to wrap: driven to `u64::MAX`, `encrypt_next`
     /// errors with `NonceOverflow` and writes nothing.
     #[test]
@@ -1967,6 +2095,10 @@ mod tests {
         let mut ct2 = [0xABu8; 64];
         let err = i_send.encrypt_next(&[], b"x", &mut ct2).unwrap_err();
         assert!(matches!(err, error::HandshakeError::NonceOverflow));
+        assert_eq!(
+            err.to_string(),
+            "nonce counter exhausted — start a new session"
+        );
         assert_eq!(ct2, [0xABu8; 64]);
     }
 

@@ -262,11 +262,16 @@ impl<Ci: Cipher> CipherState<Ci> {
     /// or not at all. Replay protection is therefore **not** provided here;
     /// it is the caller's duty (see
     /// [`DatagramRecv::decrypt_at`](super::datagram::DatagramRecv::decrypt_at)).
-    /// The [`MAX_MESSAGE_LEN`] cap and the `u64::MAX` nonce guard are
-    /// enforced exactly as in [`decrypt_with_ad`](Self::decrypt_with_ad):
-    /// no legitimately sealed message ever carries `u64::MAX`, since
+    /// The [`MAX_MESSAGE_LEN`] cap is enforced exactly as in
+    /// [`decrypt_with_ad`](Self::decrypt_with_ad). A `counter` of `u64::MAX`
+    /// is refused too, but as
+    /// [`DecryptionFailed`](HandshakeError::DecryptionFailed), not
+    /// [`NonceOverflow`](HandshakeError::NonceOverflow): no legitimately
+    /// sealed message ever carries it, since
     /// [`encrypt_next_with_ad`](Self::encrypt_next_with_ad) refuses that
-    /// counter. On any error nothing is learnt and no state changes.
+    /// counter, and here the counter is the datagram's — anyone can write it
+    /// — not this state's. On any error nothing is learnt and no state
+    /// changes.
     ///
     /// On a [`DecryptionFailed`](HandshakeError::DecryptionFailed) error
     /// `output` holds **unauthenticated** bytes that must not be read, per
@@ -293,7 +298,7 @@ impl<Ci: Cipher> CipherState<Ci> {
             }
             Some(ref key) => {
                 if counter == u64::MAX {
-                    return Err(HandshakeError::NonceOverflow);
+                    return Err(HandshakeError::DecryptionFailed);
                 }
                 Ci::decrypt(key, counter, ad, ciphertext, output)
             }

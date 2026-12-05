@@ -63,11 +63,10 @@ pub(super) trait Sec2Curve {
     fn affine_coordinates(p: &Self::PointAffine) -> (&Self::FieldElement, &Self::FieldElement);
     fn point_from_affine(p: Self::PointAffine) -> Self::Point;
     fn point_to_affine(p: &Self::Point) -> Option<Self::PointAffine>;
-    /// `scalar · G`: `Point::mul_base`, the entry point eccoxide documents as
-    /// constant-time.
+    /// `scalar · G`: `Point::mul_base`, eccoxide's fixed-base multiplication.
     fn mul_base(scalar: &Self::Scalar) -> Self::Point;
-    /// `scalar · point`: `&Scalar * &Point`, the entry point eccoxide
-    /// documents as constant-time (never `mul_vartime`).
+    /// `scalar · point`: `&Scalar * &Point`, eccoxide's default variable-base
+    /// multiplication (never `mul_vartime`, which is for public scalars).
     fn mul(scalar: &Self::Scalar, point: &Self::Point) -> Self::Point;
 }
 

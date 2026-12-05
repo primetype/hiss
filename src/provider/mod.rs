@@ -135,6 +135,16 @@ pub trait CryptoKeyProvider<C: Curve> {
     /// `SecKey` — a refcounted retain, not a copy of key material) may
     /// still derive `Clone` on its own concrete type; the software
     /// backends, which hold raw secret bytes, do not.
+    ///
+    /// `Send` is the only bound, so a backend may also make this a handle
+    /// that shares one key between handshakes, such as an `Arc`. Every
+    /// private key a handshake holds has this type, its ephemeral included,
+    /// so such a handle must also be able to own a key. A handshake drops
+    /// its handles when it completes or is itself dropped, and wipes
+    /// nothing: wiping belongs to the key behind the handle. A key that
+    /// wipes itself on drop, as the software keys do, is therefore wiped
+    /// when its last handle is dropped, which a handshake that has not
+    /// finished, on either side, postpones.
     type PrivateKey: Send;
 
     /// Extract the public key from a private key.

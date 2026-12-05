@@ -47,8 +47,19 @@ pub enum HandshakeError {
     #[error("missing remote ephemeral public key")]
     MissingRemoteEphemeral,
 
-    /// The nonce counter has overflowed (2^64 − 1 messages encrypted).
-    #[error("nonce overflow — session must be rekeyed")]
+    /// This side's own nonce counter reached `u64::MAX` (2^64 − 1), the
+    /// value Noise reserves for `Rekey()`: 2^64 − 1 records have gone through
+    /// that direction. It comes only from a send, or from an in-order receive
+    /// ([`Transport::receive`](super::Transport::receive),
+    /// [`TransportRecv::decrypt`](super::TransportRecv::decrypt)), where the
+    /// counter is this side's own and advances by one per record; nothing a
+    /// peer writes into a record produces it. The session has to be replaced
+    /// by a new handshake: `rekey` changes the key, not the counter.
+    ///
+    /// [`DatagramRecv::decrypt_at`](super::DatagramRecv::decrypt_at) never
+    /// returns it: a datagram claiming counter `u64::MAX` fails with
+    /// [`DecryptionFailed`](Self::DecryptionFailed).
+    #[error("nonce counter exhausted — start a new session")]
     NonceOverflow,
 
     /// A public key could not be deserialised from the wire.

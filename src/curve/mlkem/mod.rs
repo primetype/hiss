@@ -509,6 +509,16 @@ macro_rules! mlkem_set {
         /// expanded key, where [`from_seed`](Self::from_seed) would expand
         /// the seed and run the pairwise consistency test again.
         ///
+        /// To keep one copy for every handshake instead, give the handshakes
+        /// a provider of your own whose
+        /// [`PrivateKey`](crate::provider::CryptoKeyProvider::PrivateKey) is a
+        /// shared handle: for example an enum of `Arc<Self>`, for the static,
+        /// and `Self`, for an ephemeral, whose operations delegate to
+        /// [`EphemeralOnly`](crate::provider::EphemeralOnly) on the key behind
+        /// the handle. A handshake then drops only its handle, and the key is
+        /// wiped when the last handle is dropped, which an unfinished
+        /// handshake postpones.
+        ///
         /// Decapsulation goes through
         /// [`KemProvider::decapsulate`](crate::provider::KemProvider::decapsulate).
         pub struct $private {

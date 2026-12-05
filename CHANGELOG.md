@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+PQNoise handshakes over ML-KEM-768 and ML-KEM-1024, P-384 and P-521 as Noise
+DH curves, and stricter checks on custom patterns. Upgrading from 0.4.x: the
+six breaking changes are the first six entries under Changed — one-way
+patterns complete into `TransportSend` / `TransportRecv`, `Protocol::Curve` is
+bounded by `Curve`, `DatagramRecv::decrypt_at` reports a datagram claiming
+counter `u64::MAX` as `DecryptionFailed`, and `noise!` rejects custom patterns
+that break Noise §7.1, §7.3 rule 4 or §9.3, write the responder's pre-message
+first, or give a DH pattern a `pq` name. Nothing on the wire moves for any
+pattern hiss ships: the frozen vectors are unchanged. Requires `hiss-macros`
+0.4.0, which generates the new API (it calls `#[doc(hidden)]` support
+functions new in this release) and, like `hiss` since 0.4.3, declares
+`rust-version` 1.97.
+
 ### Added
 
 - **P-384 and P-521 as Noise DH curves: `hiss::noise::P384` and
@@ -184,8 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Protocol` impl with a fixed curve names (see the `Protocol` entry under
   Changed).
 
-- **Benchmarks for PQNoise handshakes**: pqN, pqIK and pqXX over ML-KEM-768
-  and ML-KEM-1024 in `benches/noise.rs`.
+- **Benchmarks** in `benches/noise.rs`: N, IK and XX handshakes over P-384
+  and P-521, and pqN, pqIK and pqXX over ML-KEM-768 and ML-KEM-1024.
 
 - **PQNoise wire bytes pinned against clatter 2.3.0.** A new known-answer
   test, `tests/pqnoise_kat.rs`, replays in both roles 40 frozen vectors that
@@ -217,25 +230,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **P-256's key-agreement code now runs on a shared, crate-private SEC 2
-  layer.** Private-key storage and its wipe, decoding and range check, key
-  generation by rejection sampling, public-key derivation, ECDH with identity
-  rejection, and SEC1 public-key parsing and encoding moved out of
-  `curve::p256` into a crate-private generic layer over `eccoxide`, which
-  `P256r1PrivateKey` and `P256r1PublicKey` delegate to. Nothing public
-  changes: the same items, signatures, trait impls, error variants and wire
-  bytes; `generate` draws the same RNG bytes and accepts the same
-  candidates, so the frozen Noise vectors are untouched. ECDSA signing and
-  verification and the Secure Enclave code are not part of the move.
-
-- **Two internal hygiene tightenings.** `public` and `dh` now decode the
-  private scalar into a single slot that is volatile-wiped when the operation
-  returns; before, that value and a moved copy of it were not wiped. Values
-  `eccoxide` creates internally are still not wiped. And `generate` samples
-  straight into the key's own storage, so when it gives up after its retry
-  budget the last rejected candidate is wiped with it rather than left in a
-  local.
-
 - **Breaking: `Protocol::Curve` is bounded by `Curve`, not `DhCurve`.** A
   protocol's curve is now any `Curve` of the pattern's family: `Noise<P, Cu,
   Ci, H>` implements `Protocol` only when the curve's family (`Dh` or `Kem`,
@@ -263,14 +257,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking, small: `noise!` rejects a DH pattern whose wire name starts
   with `pq`**, the prefix that marks a PQNoise pattern.
 
-- **`HandshakeError` gains `FreshnessViolation`, `UnrelatedClaim` and
-  `UnconfirmedPeer`** (additive: the enum is `#[non_exhaustive]`).
-
 - **Breaking: one-way patterns complete into one-way transports.** The
   sender of N, K, Kpsk0, X — and of any one-message `noise!` pattern —
   now gets a send-only `TransportSend` from its `write_message_1`, and the
-  recipient a receive-only `TransportRecv` from its `read_message_1`, instead
-  of a full `Transport` each. Noise §7.4 says the recipient of a one-way
+  recipient a receive-only `TransportRecv` from its `read_message_1` (for X,
+  also from the staged read's `complete()`), instead of a full `Transport`
+  each. Noise §7.4 says the recipient of a one-way
   pattern must not send; before, it could, and a reply was encrypted under
   keys the sender alone chose, so a replayed message 1 made the recipient
   reuse key and nonce. Migration: the sender calls `encrypt` instead of
@@ -299,7 +291,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   message out of turn (§7.1: "The first actual handshake message is sent from
   the initiator to the responder. The next message is sent from the
   responder, the next from the initiator, and so on in alternating
-  fashion."), as a PQNoise pattern already was; before, it compiled. The
+  fashion."), as a PQNoise pattern is; before, it compiled. The
   one-way transports above, and the generated `# Usage` walkthroughs, take
   the initiator to be the party that sends first. A DH pattern is also
   rejected, at the token where it happens, if a party would encrypt after a
@@ -331,6 +323,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pattern hiss ships is written that way.
   Migration: swap the two lines. The handshake hash changes with them, so
   both ends of such a pattern must move together.
+
+- **Breaking, small: `DatagramRecv::decrypt_at` reports a datagram claiming
+  counter `u64::MAX` as `DecryptionFailed`, not `NonceOverflow`.** On the
+  receive side the counter is the datagram's: its sender, or anyone forging
+  one, writes it. Reported as `NonceOverflow`, whose message said the
+  session had to be rekeyed, it invited a consumer to treat a forged header
+  as local nonce exhaustion and tear the session down. `NonceOverflow` now
+  comes only from this side's own counter (a send, or an in-order receive),
+  and its message reads "nonce counter exhausted — start a new session":
+  `rekey` changes the key, not the counter. Both datagram halves, plain and
+  epoch-ratcheting. The record is still refused before any key is used.
+  Migration: code that matched `NonceOverflow` from `decrypt_at` drops that
+  arm; the datagram arrives as `DecryptionFailed`, to be dropped like any
+  other that does not open.
+
+- **`HandshakeError` gains `FreshnessViolation`, `UnrelatedClaim` and
+  `UnconfirmedPeer`** (additive: the enum is `#[non_exhaustive]`).
 
 - **Generated payload docs say when a payload's encryption is public.** In a
   pattern with a `psk`, every `e` keys the cipher, so a payload after the
@@ -376,6 +385,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   — up to 144 bytes with a 16-byte-tag cipher, as both built-in ones are —
   now compiles in a pattern that receives a static key. Before, the bound on
   that sum was 128.
+
+- **P-256's key-agreement code now runs on a shared, crate-private SEC 2
+  layer.** Private-key storage and its wipe, decoding and range check, key
+  generation by rejection sampling, public-key derivation, ECDH with identity
+  rejection, and SEC1 public-key parsing and encoding moved out of
+  `curve::p256` into a crate-private generic layer over `eccoxide`, which
+  `P256r1PrivateKey` and `P256r1PublicKey` delegate to. Nothing public
+  changes: the same items, signatures, trait impls, error variants and wire
+  bytes; `generate` draws the same RNG bytes and accepts the same
+  candidates, so the frozen Noise vectors are untouched. ECDSA signing and
+  verification and the Secure Enclave code are not part of the move.
+
+- **Two internal hygiene tightenings.** `public` and `dh` now decode the
+  private scalar into a single slot that is volatile-wiped when the operation
+  returns; before, that value and a moved copy of it were not wiped. Values
+  `eccoxide` creates internally are still not wiped. And `generate` samples
+  straight into the key's own storage, so when it gives up after its retry
+  budget the last rejected candidate is wiped with it rather than left in a
+  local.
+
+- **The `hiss-macros` package carries its licence texts.** `LICENSE-MIT` and
+  `LICENSE-APACHE` are now part of the published crate, as they are of
+  `hiss`.
+
+### Documentation
+
+- **`decrypt_at` lists its errors, and says none of them is about the
+  session.** Every input but the output buffer comes off the wire, so a
+  datagram that fails is dropped and the receive half carries on; the
+  `DatagramRecv` and `PendingTransport::into_unverified` docs say the same.
+
+- **What `MAX_EPOCH_JUMP` costs in lost records.** Its docs said a peer that
+  far ahead means at least one whole epoch went unheard. It is at least
+  `MAX_EPOCH_JUMP` whole epochs with nothing opened — from
+  `MAX_EPOCH_JUMP × epoch_size` consecutive lost records, and
+  `(MAX_EPOCH_JUMP + 1) × epoch_size` before the first record opens — after
+  which nothing that direction sends later opens, short of a delayed record
+  from one of the skipped epochs. `into_datagram_with_epoch` now says that
+  `epoch_size` sets this loss tolerance.
+
+- **`Claimed` is a label, not a single-use token.** Its docs now say that it
+  is `Clone` and `Copy` when its value is, that a copy is vouched for only by
+  the transport that vouches for the original, and that a refused `vouch`
+  leaves `into_unverified` on a kept copy available; `Transport::vouch` says
+  the same. They also name the one place a peer's static leaves the wrapper
+  without a call on `Claimed`: `remote_static()` after
+  `PendingTransport::into_unverified`.
+
+- **Sharing one static key between handshakes.**
+  `CryptoKeyProvider::PrivateKey` and the ML-KEM private-key types now say
+  that a provider's key type may be a handle onto a shared key, such as an
+  `Arc`, what such a handle must be able to do, and that the key behind it
+  is wiped when its last handle is dropped.
 
 ## [0.4.3] - 2026-12-04
 

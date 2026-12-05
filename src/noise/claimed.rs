@@ -18,6 +18,13 @@
 //!   [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
 //!   path, and is willing to say so at the call site.
 //!
+//! The peer's static key has one more way out, which is not on `Claimed`:
+//! [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
+//! returns a [`Transport`](super::Transport) whose
+//! [`remote_static`](super::Transport::remote_static) is that key without
+//! the wrapper, and still unproven. There the unchecked step is the
+//! `into_unverified()` call, not the read that follows it.
+//!
 //! Which values are claimed, pattern by pattern, is listed in
 //! `docs/pqnoise.md`.
 
@@ -84,6 +91,16 @@ impl HandshakeId {
 /// how an application on the
 /// [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
 /// path releases a claim, once it has seen a record from the peer open.
+///
+/// A claim is a label on a value, not a single-use token. `Claimed<T>` is
+/// `Clone` when `T` is and `Copy` when `T` is, and a copy carries the mark
+/// of the same handshake: the transport that vouches for the original
+/// vouches for the copy, and no other transport does. A copy therefore
+/// opens no way out that the unchecked read does not already offer. Nor
+/// does a `vouch` that refuses take that read away: `into_unverified` on a
+/// copy the caller kept still compiles, and is as unchecked as it was
+/// before the call. What marks an unchecked use is its name at the call
+/// site, not how many times the claim can be used.
 ///
 /// ```
 /// # use hiss::noise::Claimed;

@@ -133,8 +133,11 @@ impl<Proto: Protocol> Transport<Proto> {
     /// [`HandshakeError::UnrelatedClaim`] if `claimed` came from a different
     /// handshake, or this transport cannot vouch for anything: a classical
     /// (DH) handshake's transport (no `Claimed` value comes from one), or
-    /// one taken with [`PendingTransport::into_unverified`]. The value is
-    /// dropped.
+    /// one taken with [`PendingTransport::into_unverified`]. The claim
+    /// passed in is consumed and its value dropped. A refusal says nothing
+    /// about the value, and does not undo a copy: [`Claimed`] is `Copy`
+    /// when its value is, and a copy the caller kept can still be read
+    /// with [`Claimed::into_unverified`], unchecked as before.
     pub fn vouch<T>(&self, claimed: Claimed<T>) -> Result<T, HandshakeError> {
         let (value, handshake) = claimed.into_parts();
         if self.handshake != HandshakeId::NONE && handshake == self.handshake {
@@ -641,8 +644,9 @@ impl<Proto: Protocol> PendingTransport<Proto> {
     /// * **A record that fails to open proves nothing**, about the peer or
     ///   against it: anyone can send one. In datagram mode
     ///   [`DatagramRecv::decrypt_at`](super::DatagramRecv::decrypt_at) leaves
-    ///   the receive half usable after a failure, so a forgery need not end
-    ///   the session; keep waiting for a record that opens, within a
+    ///   the receive half usable after any error it returns, and none of
+    ///   them is about the session, so a forgery need not end it; drop the
+    ///   record and keep waiting for one that opens, within a
     ///   liveness bound of your own. A genuine record more than
     ///   [`MAX_EPOCH_JUMP`](super::datagram::MAX_EPOCH_JUMP) epochs ahead of
     ///   the receive half does not open either: that is a liveness matter,

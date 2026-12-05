@@ -45,8 +45,10 @@
 //! counter, exactly as the two Noise `CipherState`s rekey independently.
 //!
 //! Both halves inherit the stream pair's key hygiene: the underlying key
-//! material is zeroised on drop, and the message-length cap and
-//! nonce-exhaustion guard carry over unchanged.
+//! material is zeroised on drop, and the message-length cap and the send
+//! side's nonce-exhaustion guard carry over unchanged. The receive half
+//! refuses the reserved counter `u64::MAX` too, but as a datagram that does
+//! not open: there the counter is the datagram's, not this side's.
 
 use super::Protocol;
 use super::cipher::Cipher;
@@ -66,10 +68,18 @@ use std::num::NonZeroU64;
 /// the cap, a forged counter near `2^64` would ask the receiver to chain
 /// `Rekey()` an astronomical number of times — a CPU denial of service.
 ///
-/// A *legitimate* peer more than `MAX_EPOCH_JUMP` epochs ahead means at
-/// least one whole epoch elapsed during which we heard nothing at all; that
-/// is a dead session, and the upper layer's liveness handling — not a key
-/// chase on the receive path — is what deals with it.
+/// The committed epoch advances only when a datagram opens. So a
+/// *legitimate* peer more than `MAX_EPOCH_JUMP` epochs ahead means that
+/// nothing it sealed in the `MAX_EPOCH_JUMP` epochs in between opened here:
+/// at least `MAX_EPOCH_JUMP × epoch_size` consecutive records lost, and up to
+/// `epoch_size − 1` more depending on where in its epoch the last record that
+/// opened sat — and, before any record has opened, the first
+/// `(MAX_EPOCH_JUMP + 1) × epoch_size`. Nothing the peer sends afterwards
+/// opens either, since its counter only grows, unless a delayed record from
+/// one of those skipped epochs still arrives. The refusal is reported as
+/// [`DecryptionFailed`](HandshakeError::DecryptionFailed), like a forgery.
+/// That direction of the session is dead, and the upper layer's liveness
+/// handling — not a key chase on the receive path — is what deals with it.
 pub const MAX_EPOCH_JUMP: u64 = 2;
 
 impl<Proto: Protocol> Transport<Proto> {
@@ -122,6 +132,14 @@ impl<Proto: Protocol> Transport<Proto> {
     /// to the handshake key. Both peers must pass the **same** `epoch_size`,
     /// or they will disagree on which key opens which packet. Each direction
     /// ratchets independently on its own counter.
+    ///
+    /// `epoch_size` also sets how much loss a direction survives: once the
+    /// sender is more than [`MAX_EPOCH_JUMP`] epochs past the last epoch that
+    /// opened at the receiver — as few as `MAX_EPOCH_JUMP × epoch_size`
+    /// consecutive lost records — nothing it sends from then on opens, unless
+    /// a delayed record from one of the skipped epochs still arrives. Choose
+    /// it so that `MAX_EPOCH_JUMP × epoch_size` is well above the longest run
+    /// of loss the session should outlive.
     ///
     /// The send half advances its key eagerly as its monotonic counter
     /// crosses each boundary; the receive half keeps the current and the
@@ -275,6 +293,12 @@ impl<Proto: Protocol> DatagramSend<Proto> {
 /// [`into_datagram_with_epoch`](Transport::into_datagram_with_epoch)) keeps
 /// the current and the immediately-preceding epoch keys and advances them
 /// under the strict discipline documented on [`decrypt_at`](Self::decrypt_at).
+///
+/// Unlike the in-order [`Transport::receive`], a failure here is not
+/// terminal. The counter, the associated data and the ciphertext all come
+/// off the wire, so a datagram that fails to open says nothing about the
+/// session: drop it, and the half opens the next one as before (see the
+/// errors listed on [`decrypt_at`](Self::decrypt_at)).
 pub struct DatagramRecv<Proto: Protocol> {
     keys: RecvKeys<Proto::Cipher>,
     session_id: SessionId,
@@ -342,8 +366,10 @@ impl<Ci: Cipher> RecvRatchet<Ci> {
                 len: ciphertext.len(),
             });
         }
+        // The counter is the datagram's, not ours: a record claiming it fails
+        // to open like any other, rather than reporting local exhaustion.
         if counter == u64::MAX {
-            return Err(HandshakeError::NonceOverflow);
+            return Err(HandshakeError::DecryptionFailed);
         }
 
         let msg_epoch = counter / self.epoch_size;
@@ -452,11 +478,34 @@ impl<Proto: Protocol> DatagramRecv<Proto> {
     /// epoch fails with the ordinary decrypt error, its key having been
     /// ratcheted away.
     ///
-    /// On a [`DecryptionFailed`](HandshakeError::DecryptionFailed) error —
-    /// from a tampered ciphertext, the wrong `ad`, the wrong `counter`, or a
-    /// refused epoch — `output` holds **unauthenticated** bytes that must not
-    /// be read, per the AEAD output contract, and the committed keys are
-    /// unchanged.
+    /// # Errors
+    ///
+    /// Everything this method is given except `output` can come off the wire:
+    /// the sender — or anyone forging a datagram — chooses the `counter`,
+    /// the `ad`, the `ciphertext` and its length. So every error is about
+    /// **this datagram**, none of them is evidence about the local session,
+    /// and none of them changes the receive half: drop the datagram and
+    /// carry on.
+    ///
+    /// - [`DecryptionFailed`](HandshakeError::DecryptionFailed) — the datagram
+    ///   does not open: a tampered or truncated ciphertext, one shorter than
+    ///   a tag, the wrong `ad`, the wrong `counter`, the counter `u64::MAX`
+    ///   (reserved for `Rekey()`, never sealed under), or, on an
+    ///   epoch-ratcheting half, a refused epoch. On this error `output` holds
+    ///   **unauthenticated** bytes that must not be read, per the AEAD output
+    ///   contract. A refused epoch is about the datagram too, but a run of
+    ///   them can mean the direction itself has stopped opening: see
+    ///   [`MAX_EPOCH_JUMP`] for when that happens.
+    /// - [`MessageTooLong`](HandshakeError::MessageTooLong) — `ciphertext` is
+    ///   longer than the Noise maximum of 65535 bytes.
+    /// - [`OutputBufferTooSmall`](HandshakeError::OutputBufferTooSmall) —
+    ///   `output` is shorter than `ciphertext.len() - OVERHEAD`. The one error
+    ///   that also depends on the caller: size `output` for the largest record
+    ///   your protocol accepts, and a longer datagram is then simply not one
+    ///   of yours.
+    ///
+    /// None of these is [`NonceOverflow`](HandshakeError::NonceOverflow): no
+    /// counter of this session is involved in opening a datagram.
     pub fn decrypt_at(
         &mut self,
         counter: u64,
