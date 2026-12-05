@@ -209,10 +209,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hiss-vs-clatter PQNoise handshake bench (`benches/pq_comparison.rs`);
   hiss's own tests do not link clatter.
 
-- Repository: add `hiss-apple/`, an unpublished Apple-platform companion
-  crate whose first content is Secure Enclave custody of static ML-KEM keys,
-  excluded from the workspace and from the hiss package. The `hiss` crate
-  itself is unchanged.
+- Repository: add `hiss-apple/`, an Apple-platform companion crate which
+  holds Secure Enclave custody of static ML-KEM keys, excluded from the
+  workspace and from the hiss package. It is a separate crate from `hiss`,
+  with its own version numbers and its own changelog
+  (`hiss-apple/CHANGELOG.md`). The `hiss` crate itself is unchanged.
 
 ### Changed
 

@@ -34,13 +34,14 @@ If you cannot use GitHub advisories, contact the maintainer listed in
 
 ### Supported versions
 
-| Version | Supported |
-|---------|-----------|
+| `hiss` version | Supported |
+|----------------|-----------|
 | `0.4.x` (latest) | ✅ |
 | anything older   | ❌ |
 
-Being pre-1.0, only the most recent `0.4.x` release receives fixes; there are no
-backports.
+Being pre-1.0, only the most recent `0.4.x` release of `hiss` receives fixes;
+there are no backports. The Apple-platform companion crate `hiss-apple` is
+versioned separately: only its latest release receives fixes.
 
 ## Scope
 
@@ -56,10 +57,11 @@ Noise matrix. The security claims below apply only to this surface:
 | Hash | **BLAKE2b-512**, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four (§12.5 SHA256, §12.6 SHA512, §12.7 BLAKE2s, §12.8 BLAKE2b) |
 | Backends | **Software** (default, all platforms incl. WASM) and **Apple Secure Enclave** (macOS/iOS, opt-in) |
 
-The unpublished Apple-platform companion crate `hiss-apple/` (today: Secure
-Enclave custody of static ML-KEM keys) is not part of the `hiss` package and is
-not in the table above; reports about it are welcome and are assessed against
-the claims [PQNoise handshakes](#pqnoise-handshakes) makes about it.
+The Apple-platform companion crate `hiss-apple/` (Secure Enclave custody of
+static ML-KEM keys), a separate crate with its own version numbers, is not
+part of the `hiss` package and is not in the table above; reports about it are
+welcome and are assessed against the claims
+[PQNoise handshakes](#pqnoise-handshakes) makes about it.
 
 > **The DH curves do not carry the same assurance surface.** All five DH
 > curves (`P-256`, `P-384`, `P-521`, `25519`, `448`) are fully shipped Noise
@@ -462,9 +464,10 @@ Notes:
   Classical `IK` keeps both authentications in that case; pqIK does not.
 
 **Static-key custody on Apple platforms (companion crate `hiss-apple/`,
-unpublished).** On macOS and iOS 26 or later, `hiss-apple/` can hold a PQNoise
-party's static ML-KEM key in the Secure Enclave. Ephemeral keys and
-encapsulation stay in software, and the wire format is unchanged.
+separate from the `hiss` package).** On macOS and iOS 26 or later,
+`hiss-apple/` can hold a PQNoise party's static ML-KEM key in the Secure
+Enclave. Ephemeral keys and encapsulation stay in software, and the wire format
+is unchanged.
 
 - Decapsulation with the static key runs inside the Secure Enclave, and the key
   cannot be exported.
@@ -484,9 +487,9 @@ encapsulation stay in software, and the wire format is unchanged.
   and each key records which custody it has.
 - **No Secure Enclave path of `hiss-apple/` is exercised in CI.** GitHub macOS
   runners are not expected to expose a Secure Enclave, so the crate's enclave
-  tests skip there. They are run on a Mac with a Secure Enclave before
-  a release that changes the KEM provider interface, the ML-KEM types or the
-  PQNoise engine.
+  tests skip there. They are run on a Mac with a Secure Enclave before every
+  release of `hiss-apple`, and before a release of `hiss` that changes the KEM
+  provider interface, the ML-KEM types or the PQNoise engine.
 
 ## Side-channel posture (per backend)
 

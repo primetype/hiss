@@ -347,10 +347,11 @@ let server_static = MlKem768PrivateKey::generate(rand::rng())?; // once, at star
 let hs = PqIK::responder(EphemeralOnly::new(rand::rng()), &[], server_static.duplicate())?;
 ```
 
-On macOS and iOS 26 or later, the unpublished Apple-platform companion crate
-[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple) in this repository
-keeps a party's **static** ML-KEM key in the Secure Enclave through CryptoKit:
-decapsulation with that key runs inside the Secure Enclave and the key cannot be exported.
+On macOS and iOS 26 or later,
+[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple), an Apple-platform
+companion crate in this repository, separate from `hiss` and versioned on its own, keeps
+a party's **static** ML-KEM key in the Secure Enclave through CryptoKit: decapsulation
+with that key runs inside the Secure Enclave and the key cannot be exported.
 Ephemeral keys and encapsulation stay in software. Where the device has no Secure Enclave
 available, it falls back to hiss's software ML-KEM, and each key reports which custody it
 has.

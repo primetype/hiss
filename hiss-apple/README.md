@@ -1,11 +1,15 @@
 # hiss-apple
 
-Apple-platform key custody for [`hiss`](https://github.com/primetype/hiss).
-Today: Secure Enclave custody of static ML-KEM keys on macOS and iOS, with a
-software fallback. ML-KEM is the only thing it holds so far; its API is the
-`hiss_apple::mlkem` module.
+Apple-platform key custody for [`hiss`](https://github.com/primetype/hiss):
+Secure Enclave custody of static ML-KEM keys on macOS and iOS, with a
+software fallback. Its API is the `hiss_apple::mlkem` module.
 
-Unpublished, out-of-workspace, and depends on `hiss` by path.
+A companion crate in the hiss repository, separate from `hiss` and versioned
+on its own; its changes are in
+[CHANGELOG.md](https://github.com/primetype/hiss/blob/main/hiss-apple/CHANGELOG.md).
+Its types implement `hiss`'s traits, so a project that uses it depends on both
+crates, with a `hiss` version that this crate's own `hiss` requirement accepts:
+the two must resolve to the same `hiss`.
 
 ## What it is
 
@@ -210,8 +214,9 @@ diagnostics.
 - A `[target.<triple>.hiss_apple_shim]` override, `DOCS_RS`, Mac Catalyst
   or arm64e builds software-only. The build prints a warning for the last
   three, but Cargo shows build warnings only for path and workspace
-  dependencies: a project that depends on this crate by git sees none, and a
-  build-script override prints none at all. Check `custody()` at run time.
+  dependencies: a project that depends on this crate from a registry or by
+  git sees none, and a build-script override prints none at all. Check
+  `custody()` at run time.
 
 ## Testing
 

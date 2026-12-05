@@ -17,11 +17,12 @@
 #   - site/: own workspace with a committed lockfile, excluded from the
 #     published crate; it rebuilds only when its own workflow triggers fire
 #     and can trail the root at no cost.
-#   - hiss-apple/: unpublished, lockfile untracked, resolves fresh on every
-#     run of its own workflow (apple.yml); there is nothing for a bot to bump.
-#     Its dependency requirements mirror hiss's own: when a root PR widens
-#     one of those ranges, widen the matching line in hiss-apple/Cargo.toml
-#     by hand.
+#   - hiss-apple/: versioned on its own, lockfile untracked, resolves fresh
+#     on every run of its own workflow (apple.yml); there is nothing for a bot
+#     to bump. Its dependency requirements mirror hiss's own: when a root PR
+#     widens one of those ranges, widen the matching line in
+#     hiss-apple/Cargo.toml by hand. Its `hiss` requirement moves with the
+#     release procedure (CLAUDE.md, "Releasing"), not with a bot.
 
 version: 2
 updates:

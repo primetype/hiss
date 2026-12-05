@@ -135,6 +135,7 @@ mod error;
 mod ffi;
 mod key;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg_attr(docsrs, doc(cfg(any(target_os = "macos", target_os = "ios"))))]
 pub mod keychain;
 mod policy;
 mod provider;

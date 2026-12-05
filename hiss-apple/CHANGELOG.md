@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to `hiss-apple` are documented here. It is versioned
+separately from `hiss`, whose changes are in the repository's
+[CHANGELOG.md](https://github.com/primetype/hiss/blob/main/CHANGELOG.md).
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- The `mlkem` module: Secure Enclave custody of static ML-KEM keys on macOS
+  and iOS 26 or later, with a software fallback. `SecureEnclaveKem` is a hiss
+  `KemProvider` for ML-KEM-768 and ML-KEM-1024; `AppleMlKem768PrivateKey` and
+  `AppleMlKem1024PrivateKey` report their `Custody`; a `Policy`
+  (`PreferEnclave`, `RequireEnclave`, `SoftwareOnly`) decides when key
+  generation falls back to software. Keys convert to and from a `StoredKey`
+  record, which carries a `fingerprint()` to pin at enrolment;
+  `keychain::KeychainSlot` (macOS and iOS) keeps records in the Data
+  Protection Keychain. `enclave_status()` and
+  `enclave_decapsulation_failures()` are diagnostics. Non-Apple targets build
+  the same API, minus the keychain helper, with software custody only.

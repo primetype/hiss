@@ -1,25 +1,28 @@
 name: Apple
 
-# Builds and tests `hiss-apple/`, the unpublished, out-of-workspace
-# Apple-platform companion crate, whose first content is Secure Enclave
-# custody of static ML-KEM keys (see hiss-apple/README.md). It compiles a
-# Swift shim over CryptoKit in its own build.rs, so it needs a macOS runner
-# with Xcode 26 or later; a Linux job covers its software-only build.
+# Builds and tests `hiss-apple/`, the out-of-workspace Apple-platform
+# companion crate that holds Secure Enclave custody of static ML-KEM keys (see
+# hiss-apple/README.md), versioned separately from hiss. It compiles a Swift
+# shim over CryptoKit in its own build.rs, so it needs a macOS runner with
+# Xcode 26 or later; a Linux job covers its software-only build.
 #
 # A workflow of its own, like `Interop` and `Downstream`: it has a
 # `schedule:` trigger, and `Check` is the trigger for `Test` and `Coverage`
 # (both `workflow_run: workflows: ["Check"]`). A separate name is not matched
 # by those filters.
 #
-# **Not a release gate.** CLAUDE.md's gate table does not list it.
+# **Not a hiss release gate.** CLAUDE.md's gate table, which is hiss's, does
+# not list it; a release of hiss-apple itself needs it green on the release
+# commit (CLAUDE.md, "Releasing").
 #
 # A GitHub macOS runner is a virtual machine and is not expected to expose a
 # Secure Enclave, so the enclave tests skip there and the software path runs
 # instead (`HISS_APPLE_REQUIRE_ENCLAVE` is deliberately unset). A skipped test
 # still reports as passed; the `test` step runs with `--nocapture` so that each
 # one's SKIPPED line shows in the log. The `status` step shows what the runner
-# reported. The enclave tests are run on a Mac with a Secure Enclave before a
-# release that touches `KemProvider`, the ML-KEM types or the PQNoise engine.
+# reported. The enclave tests are run on a Mac with a Secure Enclave before
+# every hiss-apple release, and before a hiss release that touches
+# `KemProvider`, the ML-KEM types or the PQNoise engine.
 
 on:
   push:
@@ -105,8 +108,13 @@ jobs:
         run: cargo clean --doc && cargo doc --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # What docs.rs builds (`[package.metadata.docs.rs]` in Cargo.toml): its
+      # default target is this runner's, and iOS is one of its targets.
       - name: doc (DOCS_RS, software-only)
-        run: cargo clean --doc && cargo doc --no-deps
+        run: |
+          cargo clean --doc
+          cargo doc --no-deps
+          cargo doc --no-deps --target aarch64-apple-ios
         env:
           DOCS_RS: "1"
           RUSTDOCFLAGS: -D warnings
@@ -181,6 +189,21 @@ jobs:
       - name: test (software path)
         working-directory: hiss-apple
         run: cargo test
+      # The `include` allowlist in Cargo.toml decides what is published: every
+      # file git tracks in the crate must be in the package (build.rs compiles
+      # swift/; the tests and examples ship on purpose), with nothing else
+      # beyond what cargo generates, and the LICENSE symlinks must resolve.
+      # `--list` does not check the `hiss` requirement, so this runs at every
+      # commit, before the first release as well.
+      - name: package contents
+        working-directory: hiss-apple
+        run: |
+          cargo package --list --allow-dirty \
+            | grep -vxF -e Cargo.toml.orig -e Cargo.lock -e .cargo_vcs_info.json \
+            | sort > "$RUNNER_TEMP/packaged"
+          git ls-files | sort > "$RUNNER_TEMP/tracked"
+          diff -u "$RUNNER_TEMP/tracked" "$RUNNER_TEMP/packaged"
+          test -s LICENSE-MIT && test -s LICENSE-APACHE
       # From the repository root, so both the manifest and the root deny.toml
       # resolve.
       - uses: EmbarkStudios/cargo-deny-action@v2

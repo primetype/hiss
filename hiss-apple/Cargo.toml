@@ -1,18 +1,58 @@
 [package]
 name = "hiss-apple"
+# Set by `cargo release` (CLAUDE.md, "Releasing"): the last released version,
+# as in hiss, or 0.0.0 before the first release.
 version = "0.0.0"
 edition = "2024"
 # Lockstep with hiss's rust-version, its `msrv` job, and the `+1.97` step in apple.yml.
 rust-version = "1.97"
-publish = false
+authors = ["Nicolas Di Prima <nicolas@primetype.co.uk>"]
 license = "MIT OR Apache-2.0"
-description = "Apple-platform key custody for hiss. Today: Secure Enclave custody of static ML-KEM keys on macOS and iOS, with a software fallback."
+description = "Secure Enclave custody of static ML-KEM keys for hiss on macOS and iOS, with a software fallback."
+readme = "README.md"
+repository = "https://github.com/primetype/hiss"
+homepage = "https://primetype.co.uk/hiss/"
+documentation = "https://docs.rs/hiss-apple"
+keywords = ["noise", "secure-enclave", "ml-kem", "post-quantum", "cryptokit"]
+categories = ["cryptography", "os::macos-apis"]
+# Versioned separately from hiss (CLAUDE.md, "Releasing"). Until the commit
+# that prepares its first release, two guards keep it off crates.io: this line,
+# which `cargo publish` refuses, and the `hiss` dependency below, which has a
+# path and no version requirement, which `cargo package` refuses.
+publish = false
+# An allowlist, because the build script compiles a non-Rust source tree: what
+# ships is exactly the crate, its Swift shim, and the tests and examples (the
+# C caller in ci/ included) that its own checks run, so they can be run from
+# the published bytes. LICENSE-MIT and LICENSE-APACHE are symlinks to the
+# repository's own; `cargo package` stores their contents.
+include = [
+    "/build.rs", "/src/", "/swift/", "/tests/", "/examples/", "/ci/",
+    "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE",
+]
 build = "build.rs"
 # Two copies of the shim's C symbols in one link would collide; `links` turns
 # that into a resolver error instead of a duplicate-symbol link failure.
 links = "hiss_apple_shim"
 
+# docs.rs builds on Linux and sets DOCS_RS, so build.rs builds software-only
+# and never looks for swiftc, whatever the target. The API is the same on every
+# target except `mlkem::keychain`, which exists only on macOS and iOS: the
+# default page is an Apple target so that it documents the whole crate, iOS is
+# built so it can be selected, and Linux shows the software-only build without
+# the keychain helper. `--cfg docsrs` turns on the "Available on" badge.
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+default-target = "aarch64-apple-darwin"
+targets = ["aarch64-apple-ios", "x86_64-unknown-linux-gnu"]
+
 [dependencies]
+# By path and with no version requirement: see `publish` above. The commit
+# that prepares the first release adds a requirement next to the path, whose
+# lower bound is the newest hiss on crates.io at the time of that release, the
+# one its packaged build is verified against (CLAUDE.md, "Releasing"); the
+# published manifest keeps the requirement and drops the path. Cargo checks
+# the path's version against it, so it must always admit the version in
+# ../Cargo.toml.
 hiss = { path = "..", default-features = false }
 thiserror = "2"          # same requirement as hiss; already in its graph
 

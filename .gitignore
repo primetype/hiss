@@ -5,12 +5,13 @@ target/
 # hiss's own lockfile stays untracked: the Downstream gate exists to prove the
 # published requirement ranges resolve fresh, the way a consumer resolves them.
 Cargo.lock
-# The out-of-workspace crates are the opposite case — unpublished, no consumers
-# to resolve them, and `hiss-interop`'s comparison benchmark is only comparable
-# across time if snow's version holds still; the scheduled Interop run does
-# `cargo update` first so the pin never hides an upstream release.
+# hiss-interop/ and site/, unpublished and out-of-workspace, are the opposite
+# case — no consumers to resolve them, and `hiss-interop`'s comparison
+# benchmark is only comparable across time if snow's version holds still; the
+# scheduled Interop run does `cargo update` first so the pin never hides an
+# upstream release.
 # (`site/Cargo.lock` is tracked for the same reason — force-added, so it needs
 # no negation here.)
 !hiss-interop/Cargo.lock
-# hiss-apple/ is out-of-workspace too but keeps its lockfile untracked: it has
-# no benchmark that needs a pinned graph, so every run resolves fresh.
+# hiss-apple/ is out-of-workspace too but, like hiss, keeps its lockfile
+# untracked, so every run resolves fresh instead of reading an old pin.
