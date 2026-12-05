@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-05
+
+Documentation and examples: the README, the crate documentation, the
+Quickstart and the examples lead with the PQNoise handshakes. No API or wire
+change. Released with `hiss-macros` 0.4.1, whose `noise!` documentation
+changes the same way.
+
 ### Added
 
 - **Two post-quantum socket examples.** `examples/tcp_pqxx_channel.rs` runs
@@ -24,10 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the PQNoise handshakes: the Quickstart is now `pqXX` over `MlKem768` /
   `ChaChaPoly` / `Blake2b`, with the responder's `PendingTransport` confirmed
   by the initiator's first record; "which suite" recommends ML-KEM and
-  "which pattern" starts from `pqXX`. The README and the crate documentation each link NIST's
-  statement of December 3, 2026, as the reason. The classical patterns and curves (X25519, X448, P-256,
-  P-384, P-521) are unchanged and still documented, as the suites for peers
-  that speak classical Noise. `examples/quickstart.rs` is the new
+  "which pattern" starts from `pqXX`. The README and the crate
+  documentation each link NIST's statement of December 3, 2026, as the
+  reason. The classical patterns and curves (X25519, X448, P-256, P-384,
+  P-521) are unchanged and still documented, as the suites for peers that
+  speak classical Noise. `examples/quickstart.rs` is the new
   Quickstart; `tcp_xx_channel.rs` and `tcp_ikpsk1_ceremony.rs` are labelled
   as the classical counterparts.
 - The `noise!` documentation (the `hiss::noise!` re-export and
