@@ -116,13 +116,27 @@ workflow before cutting a release**; it is not a gate and does not block, but
 a red run means the comparison harness — usually a moved `snow` or `clatter`
 — needs attention before the next vector regeneration.
 
+`hiss-apple/` (out-of-workspace, lockfile untracked) holds the Secure Enclave
+custody of static ML-KEM keys: a Swift shim over CryptoKit built by its own
+`build.rs`, and a `KemProvider` that falls back to software where the device
+has no Secure Enclave available. It runs on its own workflow (`apple.yml`);
+hiss's own gates build nothing Swift-shaped. A GitHub macOS runner is a
+virtual machine and is not expected to expose a Secure Enclave, so CI
+exercises the build, the iOS link, the software path, and whatever
+`enclave_status()` reports there. Convention: **before a release that changes
+`KemProvider`, the ML-KEM types or the PQNoise engine, run
+`HISS_APPLE_REQUIRE_ENCLAVE=1 cargo test` in `hiss-apple/` on a Mac with a
+Secure Enclave, from a Terminal in the logged-in session (not over ssh)**; it
+is not a gate.
+
 ### MSRV policy
 
 The MSRV is declared in `Cargo.toml` (`rust-version`) and pinned by the `msrv`
 CI job — keep both in lockstep. It tracks a recent stable **floored at
 `stable − 3`**: bumped only once it would fall more than three releases behind
 current stable. It is currently **1.97** (stable is 1.100) and is due for
-**1.98** once stable reaches **1.101**.
+**1.98** once stable reaches **1.101**. `hiss-apple/Cargo.toml`'s
+`rust-version` and the `+1.97` steps in `apple.yml` move in the same lockstep.
 
 ## Releasing
 
