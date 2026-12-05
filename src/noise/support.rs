@@ -42,10 +42,11 @@
 //!   randomness is drawn;
 //! * **one decapsulation per ephemeral** — `recv_ekem` takes the ephemeral
 //!   key out of the state and drops it after its single decapsulation;
-//! * **one failure** — any error a [`KemProvider`] returns while a message
-//!   is being read becomes [`HandshakeError::DecryptionFailed`], the error a
-//!   failed tag returns, and the provider's error value is dropped (unlike
-//!   the DH helpers, which preserve it as [`HandshakeError::Crypto`]).
+//! * **provider faults are not forgeries** — any error a [`KemProvider`]
+//!   returns becomes [`HandshakeError::Crypto`], the provider's error kept as
+//!   the source, on both sides of the handshake. Whatever concerns the
+//!   received bytes — a failed tag, which is also how a rejected ciphertext
+//!   surfaces — is another variant.
 //!
 //! # An error is terminal
 //!
@@ -649,16 +650,17 @@ where
     }
 }
 
-/// The error a failed encapsulation returns. Writing side: the provider's
-/// error is kept, as for every other provider failure while writing.
-fn encapsulation_failed<T, E>(result: Result<T, E>) -> HandshakeError
+/// The error a failed provider call returns — encapsulation while writing,
+/// decapsulation while reading: [`HandshakeError::Crypto`], keeping the
+/// provider's own error as the source, as for DH and key generation.
+fn provider_failed<T, E>(result: Result<T, E>) -> HandshakeError
 where
     E: std::error::Error + Send + Sync + 'static,
 {
     match result {
         Err(e) => HandshakeError::Crypto(Box::new(e)),
         // Only called on an `Err`.
-        Ok(_) => HandshakeError::Crypto("encapsulation failed".into()),
+        Ok(_) => HandshakeError::Crypto("KEM provider failed".into()),
     }
 }
 
@@ -802,7 +804,7 @@ where
     let encapsulated = inner.provider.encapsulate(re);
     let (ciphertext, secret) = match &encapsulated {
         Ok((ciphertext, secret)) => (ciphertext, secret),
-        Err(_) => return Err(encapsulation_failed(encapsulated)),
+        Err(_) => return Err(provider_failed(encapsulated)),
     };
     let mut buffer = SendBuffer::new(out);
     buffer.write(ciphertext.as_ref());
@@ -815,9 +817,9 @@ where
 /// `ekem` (recv): read the ciphertext (length only), `MixHash` it,
 /// decapsulate it with our ephemeral — which is taken out of the state and
 /// destroyed, so it decapsulates exactly once — then `MixKey` the shared
-/// secret: own fresh material, because the ephemeral is ours. Any provider
-/// error is [`HandshakeError::DecryptionFailed`]. Returns the byte count
-/// consumed.
+/// secret: own fresh material, because the ephemeral is ours. A provider
+/// error is [`HandshakeError::Crypto`], its source kept. Returns the byte
+/// count consumed.
 #[doc(hidden)]
 pub fn recv_ekem<Cu, Ci, H, CP>(
     inner: &mut HandshakeInner<Cu, Ci, H, CP>,
@@ -839,8 +841,9 @@ where
     let e = inner.e.take().ok_or(HandshakeError::MissingEphemeralKey)?;
     let decapsulated = inner.provider.decapsulate(&e, &ciphertext);
     drop(e);
-    let Ok(secret) = &decapsulated else {
-        return Err(HandshakeError::DecryptionFailed);
+    let secret = match &decapsulated {
+        Ok(secret) => secret,
+        Err(_) => return Err(provider_failed(decapsulated)),
     };
     inner.symmetric.mix_key(secret.as_ref());
     inner.own_fresh = true;
@@ -875,7 +878,7 @@ where
     let encapsulated = inner.provider.encapsulate(rs);
     let (ciphertext, secret) = match &encapsulated {
         Ok((ciphertext, secret)) => (ciphertext, secret),
-        Err(_) => return Err(encapsulation_failed(encapsulated)),
+        Err(_) => return Err(provider_failed(encapsulated)),
     };
     let out_len = if inner.symmetric.has_key() {
         Cu::CIPHERTEXT_SIZE + Ci::TAG_SIZE
@@ -896,8 +899,9 @@ where
 /// `skem` (recv): `DecryptAndHash` the ciphertext (read in the clear, plus
 /// `MixHash`, while unkeyed), decapsulate it with our **static** key, then
 /// `MixKeyAndHash` the shared secret. Not own fresh material: the peer chose
-/// it, and a replayed message repeats it. Any provider error is
-/// [`HandshakeError::DecryptionFailed`]. Returns the byte count consumed.
+/// it, and a replayed message repeats it. A provider error is
+/// [`HandshakeError::Crypto`], its source kept. Returns the byte count
+/// consumed.
 #[doc(hidden)]
 pub fn recv_skem<Cu, Ci, H, CP>(
     inner: &mut HandshakeInner<Cu, Ci, H, CP>,
@@ -922,8 +926,9 @@ where
         Cu::ciphertext_from_bytes(&bytes[..len]).map_err(|_| HandshakeError::DecryptionFailed)?;
     let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
     let decapsulated = inner.provider.decapsulate(s, &ciphertext);
-    let Ok(secret) = &decapsulated else {
-        return Err(HandshakeError::DecryptionFailed);
+    let secret = match &decapsulated {
+        Ok(secret) => secret,
+        Err(_) => return Err(provider_failed(decapsulated)),
     };
     inner.symmetric.mix_key_and_hash(secret.as_ref());
     Ok(wire_len)

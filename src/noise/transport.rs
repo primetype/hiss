@@ -244,8 +244,10 @@ impl<Proto: Protocol> Transport<Proto> {
     ///   [`PendingTransport::confirm`]: a key whose private half the peer
     ///   has proven it holds, by decapsulating;
     /// - [`PendingTransport::into_unverified`]: the key the peer
-    ///   **claimed**, never proven — after a forged handshake it can be
-    ///   anyone's key.
+    ///   **claimed**, which hiss never proves — after a forged handshake it
+    ///   can be anyone's key. The first record from the peer that opens
+    ///   under this transport's receive key is the proof, and the
+    ///   application observes it (see that method).
     ///
     /// `None` only for patterns whose peer is anonymous (e.g. `NN`, or
     /// the responder's view of `N`/`NK`).
@@ -368,9 +370,10 @@ impl<Proto: Protocol> TransportSend<Proto> {
     /// For a half split from a [`Transport`] it carries exactly what
     /// [`Transport::remote_static`] carried: in particular, after
     /// [`PendingTransport::into_unverified`] it is the key the peer
-    /// **claimed**, never proven. For the sender of a one-way pattern (N,
-    /// K, Kpsk0, X, pqN) this is the key it encrypted to: configured, never
-    /// confirmed — a one-way pattern cannot prove the recipient holds it.
+    /// **claimed**, which hiss never proves. For the sender of a one-way
+    /// pattern (N, K, Kpsk0, X, pqN) this is the key it encrypted to:
+    /// configured, never confirmed — a one-way pattern cannot prove the
+    /// recipient holds it.
     pub fn remote_static(&self) -> Option<&<Proto::Curve as Curve>::PublicKey> {
         self.remote_static.as_ref()
     }
@@ -456,9 +459,9 @@ impl<Proto: Protocol> TransportRecv<Proto> {
     /// For a half split from a [`Transport`] it carries exactly what
     /// [`Transport::remote_static`] carried: in particular, after
     /// [`PendingTransport::into_unverified`] it is the key the peer
-    /// **claimed**, never proven. For the recipient of a one-way pattern
-    /// with a sender static (K, Kpsk0, X) it is the sender's key as `ss`
-    /// verified it: the message could only come from that key's holder or
+    /// **claimed**, which hiss never proves. For the recipient of a one-way
+    /// pattern with a sender static (K, Kpsk0, X) it is the sender's key as
+    /// `ss` verified it: the message could only come from that key's holder or
     /// from someone holding the recipient's own static private key (and,
     /// for Kpsk0, the PSK), and nothing stops it being replayed (Noise
     /// §7.7, payload security property 1).
@@ -493,18 +496,27 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 /// [`confirm`](Self::confirm)), no `split`, no datagram conversion, no
 /// rekey, no session id.
 ///
-/// [`confirm`](Self::confirm) decrypts the peer's first transport record —
-/// a record that only the true holder of the claimed key could have
-/// produced — and turns this into a full [`Transport`], whose
-/// [`remote_static`](Transport::remote_static) is then proven and whose
-/// [`vouch`](Transport::vouch) releases the handshake's [`Claimed`]
-/// payloads. [`into_unverified`](Self::into_unverified) is the visibly
-/// unchecked way out.
+/// There are two ways on, and both are supported:
+///
+/// * [`confirm`](Self::confirm) decrypts the peer's first transport record —
+///   a record that only the true holder of the claimed key could have
+///   produced — and turns this into a full [`Transport`], whose
+///   [`remote_static`](Transport::remote_static) is then proven and whose
+///   [`vouch`](Transport::vouch) releases the handshake's [`Claimed`]
+///   payloads. It reads records in order, on a stream.
+/// * [`into_unverified`](Self::into_unverified) hands the `Transport` over
+///   without that check, for an application that confirms the peer
+///   itself — for example one that runs the session over datagrams
+///   (`into_unverified()`, then [`into_datagram`](Transport::into_datagram)
+///   or [`into_datagram_with_epoch`](Transport::into_datagram_with_epoch)),
+///   where the in-order `confirm` does not apply. The first record from the
+///   peer that opens is then the same proof `confirm` gives; what the
+///   application takes on is listed on that method.
 ///
 /// If the application protocol has this side speak first, the peer must
 /// still send one record before this side can trust it (an empty one is
 /// enough).
-#[must_use = "a pending transport authenticates its peer only through `confirm()`"]
+#[must_use = "a pending transport's peer is proven only by `confirm()`, or by the application after `into_unverified()`"]
 pub struct PendingTransport<Proto: Protocol> {
     transport: Transport<Proto>,
 }
@@ -593,14 +605,58 @@ impl<Proto: Protocol> PendingTransport<Proto> {
         }
     }
 
-    /// Give up on confirmation and take the transport **unverified**: its
-    /// [`remote_static`](Transport::remote_static) returns the claimed key
-    /// as if it were proven, which it is not.
+    /// Take the transport without confirming the peer here: its
+    /// [`remote_static`](Transport::remote_static) returns the claimed key,
+    /// which hiss has not proven and does not check later.
     ///
-    /// The visibly unchecked path, for an application that authenticates the
-    /// peer by other means. The returned transport cannot
-    /// [`vouch`](Transport::vouch) for anything: release this handshake's
-    /// [`Claimed`] values with [`Claimed::into_unverified`] instead.
+    /// This is the supported path for an application that confirms the peer
+    /// itself. The usual case is a session run in datagram mode —
+    /// `into_unverified()`, then [`into_datagram`](Transport::into_datagram)
+    /// or [`into_datagram_with_epoch`](Transport::into_datagram_with_epoch) —
+    /// where records arrive in any order and the in-order
+    /// [`confirm`](Self::confirm) does not apply. Such an application takes
+    /// on what `confirm` would have done:
+    ///
+    /// * **Until a record from the peer opens** under this transport's
+    ///   receive key, [`remote_static`](Transport::remote_static) (on the
+    ///   transport, and on the halves [`split`](Transport::split) returns;
+    ///   the datagram halves carry no peer key, so an application in
+    ///   datagram mode keeps the claimed key beside the session itself) is
+    ///   the key the peer *claimed* and nothing more — after a forged
+    ///   handshake it can be anyone's key; what this side sends has only
+    ///   **weak forward secrecy**, as for [`send`](Self::send); and this
+    ///   handshake's [`Claimed`] values are unproven.
+    /// * **The first record that opens is the proof `confirm` gives.** The
+    ///   receive key depends on the secret this side encapsulated to the
+    ///   claimed static key, which only that key's holder can decapsulate,
+    ///   and on this side's own fresh coins, so only that holder, in this
+    ///   session, can seal a record that opens under it. In datagram mode
+    ///   this holds for a record at **any counter** and with **any
+    ///   associated data**: the proof is the key, not the record's position,
+    ///   and the associated data is authenticated but not secret. With
+    ///   [`into_datagram_with_epoch`](Transport::into_datagram_with_epoch)'s
+    ///   ratchet, a record in epoch `e` opens under the receive key with
+    ///   `Rekey()` applied `e` times, which only that receive key yields, so
+    ///   the same holds in every epoch.
+    /// * **A record that fails to open proves nothing**, about the peer or
+    ///   against it: anyone can send one. In datagram mode
+    ///   [`DatagramRecv::decrypt_at`](super::DatagramRecv::decrypt_at) leaves
+    ///   the receive half usable after a failure, so a forgery need not end
+    ///   the session; keep waiting for a record that opens, within a
+    ///   liveness bound of your own. A genuine record more than
+    ///   [`MAX_EPOCH_JUMP`](super::datagram::MAX_EPOCH_JUMP) epochs ahead of
+    ///   the receive half does not open either: that is a liveness matter,
+    ///   not evidence against the peer. (In stream mode a failed
+    ///   [`receive`](Transport::receive) is terminal, as always.)
+    /// * **hiss cannot vouch on this path.** The returned transport — and
+    ///   anything split or converted from it — cannot
+    ///   [`vouch`](Transport::vouch) for anything
+    ///   ([`HandshakeError::UnrelatedClaim`]): release this handshake's
+    ///   [`Claimed`] values with [`Claimed::into_unverified`], on your own
+    ///   judgement, once that first record has opened.
+    ///
+    /// The transport does not record when that first record opened: keeping
+    /// track of it is the application's part of this path.
     pub fn into_unverified(self) -> Transport<Proto> {
         let mut transport = self.transport;
         transport.handshake = HandshakeId::NONE;

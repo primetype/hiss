@@ -13,8 +13,10 @@
 //!   once the peer has proven its static key.
 //! * [`Claimed::unverified`] / [`Claimed::into_unverified`] — the unchecked
 //!   one, for a caller that has a reason to look at a claim before it is
-//!   proven (an allow-list filter, a log line) and is willing to say so at
-//!   the call site.
+//!   proven (an allow-list filter, a log line), or that confirms the peer
+//!   itself on the
+//!   [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
+//!   path, and is willing to say so at the call site.
 //!
 //! Which values are claimed, pattern by pattern, is listed in
 //! `docs/pqnoise.md`.
@@ -78,7 +80,10 @@ impl HandshakeId {
 /// [`Transport::vouch`](super::Transport::vouch) once the peer is
 /// confirmed — only the transport of the same handshake can vouch for it —
 /// or read it, visibly unchecked, with [`unverified`](Self::unverified) /
-/// [`into_unverified`](Self::into_unverified).
+/// [`into_unverified`](Self::into_unverified). The unchecked read is also
+/// how an application on the
+/// [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
+/// path releases a claim, once it has seen a record from the peer open.
 ///
 /// ```
 /// # use hiss::noise::Claimed;
@@ -110,7 +115,11 @@ impl<T> Claimed<T> {
     /// For decisions that are safe on an unproven claim — rejecting a peer
     /// that is not on an allow-list, choosing a per-peer PSK whose mismatch
     /// fails the handshake, logging. Do not act on it as the peer's
-    /// authenticated identity or data.
+    /// authenticated identity or data until the peer is proven: through
+    /// [`Transport::vouch`](super::Transport::vouch), or, on the
+    /// [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)
+    /// path, once a record from the peer has opened under the transport's
+    /// receive key.
     pub fn unverified(&self) -> &T {
         &self.value
     }

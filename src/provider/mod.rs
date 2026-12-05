@@ -269,23 +269,22 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
 /// Key generation stays on the [`CryptoKeyProvider`] base:
 /// `provider.generate::<MlKem768>()` works through [`ProviderExt`].
 ///
-/// A PQNoise handshake calls it for its `ekem` and `skem` tokens. During a
-/// handshake **read**, any error `decapsulate` returns becomes
-/// [`HandshakeError::DecryptionFailed`](crate::noise::HandshakeError::DecryptionFailed)
-/// — the error a failed authentication tag returns — and the provider's
-/// error value is dropped, so the error does not tell a decapsulation
-/// failure from a tag failure. An `encapsulate` error (on the writing side)
-/// is kept, as [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto).
+/// A PQNoise handshake calls it for its `ekem` and `skem` tokens. An error from
+/// either call is reported as
+/// [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto), with the
+/// provider's error as its source: a fault of the provider, not of the peer's
+/// message. A ciphertext the key rejects is not an error (see the contract).
 ///
 /// # Contract for implementations
 ///
 /// * `encapsulate` draws all of its randomness from the provider (for
 ///   [`EphemeralOnly`], one 32-byte draw from its RNG).
-/// * `decapsulate` must not return an error that depends on the ciphertext's
-///   content: a well-formed ciphertext that the key rejects yields a
-///   pseudorandom secret, as ML-KEM's implicit rejection specifies. An error
-///   may report only conditions unrelated to the ciphertext's content, such
-///   as an unavailable key.
+/// * `decapsulate` **must** reject implicitly, as ML-KEM specifies: a
+///   correctly sized ciphertext that the key rejects yields a pseudorandom
+///   secret, never an error. It may return an error only for conditions
+///   unrelated to the ciphertext's content, such as an unavailable key or
+///   device. A provider that returned an error for some ciphertexts would let
+///   the application tell them apart, which hiss does not hide.
 pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
     /// Encapsulate a fresh shared secret to `peer`, returning the ciphertext
     /// to send and the secret.

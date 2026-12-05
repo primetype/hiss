@@ -6,7 +6,17 @@ use super::cipher_state::MAX_MESSAGE_LEN;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum HandshakeError {
-    /// A cryptographic operation failed (e.g. DH, key generation).
+    /// A cryptographic operation of this side failed — DH, key generation, or
+    /// a KEM encapsulation or decapsulation — or a closure passed to a
+    /// `read_message_N_with` returned it.
+    ///
+    /// With hiss's own providers, and unless your own `read_message_N_with`
+    /// closure returned it, it never reports a property of the peer's bytes:
+    /// those are the other variants. A provider you bring can make it one — a
+    /// [`KemProvider`](crate::provider::KemProvider) that breaks its
+    /// contract, or a [`DhProvider`](crate::provider::DhProvider) that
+    /// rejects some peer keys. So treat it exactly like a failed tag in what
+    /// you send back to the peer.
     ///
     /// The underlying curve/provider error is preserved as the
     /// [`source`](std::error::Error::source).

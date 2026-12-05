@@ -181,11 +181,17 @@ source and globally before reading it, and cap handshakes in flight. When the
 server is exposed, prefer a pattern whose first static decapsulation comes
 after a round trip and one software decapsulation (pqXX).
 
-A handshake reports every decapsulation error as `DecryptionFailed`, the same
-as a forged message. `enclave_decapsulation_failures()` counts the enclave's
-own errors, and `SecureEnclaveKem::check::<C>(&key)` runs a pairwise check
-that returns the real error: use them to tell a failing enclave from a
-hostile peer.
+A handshake reports an enclave decapsulation error as
+`HandshakeError::Crypto`, whose source downcasts to this crate's `Error`
+(`Error::Enclave { operation: Operation::Decapsulate, .. }`); a forged
+message is `DecryptionFailed`. Treat `Crypto` exactly like a failed tag in
+what you send back to the peer. A responder may retry message 1 a bounded
+number of times with a new responder state and the same bytes; a fault in a
+later read, such as an enclave initiator's pqIK message 2, ends that
+handshake, which restarts from message 1. `enclave_decapsulation_failures()`
+counts the enclave's own errors, and `SecureEnclaveKem::check::<C>(&key)`
+runs a pairwise check that returns the error itself: both remain as
+diagnostics.
 
 ## Build requirements
 

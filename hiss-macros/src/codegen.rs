@@ -569,12 +569,13 @@ fn gen_sizes(ctx: &Ctx<'_>) -> TokenStream {
             }) #payload_term;
         });
         // The staged read's mid-state owns this message's un-read tail —
-        // the bytes after its final `s` token. DH tokens are zero-width
-        // on the wire, so that tail is the message size minus the token
-        // bytes: the same engine terms the size const above is built
-        // from, subtracted rather than re-derived, so the two cannot
-        // drift apart.
-        if split_read_on(i, line) {
+        // the bytes after its final `s` token. Every token after that `s`
+        // is zero-width on the wire — DH tokens and `psk`; the KEM
+        // predicate never leaves an `ekem` or `skem` after it — so that
+        // tail is the message size minus the token bytes: the same engine
+        // terms the size const above is built from, subtracted rather
+        // than re-derived, so the two cannot drift apart.
+        if staged_read_on(ctx.input, i, line) {
             let tail_const = format_ident!("MSG{}_INTRO_TAIL", i + 1);
             let intro_tail_doc = format!(
                 "Bytes of handshake message {} left un-read by \
@@ -1276,12 +1277,25 @@ fn verify_on_read(line: &Line) -> bool {
 /// derived, not enumerated — everything after the *last* `s` (see
 /// [`intro_split`]) — so widening this predicate further is a policy
 /// decision, not a rewrite.
+///
+/// The DH predicate only; a KEM pattern's is `kem::split_read_on`, and
+/// [`staged_read_on`] asks the one that fits the pattern's family.
 fn split_read_on(msg: usize, line: &Line) -> bool {
     msg == 0
         && matches!(
             line.tokens.as_slice(),
             [.., (Tok::S, _), (Tok::Ss, _)] | [.., (Tok::S, _), (Tok::Ss, _), (Tok::Psk, _)]
         )
+}
+
+/// Whether message `msg` gets the staged pair, in either family: the DH
+/// predicate is [`split_read_on`], the KEM one `kem::split_read_on`. The
+/// one question the shared size consts ask.
+fn staged_read_on(input: &NoiseInput, msg: usize, line: &Line) -> bool {
+    match input.family {
+        Family::Dh => split_read_on(msg, line),
+        Family::Kem => kem::split_read_on(msg, line),
+    }
 }
 
 /// The staged read's split point on a qualifying line: the number of

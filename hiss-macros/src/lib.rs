@@ -175,10 +175,13 @@ use syn::parse_macro_input;
 /// before its peer has proven its static key completes into a
 /// `PendingTransport`, which a `confirm` of the peer's first record turns
 /// into a `Transport`; a peer key or payload that is only claimed comes
-/// wrapped in `Claimed`, released by `Transport::vouch`; and the
-/// one-way `pqN` yields a send-only and a receive-only transport. The
-/// token processing, rules and per-pattern properties are specified in
-/// `docs/pqnoise.md`, shipped with the `hiss` crate.
+/// wrapped in `Claimed`, released by `Transport::vouch`; a first message
+/// ending in an `s` (or `s, psk`) that follows an `skem` (pqIK, pqIKpsk1)
+/// can also be read in two calls, `read_message_1_intro` (which returns
+/// the claimed static) and `complete`; and the one-way `pqN` yields a
+/// send-only and a receive-only transport. The token processing, rules
+/// and per-pattern properties are specified in `docs/pqnoise.md`, shipped
+/// with the `hiss` crate.
 ///
 /// # Limitations
 ///
@@ -224,7 +227,9 @@ use syn::parse_macro_input;
 /// uncompiled sketch. A KEM pattern's walkthrough shows its deferred
 /// authentication: `claimed_static()` for a peer key not yet proven,
 /// `Claimed` keys in identity hooks and PSK lookups, `confirm` on a
-/// pending side, `vouch` for `Claimed` payloads, and the one-way halves.
+/// pending side, `vouch` for `Claimed` payloads, the one-way halves, and
+/// — where message 1 can be read in two calls — a third, staged
+/// walkthrough.
 ///
 /// [`hiss::noise!`]: https://docs.rs/hiss/latest/hiss/macro.noise.html
 #[proc_macro]

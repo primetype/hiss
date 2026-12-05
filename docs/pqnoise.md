@@ -32,7 +32,7 @@ format; see
 - [Deviations from the paper](#deviations-from-the-paper)
 - [Validity rules](#validity-rules)
 - [The own-freshness rule](#the-own-freshness-rule)
-- [Validation and the single failure](#validation-and-the-single-failure)
+- [Validation and failures](#validation-and-failures)
 - [Randomness: coin order](#randomness-coin-order)
 - [Message sizes](#message-sizes)
 - [Patterns](#patterns)
@@ -246,7 +246,7 @@ sent an ephemeral public key (an "e" token), either before or after the
 "psk" token."), at expansion only — classical handshakes have no run-time
 counterpart of the freshness guard, because only `noise!` generates them.
 
-## Validation and the single failure
+## Validation and failures
 
 **Encapsulation keys.** Every encapsulation key read from the wire (`e`,
 and `s` after decryption) gets the FIPS 203 §7.2 checks: the length (fixed
@@ -263,15 +263,26 @@ failure. Every message whose last asymmetric token is `ekem` or `skem`
 carries a payload tag with `ad = h`: that tag is the key confirmation, and
 it binds the ciphertext and the encapsulation key into the transcript.
 
-**One failure for everything secret.** While reading a handshake message,
-any error from the KEM provider's decapsulation — and a ciphertext that
-fails to parse — is reported as `HandshakeError::DecryptionFailed`, the
-same variant a failed tag produces, with the provider's error value
-dropped: same variant, same text, no source. Whether a failure came from
-the KEM or the AEAD is not observable through the error. (Encapsulation
-errors, on the writing side, are local failures and are reported as
-`HandshakeError::Crypto`, as for DH.) Errors that concern only public data
-— a malformed encapsulation key — stay distinct.
+**Provider faults and forgeries are different errors.** While reading a
+handshake message, an error from the KEM provider's decapsulation is
+reported as `HandshakeError::Crypto`, with the provider's error as its
+source: something went wrong on this side (an unavailable key or device),
+not in the message. It is never caused by the message's content, because
+ML-KEM rejects a wrong ciphertext implicitly, and `KemProvider`
+implementations must do the same. Everything about the received bytes is
+another variant: a failed tag — which is also how a wrong ciphertext
+surfaces — is `DecryptionFailed`; a malformed encapsulation key is
+`InvalidPublicKey`. Treat `Crypto` exactly like a failed tag in what you
+send back to the peer. A fault while reading the **first** handshake
+message can be retried by building a new state for that role and reading
+the same bytes again, as if the message had arrived twice. A fault in any
+later read — the initiator's `skem` in message 2 of pqIK, for instance,
+which uses its static key — ends that handshake: the state that read it is
+consumed, and the handshake restarts from message 1 with fresh state.
+Retry a bounded number of times: anyone who knows your public key can make
+you decapsulate with your static key, so retrying while the provider is
+down repeats whatever they send. (Encapsulation errors, while writing, are
+`Crypto` too, as for DH.)
 
 ## Randomness: coin order
 
@@ -469,17 +480,53 @@ types:
   (`ConfirmError::Retry`) without touching the cipher; anything about the
   record itself — over-long, shorter than a tag, failing the tag — is
   terminal (`ConfirmError::Failed`).
+- **`into_unverified()`** hands the `Transport` over without that check.
+  It is the supported path for an application that confirms the peer
+  itself — for instance one that runs the session over datagrams
+  (`into_unverified()`, then `into_datagram()` or
+  `into_datagram_with_epoch(n)`), where the in-order `confirm` does not
+  apply. Such an application takes on what `confirm` does. Until a record
+  from the peer opens under the transport's receive key, `remote_static()`
+  is only the key the peer claimed, what this side sends has weak forward
+  secrecy, and the handshake's `Claimed` values are unproven. The first
+  record that opens — in datagram mode at any counter and with any
+  associated data — is the same proof `confirm` gives (see "Why `vouch` is
+  sound" below). A record that fails to open proves nothing, and in
+  datagram mode leaves the receive half usable, so a forgery need not end
+  the session. hiss cannot `vouch` on this path: the application releases
+  `Claimed` values with `Claimed::into_unverified`, on its own judgement,
+  after that first record has opened.
+- **Staged first-message read.** pqIK and pqIKpsk1 responders (and the
+  responder of any pattern whose first message ends in an `s`, or
+  `s, psk`, that follows an `skem`) can read message 1 in two calls:
+  `read_message_1_intro`, which pays the static-key decapsulation and
+  returns the claimed static as `Claimed` with an owned mid-state, and
+  `complete`, which takes pqIKpsk1's PSK and returns what the one-shot
+  read returns. It lets an application choose the PSK, or decide on the
+  claimed identity, across turns of its own event loop. It proves nothing
+  more than the one-shot read: the key stays a claim until the peer proves
+  it — for pqIK and pqIKpsk1, with its first transport record (each
+  pattern's generated docs say where) — and with pqIKpsk1 a successful
+  `complete` shows only that message 1 was written with the PSK chosen.
+  Nor does it move the static-key decapsulation: that is done in
+  `read_message_1_intro`, before any identity is known.
 - **`Claimed<T>`** wraps every value whose origin is a claim: the payloads
   listed above, and the peer key passed to an identity hook or PSK lookup
   while it is unproven. `unverified()` / `into_unverified()` are the named,
-  unchecked escape hatch.
+  unchecked way out — and, on the `PendingTransport::into_unverified()`
+  path, how the application releases a claim once a record from the peer
+  has opened.
 - **`Transport::vouch(claimed)`** releases a `Claimed` value once its
   sender is proven. It succeeds only on a `Transport` from the same
   handshake as the claim: each KEM handshake carries an identifier, copied
   into every `Claimed` it produces and into its transport. A transport from
   another handshake, from a classical handshake, or from
   `PendingTransport::into_unverified()` refuses with
-  `HandshakeError::UnrelatedClaim`.
+  `HandshakeError::UnrelatedClaim`. `split()` and `into_datagram()` consume
+  the `Transport`, and neither the split halves nor the datagram halves
+  can vouch: a side holding `Claimed` payloads vouches first — on the
+  `Transport` its handshake completed into (the pqKX and pqIX responder,
+  the pqXX initiator) or the one `confirm` returned.
 - **`pqN`** is one-way: the sender gets a `TransportSend` and the recipient
   a `TransportRecv`, so the recipient cannot encrypt (it has no fresh
   material of its own). The sender's `remote_static()` is the key it
@@ -532,6 +579,22 @@ the AEAD's and hash's usual properties, and unpredictable coins on V's side
 claimed key and then a message from the peer (validity rule 4 and the
 confirmation fold `noise!` computes). The handshake identifier is what
 stops a `Claimed` from one handshake being vouched for by another.
+
+Nothing in this argument uses the record's position or its associated
+data, only the key it opened under. So it also covers an application on the
+`PendingTransport::into_unverified()` path that confirms the peer itself:
+the first record from the peer that opens under V's receive key — in
+datagram mode at whatever counter and with whatever associated data, which
+is authenticated but not secret — proves the same as `confirm()`. A forger
+has no valid record at any counter, because nonce uniqueness is the
+sender's obligation and V never encrypts under its receive key. With the
+epoch ratchet (`into_datagram_with_epoch`), a record in epoch `e` opens
+under V's receive key with `Rekey()` applied `e` times, which only that
+receive key yields, so the argument holds in every epoch; a genuine record
+more than `MAX_EPOCH_JUMP` epochs ahead does not open at all, which is a
+liveness matter and not evidence against the peer. hiss does not observe
+that record on this path, so it is the application that releases the
+`Claimed` values.
 
 ## What is unstandardised or unproven
 

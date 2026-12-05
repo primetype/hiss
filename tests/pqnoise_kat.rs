@@ -663,6 +663,26 @@ fn clatter_corpus_responder() {
     }
 }
 
+/// The staged `read_message_1_intro` / `complete` pair reproduces the
+/// one-shot read byte for byte: every pqIK and pqIKpsk1 vector, hiss as the
+/// responder reading message 1 in two calls, then the same message 2,
+/// records and handshake hash.
+#[test]
+fn clatter_corpus_responder_staged_read() {
+    pqnoise_common::STAGED.with(|f| f.set(true));
+    let mut n = 0;
+    for v in &load("clatter.json").vectors {
+        let (pattern, _) = split_name(&v.protocol_name);
+        if pattern == "pqIK" || pattern == "pqIKpsk1" {
+            replay(v, false);
+            n += 1;
+        }
+    }
+    assert_eq!(n, 18, "pqIK over 2 suites, pqIKpsk1 over 16");
+    // Each of those replays took the staged branch, and nothing else did.
+    assert_eq!(pqnoise_common::STAGED_ARMS.with(std::cell::Cell::get), n);
+}
+
 // ── pqn_hiss.json ────────────────────────────────────────────────
 
 #[test]
@@ -876,6 +896,40 @@ mod go {
             .unwrap();
         assert_eq!(&out[..n], T[0]);
         same(r.session_id().as_bytes(), &v.hash, "pqIK handshake hash");
+        assert_eq!(trecv(&mut r, &v.transport[2]), T[2]);
+    }
+
+    /// The same vector with message 1 read in two calls: the claimed static
+    /// is the initiator's, and every byte after it is the one-shot read's.
+    #[test]
+    fn go_clatter_pqik_responder_staged() {
+        let v = ik();
+        let c = counter(&[(224, 288)]);
+        let r = GoIK::responder(EphemeralOnly::new(c.clone()), &v.prologue, seed(64)).unwrap();
+        let (claimed, mid) = r
+            .read_message_1_intro(super::pqnoise_common::arr(&v.msgs[0]))
+            .unwrap();
+        assert_eq!(claimed.unverified(), seed(0).public_key());
+        let r = mid.complete().unwrap();
+        let (m2, pending) = r.write_message_2().unwrap();
+        same(&m2, &v.msgs[1], "pqIK msg[1], staged");
+        assert_eq!(c.used(), c.len());
+        let mut out = [0u8; 64];
+        let (n, mut r) = pending
+            .confirm(&v.transport[0], &mut out)
+            .map_err(hiss::noise::HandshakeError::from)
+            .unwrap();
+        assert_eq!(&out[..n], T[0]);
+        same(
+            r.session_id().as_bytes(),
+            &v.hash,
+            "pqIK handshake hash, staged",
+        );
+        same(
+            &tsend(&mut r, T[1]),
+            &v.transport[1],
+            "pqIK transport[1], staged",
+        );
         assert_eq!(trecv(&mut r, &v.transport[2]), T[2]);
     }
 

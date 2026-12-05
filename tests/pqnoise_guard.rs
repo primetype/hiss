@@ -277,8 +277,8 @@ fn an_unconfirmed_peer_static_never_mints_a_vouching_transport() {
     n += send_skem(&mut responder, &mut scratch[n..]).unwrap();
     send_tail_kem(&mut responder, &mut scratch[n..], b"").unwrap();
     let pending = into_pending_kem::<Mutual, Responder, _>(responder).unwrap();
-    // `into_unverified` is the documented, explicit opt-out: it cannot vouch
-    // for this handshake's own claim, nor for the first run's.
+    // A transport taken with `into_unverified` cannot vouch: not for this
+    // handshake's own claim, nor for the first run's.
     let unverified = pending.into_unverified();
     assert!(matches!(
         unverified.vouch(own_claim),

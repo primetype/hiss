@@ -40,9 +40,9 @@ use syn::Path;
 
 use super::{
     Ctx, PUBLIC_KEY_RECEIVING, PUBLIC_KEY_SENDING, Role, SKETCH_NOTE, TailKey, doctest_suite_path,
-    gen_pattern_impl, gen_protocol_impl, gen_sizes, gen_state_struct, has_tok, method_ident,
-    pattern_diagram, premessage_params, psk_after_s, static_keying_note, tail_keying,
-    verify_on_read, with_ident,
+    gen_pattern_impl, gen_protocol_impl, gen_sizes, gen_state_struct, has_tok, intro_ident,
+    intro_split, method_ident, pattern_diagram, premessage_params, psk_after_s, psk_at_complete,
+    static_keying_note, tail_keying, verify_on_read, with_ident,
 };
 use crate::parse::{Dir, Line, NoiseInput, Suite, Tok};
 
@@ -211,6 +211,70 @@ impl Flow {
             Some((Some(at), _)) => at <= msg,
         };
         known && !first_skem(input, reader).is_some_and(|skem| skem < msg)
+    }
+
+    /// Where `role` first learns that its peer holds the static key: the
+    /// first handshake message the peer writes after `role`'s first `skem`
+    /// to it (`Some(msg)`), or `None` when the handshake has no such message
+    /// and the proof is the peer's first transport record — the case in
+    /// which `role` completes into a `PendingTransport`. The same rule as
+    /// [`peer_static`](Self::peer_static), located rather than tested.
+    fn proof_message(input: &NoiseInput, role: Role) -> Option<usize> {
+        let skem = first_skem(input, role)?;
+        let other = peer(role);
+        input
+            .messages
+            .iter()
+            .enumerate()
+            .find(|(msg, line)| *msg > skem && writer_of(line) == other)
+            .map(|(msg, _)| msg)
+    }
+
+    /// The phrase naming where `role`'s claimed peer static is proven, for
+    /// a doc sentence "…proven only when the peer sends under a key that
+    /// depends on our `skem` to it — for this pattern, {phrase}".
+    fn proof_point(input: &NoiseInput, role: Role) -> String {
+        match Self::proof_message(input, role) {
+            Some(msg) if msg + 1 == input.messages.len() => format!(
+                "its handshake message {n}, which `read_message_{n}` verifies; the \
+                 handshake then completes into a `Transport` with the key proven",
+                n = msg + 1
+            ),
+            Some(msg) => format!(
+                "its handshake message {n}, which `read_message_{n}` verifies \
+                 before the handshake goes on",
+                n = msg + 1
+            ),
+            None => "its first transport record, which the `PendingTransport` this \
+                     handshake completes into checks in `confirm()`"
+                .to_string(),
+        }
+    }
+
+    /// How the reader of message `msg` releases that message's `Claimed`
+    /// payload, as the end of a sentence "…releases it {phrase}". The
+    /// reader's own completion decides which `Transport` vouches: the one a
+    /// pending reader's `confirm` returns, or the one the handshake
+    /// completes into. Either way before any `split` or `into_datagram`,
+    /// which consume the `Transport`: neither the split nor the datagram
+    /// halves have a `vouch`.
+    fn claim_release(&self, input: &NoiseInput, msg: usize) -> &'static str {
+        let reader = peer(writer_of(&input.messages[msg]));
+        match self.completion(input, reader) {
+            Completion::Pending => {
+                "with `vouch` on the `Transport` that `PendingTransport::confirm` \
+                 returns, before any `split` or `into_datagram` (neither the split \
+                 nor the datagram halves can vouch)"
+            }
+            // A one-way role never holds a claimed payload (rule 4 makes every
+            // static the target of an `skem`, which a one-way recipient cannot
+            // send); it shares the `Transport` wording rather than a panic.
+            Completion::Transport | Completion::SendOnly | Completion::RecvOnly => {
+                "with the `Transport`'s `vouch` once the handshake completes, before \
+                 any `split` or `into_datagram` (neither the split nor the datagram \
+                 halves can vouch)"
+            }
+        }
     }
 
     fn completion(&self, input: &NoiseInput, role: Role) -> Completion {
@@ -677,17 +741,31 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
             completion_doc(ctx, flow, role)
         ));
     }
-    let claimed: Vec<String> = (0..ctx.input.messages.len())
-        .filter(|&msg| ctx.input.messages[msg].payload.is_some())
-        .filter(|&msg| Flow::claimed_payload(ctx.input, msg))
-        .map(|msg| format!("{}", msg + 1))
+    // One bullet per reading role, since how a claim is released depends
+    // on how the role that reads it completes; in the order of each
+    // role's first claimed message.
+    let mut readers: Vec<(Role, Vec<usize>)> = [Role::Initiator, Role::Responder]
+        .into_iter()
+        .map(|reader| {
+            let claimed = (0..ctx.input.messages.len())
+                .filter(|&msg| ctx.input.messages[msg].payload.is_some())
+                .filter(|&msg| peer(writer_of(&ctx.input.messages[msg])) == reader)
+                .filter(|&msg| Flow::claimed_payload(ctx.input, msg))
+                .collect();
+            (reader, claimed)
+        })
+        .filter(|(_, claimed): &(Role, Vec<usize>)| !claimed.is_empty())
         .collect();
-    if !claimed.is_empty() {
+    readers.sort_by_key(|(_, claimed)| claimed[0]);
+    for (reader, claimed) in readers {
+        let list: Vec<String> = claimed.iter().map(|msg| format!("{}", msg + 1)).collect();
         auth.push_str(&format!(
-            "\n* The payload of message {} is returned as `Claimed`: it was read \
-             while its sender's static key was known but not yet proven. Release it \
-             with the confirmed `Transport`'s `vouch`.",
-            claimed.join(", ")
+            "\n* The payload of message {list}, read by the {who}, is returned as \
+             `Claimed`: it was read while its sender's static key was known but not \
+             yet proven. The {who} releases it {release}.",
+            list = list.join(", "),
+            who = word(reader),
+            release = flow.claim_release(ctx.input, claimed[0]),
         ));
     }
 
@@ -716,20 +794,46 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
 /// crate, or as an uncompiled sketch (opened by [`SKETCH_NOTE`]) when it
 /// cannot.
 fn usage_note(ctx: &Ctx<'_>, flow: &Flow) -> String {
+    // A pattern with a staged first-message read gets a third walkthrough,
+    // from the role that reads message 1 (the responder).
+    let first = ctx.input.messages.first();
+    let staged = first.is_some_and(|line| split_read_on(0, line));
+    let staged_heading = if first.is_some_and(|line| staged && psk_at_complete(line)) {
+        "As the responder, **staged** — suspend on the claimed identity and choose \
+         the PSK across turns:"
+    } else {
+        "As the responder, **staged** — suspend on the claimed identity and decide \
+         across turns:"
+    };
     match (
-        usage_doctest(ctx, flow, Role::Initiator),
-        usage_doctest(ctx, flow, Role::Responder),
+        usage_doctest(ctx, flow, Role::Initiator, false),
+        usage_doctest(ctx, flow, Role::Responder, false),
     ) {
-        (Some(initiator), Some(responder)) => format!(
-            "As the initiator:\n\n```\n{initiator}```\n\nAs the responder:\n\n\
-             ```\n{responder}```"
-        ),
-        _ => format!(
-            "{SKETCH_NOTE}\n\nAs the initiator:\n\n```text\n{}```\n\nAs the \
-             responder:\n\n```text\n{}```",
-            usage_snippet(ctx, flow, Role::Initiator),
-            usage_snippet(ctx, flow, Role::Responder),
-        ),
+        (Some(initiator), Some(responder)) => {
+            let mut out = format!(
+                "As the initiator:\n\n```\n{initiator}```\n\nAs the responder:\n\n\
+                 ```\n{responder}```"
+            );
+            if staged && let Some(walk) = usage_doctest(ctx, flow, Role::Responder, true) {
+                out.push_str(&format!("\n\n{staged_heading}\n\n```\n{walk}```"));
+            }
+            out
+        }
+        _ => {
+            let mut out = format!(
+                "{SKETCH_NOTE}\n\nAs the initiator:\n\n```text\n{}```\n\nAs the \
+                 responder:\n\n```text\n{}```",
+                usage_snippet(ctx, flow, Role::Initiator, false),
+                usage_snippet(ctx, flow, Role::Responder, false),
+            );
+            if staged {
+                out.push_str(&format!(
+                    "\n\n{staged_heading}\n\n```text\n{}```",
+                    usage_snippet(ctx, flow, Role::Responder, true),
+                ));
+            }
+            out
+        }
     }
 }
 
@@ -740,7 +844,7 @@ fn usage_note(ctx: &Ctx<'_>, flow: &Flow) -> String {
 /// absolutely spelled suite (with its wire name) and bind every placeholder
 /// the snippet names, at its real type, as a parameter of a never-called
 /// generic function bounded by `KemProvider`.
-fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> Option<String> {
+fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option<String> {
     let curve = doctest_suite_path(ctx.curve)?;
     let cipher = doctest_suite_path(ctx.cipher)?;
     let hash = doctest_suite_path(ctx.hash)?;
@@ -817,7 +921,7 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> Option<String> {
     out.push_str(&format!(
         "# where\n#     CP: ::hiss::provider::KemProvider<{curve}>,\n# {{\n"
     ));
-    out.push_str(&usage_snippet(ctx, flow, role));
+    out.push_str(&usage_snippet(ctx, flow, role, staged));
     out.push_str("# Ok(())\n# }\n");
     Some(out)
 }
@@ -829,7 +933,7 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> Option<String> {
 /// confirmed by the peer's first transport record; `Claimed` payloads are
 /// released by the confirmed transport's `vouch`; one-way roles bind
 /// `TransportSend` / `TransportRecv`.
-fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
+fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> String {
     let name = ctx.name;
     let params = premessage_params(ctx, role);
     let fallible = params.iter().any(|(local, _)| *local);
@@ -888,6 +992,67 @@ fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
                 i + 1,
                 i + 1,
                 line.render(),
+            ));
+            continue;
+        }
+        if staged && split_read_on(i, line) {
+            let split = intro_split(line);
+            let late_psk = psk_at_complete(line);
+            // Arguments in token order, as `gen_split_read` takes them.
+            let mut intro_args = format!("&msg{}", i + 1);
+            for (tok, _) in &line.tokens[..split] {
+                if *tok == Tok::Psk {
+                    intro_args.push_str(", &psk");
+                }
+            }
+            let complete_args = if late_psk { "&psk" } else { "" };
+            let claimed = line.payload.is_some() && Flow::claimed_payload(ctx.input, i);
+            let binding = if line.payload.is_some() {
+                format!("(payload{}, {state})", i + 1)
+            } else {
+                state.to_string()
+            };
+            if claimed {
+                claimed_payloads.push(i + 1);
+            }
+            out.push_str(&format!(
+                "// Stage 1 pays the `skem` decapsulation with our static key and stops at\n\
+                 // the static the peer *claims*. Park `mid` across turns; drop it to reject.\n\
+                 let (claimed_peer, mid) = hs.read_message_{}_intro({intro_args})?; // {}\n",
+                i + 1,
+                line.render(),
+            ));
+            if late_psk {
+                out.push_str(
+                    "// Choose the PSK by the claimed identity; a wrong one fails `complete`.\n",
+                );
+            }
+            let until = match Flow::proof_message(ctx.input, role) {
+                Some(msg) => format!("its message {}", msg + 1),
+                None => "its first transport record".to_string(),
+            };
+            // A `psk` anywhere in the message keys its tail, so completing
+            // does show the writer held the PSK — and nothing more.
+            if has_tok(line, Tok::Psk) {
+                out.push_str(&format!(
+                    "// Completing shows only that message {} was written with this PSK;\n\
+                     // the peer's static key stays a claim until {until}.\n",
+                    i + 1
+                ));
+            } else {
+                out.push_str(&format!(
+                    "// Completing proves nothing about the peer: its key stays a claim\n\
+                     // until {until}.\n"
+                ));
+            }
+            if claimed {
+                out.push_str(&format!(
+                    "// `payload{}` is `Claimed`: its sender's static is not proven yet.\n",
+                    i + 1
+                ));
+            }
+            out.push_str(&format!(
+                "let {binding} = mid.complete({complete_args})?;\n"
             ));
             continue;
         }
@@ -1095,6 +1260,9 @@ fn gen_role(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> TokenStream {
             out.extend(gen_write_message(ctx, flow, role, msg));
         } else {
             out.extend(gen_read_message(ctx, flow, role, msg));
+            if split_read_on(msg, line) {
+                out.extend(gen_split_read(ctx, flow, role, msg));
+            }
         }
         if has_tok(line, Tok::E) {
             if ours {
@@ -1258,7 +1426,8 @@ fn token_bullet(tok: Tok, sending: bool) -> &'static str {
             "`ekem` — reads the ciphertext and decapsulates it with our ephemeral \
              key, which is then destroyed, mixing the secret into the key schedule. \
              A ciphertext that does not decapsulate correctly is not detected \
-             here: the message's authentication tag fails (`DecryptionFailed`)"
+             here: the message's authentication tag fails (`DecryptionFailed`); \
+             an error from the provider itself is `HandshakeError::Crypto`"
         }
         (Tok::Skem, true) => {
             "`skem` — encapsulates a fresh secret to the peer's static key, writes \
@@ -1269,8 +1438,10 @@ fn token_bullet(tok: Tok, sending: bool) -> &'static str {
         (Tok::Skem, false) => {
             "`skem` — reads (and decrypts) the ciphertext and decapsulates it with \
              our static key, mixing the secret into the key schedule; the next \
-             thing we send proves our static key to the peer. Any decapsulation \
-             error is reported as `DecryptionFailed`, like a failed tag"
+             thing we send proves our static key to the peer. A ciphertext the key \
+             rejects is not detected here (a later tag in this message fails, \
+             `DecryptionFailed`); an error from the provider itself is \
+             `HandshakeError::Crypto`"
         }
         (Tok::Psk, _) => "`psk` — mixes the pre-shared key into the key schedule",
         (Tok::Ee | Tok::Es | Tok::Se | Tok::Ss, _) => {
@@ -1334,8 +1505,9 @@ fn payload_doc(ctx: &Ctx<'_>, msg: usize, n: usize, sending: bool) -> String {
                     "\n\nThe message also carries a {n}-byte application payload, \
                      returned on success as a `Claimed<[u8; {n}]>`. {integrity} Its \
                      sender's static key is known but **not yet proven**, so {who}: \
-                     release it with the confirmed `Transport`'s `vouch` (or read it, \
-                     unchecked, with `Claimed::unverified`)."
+                     release it {release} (or read it, unchecked, with \
+                     `Claimed::unverified`).",
+                    release = Flow::new(ctx.input).claim_release(ctx.input, msg)
                 )
             } else {
                 format!(
@@ -1512,14 +1684,11 @@ fn gen_read_method(
 ) -> TokenStream {
     let line = &ctx.input.messages[msg];
     let size = ctx.size_path(msg);
-    let support = quote!(::hiss::noise::support);
     let method = match style {
         ReadStyle::Plain => method_ident(false, msg),
         ReadStyle::Lookup | ReadStyle::Verify => with_ident(msg),
     };
     let (next_ty, next_expr) = next_state(ctx, flow, role, msg);
-    let pubkey = ctx.pubkey_ty();
-    let claimed_key = quote!(::hiss::noise::Claimed<&#pubkey>);
 
     let mut doc = message_doc(ctx, flow, role, msg, false);
     let with = with_ident(msg);
@@ -1558,9 +1727,60 @@ fn gen_read_method(
         ReadStyle::Plain => {}
     }
 
+    if split_read_on(msg, line) {
+        let intro = intro_ident(msg);
+        let and_psk = if psk_at_complete(line) {
+            ", and supply the PSK only on acceptance"
+        } else {
+            ""
+        };
+        doc.push_str(&format!(
+            "\n\nTo hold the decision on the claimed identity **across event-loop \
+             turns** instead of inside this call{and_psk}, use \
+             [`{intro}`](Self::{intro})."
+        ));
+    }
+
+    let (args, stmts) = read_token_stmts(ctx, style, &line.tokens, false);
+    let (ret_ty, tail, ok_expr) = recv_tail_arm(
+        ctx,
+        msg,
+        &(next_ty, next_expr),
+        quote!(&message[__hiss_cursor..]),
+    );
+
+    quote! {
+        #[doc = #doc]
+        pub fn #method(
+            mut self,
+            message: &[u8; #size]
+            #args
+        ) -> ::core::result::Result<#ret_ty, ::hiss::noise::HandshakeError> {
+            let __hiss_cursor = 0usize;
+            #stmts
+            #tail
+            ::core::result::Result::Ok(#ok_expr)
+        }
+    }
+}
+
+/// Per-token parameters and statements for a received KEM message's token
+/// slice: the one engine-call sequence behind every KEM read surface (the
+/// one-shot read, its `_with` variant, and the staged pair, which splits it
+/// in two). With `expose_s`, a `Plain`-style `s` binds the revealed static
+/// as `__hiss_remote_static`, for the staged `intro`, which returns it.
+fn read_token_stmts(
+    ctx: &Ctx<'_>,
+    style: ReadStyle,
+    tokens: &[(Tok, Span)],
+    expose_s: bool,
+) -> (TokenStream, TokenStream) {
+    let support = quote!(::hiss::noise::support);
+    let pubkey = ctx.pubkey_ty();
+    let claimed_key = quote!(::hiss::noise::Claimed<&#pubkey>);
     let mut args = TokenStream::new();
     let mut stmts = TokenStream::new();
-    for (tok, _) in &line.tokens {
+    for (tok, _) in tokens {
         match tok {
             Tok::E => stmts.extend(quote! {
                 let (_, __hiss_n) =
@@ -1582,6 +1802,11 @@ fn gen_read_method(
                     });
                 }
                 ReadStyle::Lookup => stmts.extend(quote! {
+                    let (__hiss_remote_static, __hiss_n) =
+                        #support::recv_s_kem(&mut self.inner, &message[__hiss_cursor..])?;
+                    let __hiss_cursor = __hiss_cursor + __hiss_n;
+                }),
+                ReadStyle::Plain if expose_s => stmts.extend(quote! {
                     let (__hiss_remote_static, __hiss_n) =
                         #support::recv_s_kem(&mut self.inner, &message[__hiss_cursor..])?;
                     let __hiss_cursor = __hiss_cursor + __hiss_n;
@@ -1624,7 +1849,22 @@ fn gen_read_method(
             }
         }
     }
+    (args, stmts)
+}
 
+/// The tail of a received KEM message: the return type, the statements that
+/// decrypt and verify it from `input` (the message's un-read bytes) and the
+/// success value — the payload `Claimed` where [`Flow::claimed_payload`]
+/// says so.
+fn recv_tail_arm(
+    ctx: &Ctx<'_>,
+    msg: usize,
+    next: &(TokenStream, TokenStream),
+    input: TokenStream,
+) -> (TokenStream, TokenStream, TokenStream) {
+    let support = quote!(::hiss::noise::support);
+    let line = &ctx.input.messages[msg];
+    let (next_ty, next_expr) = next;
     let claimed = Flow::claimed_payload(ctx.input, msg);
     let (ret_ty, tail, ok_expr) = match line.payload {
         Some(payload) => {
@@ -1634,7 +1874,7 @@ fn gen_read_method(
                     quote!((::hiss::noise::Claimed<[u8; #n]>, #next_ty)),
                     quote! {
                         let mut __hiss_payload = [0u8; #n];
-                        #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut __hiss_payload)?;
+                        #support::recv_tail_kem(&mut self.inner, #input, &mut __hiss_payload)?;
                         let __hiss_payload = #support::claim(&self.inner, __hiss_payload);
                     },
                     quote!((__hiss_payload, #next_expr)),
@@ -1644,7 +1884,7 @@ fn gen_read_method(
                     quote!(([u8; #n], #next_ty)),
                     quote! {
                         let mut __hiss_payload = [0u8; #n];
-                        #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut __hiss_payload)?;
+                        #support::recv_tail_kem(&mut self.inner, #input, &mut __hiss_payload)?;
                     },
                     quote!((__hiss_payload, #next_expr)),
                 )
@@ -1653,7 +1893,7 @@ fn gen_read_method(
         None => (
             quote!(#next_ty),
             quote! {
-                #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut [])?;
+                #support::recv_tail_kem(&mut self.inner, #input, &mut [])?;
                 // Bound first: `Ok(split(..)?)` would trip
                 // `clippy::needless_question_mark` in the caller's crate.
                 let __hiss_next = #next_expr;
@@ -1661,18 +1901,437 @@ fn gen_read_method(
             quote!(__hiss_next),
         ),
     };
+    (ret_ty, tail, ok_expr)
+}
+
+// ── The staged first-message read ────────────────────────────────
+
+/// Whether a received KEM message gets the staged `intro`/`complete` pair:
+/// the first message, ending in the sender's static `s` — optionally
+/// followed by a `psk` — where an `skem` to the reader's static precedes that
+/// `s`. `intro` pays everything through the `s` (the `skem` decapsulation
+/// with the reader's static key included); `complete` pays a trailing `psk`
+/// and the tail. Ships for pqIK and pqIKpsk1. A first message whose `s`
+/// travels in the clear (pqIN, pqIX) does not qualify: its one-shot read
+/// performs no decapsulation, so there is nothing for a suspension to defer
+/// that `read_message_1_with` and the next state's `claimed_static()` do not
+/// already give. Later messages are excluded, as for DH, until something
+/// needs them.
+pub(super) fn split_read_on(msg: usize, line: &Line) -> bool {
+    msg == 0
+        && matches!(
+            line.tokens.as_slice(),
+            [.., (Tok::S, _)] | [.., (Tok::S, _), (Tok::Psk, _)]
+        )
+        && line.tokens[..intro_split(line)]
+            .iter()
+            .any(|(t, _)| *t == Tok::Skem)
+}
+
+/// The staged read of a qualifying KEM first message (see
+/// [`split_read_on`]): `read_message_1_intro`, the owned mid-state, and its
+/// consuming `complete` — the DH generator's shape, with the claimed static
+/// as a `Claimed` value. The statements are the one-shot read's
+/// ([`read_token_stmts`], [`recv_tail_arm`]) split at [`intro_split`], so
+/// the transcript is the same.
+fn gen_split_read(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenStream {
+    let line = &ctx.input.messages[msg];
+    let vis = &ctx.input.vis;
+    let name = ctx.name;
+    let state = ctx.state_ident(role, msg);
+    let mid = format_ident!("{}{}Msg{}Intro", ctx.name, role.name(), msg + 1);
+    let curve = ctx.curve;
+    let pubkey = ctx.pubkey_ty();
+    let inner_ty = ctx.inner_ty();
+    let size = ctx.size_path(msg);
+    let read_method = method_ident(false, msg);
+    let intro_method = intro_ident(msg);
+    let with_method = with_ident(msg);
+    let tail_const = format_ident!("MSG{}_INTRO_TAIL", msg + 1);
+    let next = next_state(ctx, flow, role, msg);
+    let support = quote!(::hiss::noise::support);
+
+    let split = intro_split(line);
+    let prefix = &line.tokens[..split];
+    let (intro_args, intro_stmts) = read_token_stmts(ctx, ReadStyle::Plain, prefix, true);
+    let (complete_args, complete_stmts) =
+        read_token_stmts(ctx, ReadStyle::Plain, &line.tokens[split..], false);
+    let psk_late = psk_at_complete(line);
+    let (unpaid, wait) = if psk_late {
+        ("the pattern's `psk` and the message's tail", "wait")
+    } else {
+        ("the message's tail", "waits")
+    };
+    let proof_point = Flow::proof_point(ctx.input, role);
+    // A `psk` anywhere in message 1 keys its tail, so a successful read
+    // does show that the writer held the PSK chosen for it. When the `psk`
+    // comes before the `s`, that PSK went to the intro, which already fails
+    // on a wrong one: the sentence names the whole read, not `complete()`.
+    let complete_shows = if psk_late {
+        "; a successful `complete()` shows only that message 1 was written \
+         with the PSK you chose"
+    } else if has_tok(line, Tok::Psk) {
+        "; a successful read shows only that message 1 was written with the \
+         PSK you chose"
+    } else {
+        ""
+    };
+
+    let mut intro_doc = format!(
+        "Begin reading handshake message 1 (`{}`) in two stages: the read \
+         stops at the peer's claimed static key and hands control back, \
+         instead of [`{with_method}`](Self::{with_method})'s closure deciding \
+         inside the read. Token by token, this call performs:\n",
+        line.render(),
+    );
+    for (tok, _) in prefix {
+        if *tok == Tok::S {
+            intro_doc.push_str(
+                "\n* `s` — reads and decrypts the peer's static public key and \
+                 validates it: returned as a **`Claimed`** key, and observable \
+                 on the mid-state via `claimed_static()`",
+            );
+        } else {
+            intro_doc.push_str(&format!("\n* {}", token_bullet(*tok, false)));
+        }
+    }
+    intro_doc.push_str(&format!(
+        "\n\nThe `skem` decapsulation with our static key is paid here, before \
+         the claimed identity is known. Still unpaid: {unpaid}, which {wait} in \
+         the returned [`{mid}`]; it owns the message's remaining \
+         [`{name}::{tail_const}`] bytes and borrows nothing. Continue with \
+         [`complete`]({mid}::complete), or drop the mid-state to reject the \
+         peer.\n\nThe key is a **claim**: in a KEM handshake nothing in message \
+         1 proves the peer holds its private half, and `complete()` does not \
+         either{complete_shows}. It is proven only when the peer sends under a \
+         key that depends on our `skem` to it — for this pattern, \
+         {proof_point}."
+    ));
+    if psk_late {
+        intro_doc.push_str(&format!(
+            "\n\nThis pattern's `psk` follows the `s`, so it is \
+             [`complete`]({mid}::complete)'s argument: choose it once the \
+             claimed identity is in hand. A wrong PSK fails `complete()`'s tag."
+        ));
+    }
+    intro_doc.push_str(
+        "\n\nOn failure this returns the error and yields neither the claimed \
+         key nor a mid-state: an error from the KEM provider's decapsulation is \
+         `HandshakeError::Crypto`, and anything about the message's bytes is \
+         another variant.",
+    );
+
+    let mid_doc = format!(
+        "**{name}** {} — suspended inside message 1 (`{}`), after its `s` and \
+         before {unpaid}: created by [`{intro_method}`]({state}::{intro_method}), \
+         finished by [`complete`](Self::complete).\n\nA self-contained owned \
+         value: the handshake state plus the message's remaining \
+         [`{name}::{tail_const}`] bytes. Dropping it abandons the handshake; key \
+         material is scrubbed on drop by the handshake state's own `Drop` \
+         implementations.",
+        role.name().to_lowercase(),
+        line.render(),
+    );
+    let claimed_doc = "The peer's static public key as message 1's `s` revealed \
+                       it — a **claim**, proven only when the peer later sends \
+                       under a key that depends on our `skem` to it. Use it to \
+                       filter or to choose a PSK, never as an authenticated \
+                       identity.";
+
+    let (ret_ty, tail_stmts, ok_expr) = recv_tail_arm(ctx, msg, &next, quote!(&self.tail));
+    let pays = if psk_late {
+        "mixes the supplied `psk` into the key schedule, then decrypts and \
+         verifies the message's tail"
+    } else {
+        "decrypts and verifies the message's tail"
+    };
+    let mut complete_doc = format!(
+        "Finish reading message 1: {pays}.\n\nOn success this returns exactly \
+         what the one-shot [`{read_method}`]({state}::{read_method}) would have — \
+         the same transcript, so the handshake continues as if the read had not \
+         been suspended. On failure it returns the error and yields neither \
+         payload nor state."
+    );
+    if psk_late {
+        complete_doc.push_str(
+            " A wrong PSK fails this call's tag, exactly as it fails the one-shot \
+             read.",
+        );
+    }
 
     quote! {
-        #[doc = #doc]
-        pub fn #method(
-            mut self,
-            message: &[u8; #size]
-            #args
-        ) -> ::core::result::Result<#ret_ty, ::hiss::noise::HandshakeError> {
-            let __hiss_cursor = 0usize;
-            #stmts
-            #tail
-            ::core::result::Result::Ok(#ok_expr)
+        impl<CP> #state<CP>
+        where
+            CP: ::hiss::provider::KemProvider<#curve>,
+        {
+            #[doc = #intro_doc]
+            pub fn #intro_method(
+                mut self,
+                message: &[u8; #size]
+                #intro_args
+            ) -> ::core::result::Result<(::hiss::noise::Claimed<#pubkey>, #mid<CP>), ::hiss::noise::HandshakeError>
+            {
+                let __hiss_cursor = 0usize;
+                #intro_stmts
+                ::core::debug_assert_eq!(
+                    __hiss_cursor + #name::#tail_const,
+                    #size,
+                    "message size bookkeeping"
+                );
+                let mut __hiss_tail = [0u8; #name::#tail_const];
+                __hiss_tail.copy_from_slice(&message[__hiss_cursor..]);
+                let __hiss_claimed = #support::claim(&self.inner, __hiss_remote_static);
+                ::core::result::Result::Ok((__hiss_claimed, #mid { inner: self.inner, tail: __hiss_tail }))
+            }
         }
+
+        #[allow(dead_code)]
+        #[doc = #mid_doc]
+        #[must_use = "dropping this abandons the handshake; call `complete()` to finish reading message 1"]
+        #vis struct #mid<CP>
+        where
+            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+        {
+            inner: #inner_ty,
+            tail: [u8; #name::#tail_const],
+        }
+
+        impl<CP> #mid<CP>
+        where
+            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+        {
+            #[doc = #claimed_doc]
+            pub fn claimed_static(&self) -> ::hiss::noise::Claimed<&#pubkey> {
+                #support::claimed_remote_static(&self.inner)
+                    .expect("set by this message's `s` token; guaranteed by the state machine")
+            }
+        }
+
+        impl<CP> #mid<CP>
+        where
+            CP: ::hiss::provider::KemProvider<#curve>,
+        {
+            #[doc = #complete_doc]
+            pub fn complete(
+                mut self
+                #complete_args
+            ) -> ::core::result::Result<#ret_ty, ::hiss::noise::HandshakeError>
+            {
+                #complete_stmts
+                #tail_stmts
+                ::core::result::Result::Ok(#ok_expr)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(body: &str) -> NoiseInput {
+        syn::parse_str(body).expect("pattern parses")
+    }
+
+    /// The generated items of a suite-mode KEM pattern, as one string; doc
+    /// text sits inside it as `#[doc = "…"]` literals, one per paragraph
+    /// group, so a sentence without a line break is found verbatim.
+    fn expanded(body: &str) -> String {
+        let input = parse(body);
+        check_rules(&input).expect("a valid pattern");
+        let suite = input.suite.as_ref().expect("suite mode");
+        expand_suite(&input, suite).to_string()
+    }
+
+    const PQ_IK: &str = "pub PqIK as \"pqIK\"<MlKem768, ChaChaPoly, Blake2b> \
+                         { <- s ... -> skem, e, s [8] <- ekem, skem }";
+    const PQ_IKPSK1: &str = "pub PqIKpsk1 as \"pqIKpsk1\"<MlKem768, ChaChaPoly, Blake2b> \
+                             { <- s ... -> skem, e, s, psk [8] <- ekem, skem }";
+    /// Valid under the KEM rules and staged, but the responder is confirmed by
+    /// handshake message 3, not by a transport record.
+    const PQ_IK_THREE: &str = "pub PqIKthree as \"pqIKthree\"<MlKem768, ChaChaPoly, Blake2b> \
+                               { <- s ... -> skem, e, s [8] <- ekem, skem [8] -> psk [8] }";
+    const PQ_KX: &str = "pub PqKX as \"pqKX\"<MlKem768, ChaChaPoly, Blake2b> \
+                         { -> s ... -> e [8] <- ekem, skem, s [8] -> skem [8] }";
+    const PQ_XX: &str = "pub PqXX as \"pqXX\"<MlKem768, ChaChaPoly, Blake2b> \
+                         { -> e [8] <- ekem, s [8] -> skem, s [8] <- skem [8] }";
+
+    #[test]
+    fn kem_staged_read_predicate() {
+        for (body, staged) in [
+            (PQ_IK, [true, false, false]),
+            (PQ_IKPSK1, [true, false, false]),
+            (PQ_IK_THREE, [true, false, false]),
+            (
+                "pub A as \"pqA\"<K, C, H> { <- s ... -> skem, e, psk, s <- ekem, skem }",
+                [true, false, false],
+            ),
+            (
+                "pub B as \"pqB\"<K, C, H> { -> e, s, psk <- ekem, skem }",
+                [false, false, false],
+            ),
+            (
+                "pub PqIN as \"pqIN\"<K, C, H> { -> e, s <- ekem, skem }",
+                [false, false, false],
+            ),
+            (
+                "pub PqIX as \"pqIX\"<K, C, H> { -> e, s <- ekem, skem, e, s -> skem }",
+                [false, false, false],
+            ),
+            (
+                "pub PqNK as \"pqNK\"<K, C, H> { <- s ... -> skem, e <- ekem }",
+                [false, false, false],
+            ),
+            (
+                "pub PqKK as \"pqKK\"<K, C, H> { -> s <- s ... -> skem, e <- ekem, skem }",
+                [false, false, false],
+            ),
+            // Message 3 (`skem, s`) has the shape, but only message 1 stages.
+            (PQ_XX, [false, false, false]),
+        ] {
+            let input = parse(body);
+            // Every input is a valid pattern, so the predicate is exercised
+            // only on what `noise!` would accept.
+            check_rules(&input).expect(body);
+            for (msg, line) in input.messages.iter().enumerate() {
+                let want = staged.get(msg).copied().unwrap_or(false);
+                assert_eq!(
+                    split_read_on(msg, line),
+                    want,
+                    "{body}, message {}",
+                    msg + 1
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kem_staged_docs_say_where_the_claim_is_proven() {
+        // pqIK: pending responder — its first transport record.
+        let ik = expanded(PQ_IK);
+        assert!(ik.contains("is a **claim**"));
+        assert!(ik.contains("and `complete()` does not either. It is proven"));
+        assert!(ik.contains(
+            "for this pattern, its first transport record, which the \
+             `PendingTransport` this handshake completes into checks in `confirm()`."
+        ));
+        assert!(ik.contains(
+            "// Completing proves nothing about the peer: its key stays a claim\\n\
+             // until its first transport record."
+        ));
+        assert!(!ik.contains("written with the PSK"));
+        assert!(ik.contains("which waits in"));
+        assert!(ik.contains("The `skem` decapsulation with our static key is paid here"));
+
+        // pqIKpsk1: completing shows PSK knowledge, and only that.
+        let psk1 = expanded(PQ_IKPSK1);
+        assert!(psk1.contains(
+            "and `complete()` does not either; a successful `complete()` shows only \
+             that message 1 was written with the PSK you chose. It is proven"
+        ));
+        assert!(psk1.contains(
+            "// Completing shows only that message 1 was written with this PSK;\\n\
+             // the peer's static key stays a claim until its first transport record."
+        ));
+        assert!(!psk1.contains("Completing proves nothing"));
+        assert!(psk1.contains("which wait in"));
+        assert!(psk1.contains("let (payload1, hs) = mid.complete(&psk)?;"));
+
+        // A `psk` ahead of the `s`: the intro takes the PSK and already fails
+        // on a wrong one, so the sentence names the whole read.
+        let early = expanded(
+            "pub PqEarly as \"pqEarly\"<MlKem768, ChaChaPoly, Blake2b> \
+             { <- s ... -> skem, e, psk, s [8] <- ekem, skem }",
+        );
+        assert!(early.contains(
+            "and `complete()` does not either; a successful read shows only \
+             that message 1 was written with the PSK you chose. It is proven"
+        ));
+        assert!(
+            !early.contains("a successful `complete()` shows"),
+            "{early}"
+        );
+
+        // Three messages: proven by handshake message 3, no pending state.
+        let three = expanded(PQ_IK_THREE);
+        assert!(three.contains(
+            "for this pattern, its handshake message 3, which `read_message_3` verifies"
+        ));
+        assert!(three.contains("until its message 3."));
+        assert!(!three.contains("first transport record"), "{three}");
+        assert!(!three.contains("PendingTransport"), "{three}");
+        // Message 3 is the last one: the handshake completes, it does not go on.
+        assert!(three.contains(
+            "which `read_message_3` verifies; the handshake then completes into a \
+             `Transport` with the key proven"
+        ));
+    }
+
+    /// One Authentication bullet (or one sentence's tail) of the expansion
+    /// string: the text from `start` to the end of its line — the next
+    /// escaped newline or the end of the doc literal, whichever comes first —
+    /// so each assertion is local to that bullet.
+    fn bullet<'a>(text: &'a str, start: &str) -> &'a str {
+        let at = text
+            .find(start)
+            .unwrap_or_else(|| panic!("{start:?} in {text}"));
+        let rest = &text[at..];
+        let end = [rest.find("\\n"), rest.find('"')]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    #[test]
+    fn kem_claimed_payloads_are_released_where_their_reader_completes() {
+        const PENDING: &str = "with `vouch` on the `Transport` that \
+                               `PendingTransport::confirm` returns, before any `split` \
+                               or `into_datagram` (neither the split nor the datagram \
+                               halves can vouch)";
+        const COMPLETED: &str = "with the `Transport`'s `vouch` once the handshake \
+                                 completes, before any `split` or `into_datagram` \
+                                 (neither the split nor the datagram halves can vouch)";
+
+        // pqIK: the responder reads msg 1 and ends pending.
+        let ik = expanded(PQ_IK);
+        let b = bullet(&ik, "The payload of message 1, read by the responder");
+        assert!(b.contains(PENDING), "{b}");
+        assert!(!b.contains("once the handshake completes"), "{b}");
+        let b = bullet(
+            &ik,
+            "anyone could have sent it under that identity: release it",
+        );
+        assert!(b.contains(PENDING), "{b}");
+
+        // Three messages: every role completes into a proven `Transport`.
+        let three = expanded(PQ_IK_THREE);
+        let b = bullet(&three, "The payload of message 1, read by the responder");
+        assert!(b.contains(COMPLETED), "{b}");
+        assert!(
+            !three.contains("`PendingTransport::confirm` returns"),
+            "{three}"
+        );
+
+        // pqKX: the responder reads msg 1 and completes into a `Transport`.
+        let kx = expanded(PQ_KX);
+        let b = bullet(&kx, "The payload of message 1, read by the responder");
+        assert!(b.contains(COMPLETED), "{b}");
+        assert!(!b.contains("PendingTransport"), "{b}");
+
+        // pqXX: msg 2 is read by the initiator (proven `Transport`), msg 3 by
+        // the responder (pending) — two bullets, two release paths, in the
+        // order of their messages.
+        let xx = expanded(PQ_XX);
+        let two = bullet(&xx, "The payload of message 2, read by the initiator");
+        assert!(two.contains(COMPLETED), "{two}");
+        assert!(!two.contains("PendingTransport"), "{two}");
+        let three = bullet(&xx, "The payload of message 3, read by the responder");
+        assert!(three.contains(PENDING), "{three}");
+        assert!(
+            xx.find("The payload of message 2") < xx.find("The payload of message 3"),
+            "bullets in message order"
+        );
     }
 }

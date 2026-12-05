@@ -1,6 +1,6 @@
 //! Negative and API-contract tests for PQNoise handshakes: tampering,
-//! malformed and unreduced keys, wrong PSKs, the one indistinguishable
-//! failure, the `confirm` / `vouch` contract, a forging initiator, coin
+//! malformed and unreduced keys, wrong PSKs, the provider-fault error, the
+//! `confirm` / `vouch` contract, a forging initiator, coin
 //! order, message sizes and protocol names.
 
 mod common;
@@ -277,13 +277,13 @@ fn wrong_psk_fails_the_first_tag() {
     assert!(matches!(err, HandshakeError::DecryptionFailed));
 }
 
-// ── One indistinguishable failure ───────────────────────────────────
+// ── Provider faults ─────────────────────────────────────────────────
 
 #[derive(Debug)]
 struct Boom;
 impl std::fmt::Display for Boom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("provider detail that must not surface")
+        f.write_str("provider fault")
     }
 }
 impl std::error::Error for Boom {}
@@ -308,6 +308,9 @@ struct Wrap {
     inner: Prov,
     /// Every decapsulation fails with a provider error.
     fail_decaps: bool,
+    /// Only decapsulations with the static key whose public half this is
+    /// fail (an enclave-held static beside software ephemerals).
+    fail_static: Option<MlKem768PublicKey>,
     /// Claim `victim` as the public half of `own` (a forger's static).
     forge: Option<(MlKem768PublicKey, MlKem768PublicKey)>,
 }
@@ -317,6 +320,7 @@ impl Wrap {
         Self {
             inner: prov(seed),
             fail_decaps: false,
+            fail_static: None,
             forge: None,
         }
     }
@@ -355,18 +359,19 @@ impl KemProvider<MlKem768> for Wrap {
         key: &MlKem768PrivateKey,
         ciphertext: &MlKem768Ciphertext,
     ) -> Result<<MlKem768 as KemCurve>::SharedSecret, WrapError> {
-        if self.fail_decaps {
+        if self.fail_decaps || self.fail_static.as_ref() == Some(key.public_key()) {
             return Err(WrapError::Boom(Boom));
         }
         KemProvider::<MlKem768>::decapsulate(&self.inner, key, ciphertext).map_err(WrapError::Inner)
     }
 }
 
-/// A KEM provider error while reading is `DecryptionFailed` — the same
-/// variant, the same text and no source as a failed tag — whether it comes
-/// from the ephemeral (`ekem`) or the static (`skem`) decapsulation.
+/// A KEM provider error while reading is `HandshakeError::Crypto`, carrying
+/// the provider's own error as its source, whether it comes from the
+/// ephemeral (`ekem`) or the static (`skem`) decapsulation; a failed tag is
+/// still `DecryptionFailed`, with no source.
 #[test]
-fn kem_provider_errors_are_indistinguishable_from_a_bad_tag() {
+fn kem_provider_errors_are_distinct_from_a_bad_tag() {
     // A genuine tag failure, for reference.
     let (mut m1, _) = PqNK::initiator(prov(1), PRO, pair(11).1)
         .write_message_1()
@@ -378,9 +383,11 @@ fn kem_provider_errors_are_indistinguishable_from_a_bad_tag() {
         .read_message_1(&m1)
         .err()
         .unwrap();
+    assert!(matches!(tag_failure, HandshakeError::DecryptionFailed));
+    assert!(tag_failure.source().is_none());
 
     // `skem`: the responder's static decapsulation fails.
-    let (m1, hs) = PqNK::initiator(Wrap::honest(1), PRO, pair(11).1)
+    let (m1, _) = PqNK::initiator(Wrap::honest(1), PRO, pair(11).1)
         .write_message_1()
         .unwrap();
     let mut failing = Wrap::honest(2);
@@ -397,7 +404,6 @@ fn kem_provider_errors_are_indistinguishable_from_a_bad_tag() {
         .read_message_1(&m1)
         .unwrap();
     let (m2, _) = rs.write_message_2().unwrap();
-    let _ = hs;
     let mut failing = Wrap::honest(1);
     failing.fail_decaps = true;
     let (_, hs) = PqNK::initiator(failing, PRO, pair(11).1)
@@ -405,12 +411,112 @@ fn kem_provider_errors_are_indistinguishable_from_a_bad_tag() {
         .unwrap();
     let ekem_failure = hs.read_message_2(&m2).err().unwrap();
 
-    for e in [&tag_failure, &skem_failure, &ekem_failure] {
-        assert!(matches!(e, HandshakeError::DecryptionFailed), "{e:?}");
-        assert!(e.source().is_none());
-        assert_eq!(e.to_string(), tag_failure.to_string());
-        assert!(!format!("{e:?}").contains("must not surface"));
+    for e in [&skem_failure, &ekem_failure] {
+        assert!(matches!(e, HandshakeError::Crypto(_)), "{e:?}");
+        let source = e.source().expect("the provider's error is the source");
+        assert!(matches!(
+            source.downcast_ref::<WrapError>(),
+            Some(WrapError::Boom(_))
+        ));
+        assert_ne!(e.to_string(), tag_failure.to_string());
     }
+}
+
+/// A responder whose provider fails transiently on message 1 retries by
+/// reading the same message with a fresh responder state: the handshake then
+/// completes as if the fault never happened.
+#[test]
+fn a_transient_decapsulation_fault_is_retried_with_a_fresh_responder() {
+    let (r_static, r_pub) = pair(11);
+    let (m1, ini) = PqNK::initiator(Wrap::honest(1), PRO, r_pub)
+        .write_message_1()
+        .unwrap();
+    let mut failing = Wrap::honest(2);
+    failing.fail_decaps = true;
+    let first = PqNK::responder(failing, PRO, r_static.duplicate())
+        .unwrap()
+        .read_message_1(&m1);
+    assert!(matches!(first, Err(HandshakeError::Crypto(_))));
+    // Retry: a new responder state over the same static, the same bytes.
+    let rs = PqNK::responder(Wrap::honest(3), PRO, r_static)
+        .unwrap()
+        .read_message_1(&m1)
+        .unwrap();
+    let (m2, mut r_tr) = rs.write_message_2().unwrap();
+    let mut i_tr = ini.read_message_2(&m2).unwrap();
+    let mut ct = [0u8; 2 + 16];
+    let n = i_tr.send(b"hi", &mut ct).unwrap();
+    let mut pt = [0u8; 2];
+    assert_eq!(r_tr.receive(&ct[..n], &mut pt).unwrap(), 2);
+}
+
+/// A static-key decapsulation fault in a later message is `Crypto` too, but
+/// it cannot be retried by re-reading: the state that read it is consumed,
+/// and a new state expects message 1. The handshake restarts from message 1.
+#[test]
+fn a_static_key_fault_after_message_1_restarts_the_handshake() {
+    // pqIK initiator, message 2 `ekem, skem`: the `skem` is decapsulated with
+    // the initiator's static key; the `ekem` before it already used and
+    // destroyed the ephemeral.
+    let (i_static, i_pub) = pair(10);
+    let (r_static, r_pub) = pair(11);
+    let mut enclave = Wrap::honest(1);
+    enclave.fail_static = Some(i_pub.clone());
+    let (m1, ini) = PqIK::initiator(enclave, PRO, r_pub.clone())
+        .write_message_1(i_static.duplicate(), &[7; 8])
+        .unwrap();
+    let (_p1, rs) = PqIK::responder(prov(2), PRO, r_static.duplicate())
+        .unwrap()
+        .read_message_1(&m1)
+        .unwrap();
+    let (m2, _pending) = rs.write_message_2(&[8; 8]).unwrap();
+    let Err(HandshakeError::Crypto(source)) = ini.read_message_2(&m2) else {
+        panic!("a static-key fault at message 2 is Crypto");
+    };
+    assert!(matches!(
+        source.downcast_ref::<WrapError>(),
+        Some(WrapError::Boom(_))
+    ));
+    // Restart: a fresh initiation, a fresh responder, the same statics.
+    let (m1, ini) = PqIK::initiator(Wrap::honest(3), PRO, r_pub)
+        .write_message_1(i_static, &[7; 8])
+        .unwrap();
+    let (_p1, rs) = PqIK::responder(prov(4), PRO, r_static)
+        .unwrap()
+        .read_message_1(&m1)
+        .unwrap();
+    let (m2, _pending) = rs.write_message_2(&[8; 8]).unwrap();
+    assert!(ini.read_message_2(&m2).is_ok());
+
+    // pqXX responder, message 3 `skem, s`: the `skem` is to the responder's
+    // static, read after two messages.
+    let (i_static, _) = pair(20);
+    let (r_static, r_pub) = pair(21);
+    let mut enclave = Wrap::honest(5);
+    enclave.fail_static = Some(r_pub);
+    let (m1, ih) = PqXX::initiator(prov(6), PRO)
+        .write_message_1(&[1; 8])
+        .unwrap();
+    let (_, rh) = PqXX::responder(enclave, PRO).read_message_1(&m1).unwrap();
+    let (m2, rh) = rh.write_message_2(r_static.duplicate(), &[2; 8]).unwrap();
+    let (_, ih) = ih.read_message_2(&m2).unwrap();
+    let (m3, _ih) = ih.write_message_3(i_static.duplicate(), &[3; 8]).unwrap();
+    let Err(HandshakeError::Crypto(_)) = rh.read_message_3(&m3) else {
+        panic!("a static-key fault at message 3 is Crypto");
+    };
+    // Restart from message 1.
+    let (m1, ih) = PqXX::initiator(prov(7), PRO)
+        .write_message_1(&[1; 8])
+        .unwrap();
+    let (_, rh) = PqXX::responder(Wrap::honest(8), PRO)
+        .read_message_1(&m1)
+        .unwrap();
+    let (m2, rh) = rh.write_message_2(r_static, &[2; 8]).unwrap();
+    let (_, ih) = ih.read_message_2(&m2).unwrap();
+    let (m3, ih) = ih.write_message_3(i_static, &[3; 8]).unwrap();
+    let (_, rh) = rh.read_message_3(&m3).unwrap();
+    let (m4, _r_tr) = rh.write_message_4(&[4; 8]).unwrap();
+    assert!(ih.read_message_4(&m4).is_ok());
 }
 
 // ── Deferred authentication ─────────────────────────────────────────

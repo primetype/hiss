@@ -54,8 +54,9 @@
 #      more patterns reach. Last, each arm's rendered walkthroughs (the
 #      example blocks alone) are grepped for the lines it was chosen for (a
 #      `vouch`, a `confirm`, the identity hook's call, a one-way half bound
-#      by type), and the method docs of the reading role for the generated
-#      sentences on what a read proves and how a payload is keyed: dropping
+#      by type, the staged intro/complete pair), and the method docs of the
+#      reading role for the generated sentences on what a read proves, how
+#      a payload is keyed and where a `Claimed` payload is released: dropping
 #      one of those lines from a walkthrough that still compiles, or
 #      changing one of those sentences, goes red here. These needles cover
 #      the arms below, not every sentence the generator can write; the
@@ -152,7 +153,8 @@ main_rs="$work/main.rs"
 # pattern: pre-message keys, a PSK (plain, or a per-peer lookup), declared
 # payloads, an identity hook on a read that reveals `s`, a role that only
 # writes — and, on a msg1 ending `…, s, ss` (optionally with a trailing
-# `psk`), the staged third walkthrough (`read_message_1_intro` →
+# `psk`) or, for a KEM pattern, on a msg1 whose `s` follows an `skem`
+# (pqIK, pqIKpsk1), the staged third walkthrough (`read_message_1_intro` →
 # `complete`). The README's `XX` reaches none of those arms, so on its own
 # this gate would let a walkthrough that does not compile ship to every
 # consumer of every other pattern. These eight cover the DH generator:
@@ -190,7 +192,8 @@ main_rs="$work/main.rs"
 #
 #   PqIK      — responder completes into a `PendingTransport` and confirms;
 #               `Claimed` identity hook; `Claimed` msg-1 payload released by
-#               `vouch`; plain msg-2 payload. MlKem768 / ChaChaPoly / Sha512
+#               `vouch`; plain msg-2 payload; and the staged third
+#               walkthrough. MlKem768 / ChaChaPoly / Sha512
 #   PqXX      — `s` read mid-handshake (`claimed_static()` on the next
 #               state); `Claimed` msg-2 and msg-3 payloads; responder
 #               pending. MlKem1024 / AesGcm / Sha256
@@ -202,7 +205,8 @@ main_rs="$work/main.rs"
 #   PqN       — one-way: `TransportSend` / `TransportRecv` bound by type.
 #               MlKem1024 / ChaChaPoly / Sha256
 #   PqIKpsk1  — a PSK lookup over a `Claimed` identity; `Claimed` msg-1
-#               payload. MlKem768 / ChaChaPoly / Blake2b
+#               payload; and the staged third walkthrough, which takes the
+#               PSK at `complete()`. MlKem768 / ChaChaPoly / Blake2b
 #
 # The suites are spread deliberately: between them the arms spell **every**
 # type in `hiss-macros`' `HISS_SUITE_TYPES` — five DH curves and both KEMs
@@ -480,16 +484,17 @@ EOF
     ( cd "$dir" && cargo test --doc --quiet )
 
     # Every arm must carry its walkthroughs *as doctests*: one per role, plus
-    # the staged third on a msg1 ending `…, s, ss`. A generator arm that
-    # stops emitting a doctest — rather than degrading it to a sketch, which
-    # the grep below catches — would otherwise only make rustdoc collect
-    # fewer tests, and the step above would pass.
+    # the staged third on a msg1 ending `…, s, ss` or, for KEM, on a msg1
+    # whose `s` follows an `skem`. A generator arm that stops emitting a
+    # doctest — rather than degrading it to a sketch, which the grep below
+    # catches — would otherwise only make rustdoc collect fewer tests, and
+    # the step above would pass.
     echo "── $name: checking every arm carries its walkthrough doctests ──"
     local listed arm want got
     listed=$(cd "$dir" && cargo test --doc --quiet -- --list 2>/dev/null)
     for arm in XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3 arms::INpsk2:2 \
-               arms::X:3 arms::I1N:2 pq_arms::PqIK:2 pq_arms::PqXX:2 pq_arms::PqNX:2 \
-               pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:2; do
+               arms::X:3 arms::I1N:2 pq_arms::PqIK:3 pq_arms::PqXX:2 pq_arms::PqNX:2 \
+               pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:3; do
         want=${arm##*:}
         arm=${arm%:*}
         got=$(grep -cE "^src/lib\.rs - ${arm} \(line [0-9]+\)" <<<"$listed" || true)
@@ -544,6 +549,19 @@ EOF
         'only message 1’s ss DH stands behind it'
     require_in_docs "$docdir" arms::I1N@Responder \
         'The peer proves it holds the key with message 3.'
+    require_in_docs "$docdir" pq_arms::PqIK@Responder \
+        'The skem decapsulation with our static key is paid here' \
+        'and complete() does not either. It is proven'
+    require_in_docs "$docdir" pq_arms::PqIKpsk1@Responder \
+        'The skem decapsulation with our static key is paid here' \
+        'a successful complete() shows only that message 1 was written with the PSK you chose'
+    # Where a `Claimed` payload is released follows its reader's completion:
+    # pqXX's msg 2 is read by the initiator (a proven `Transport`), msg 3 by
+    # the pending responder.
+    require_in_docs "$docdir" pq_arms::PqXX \
+        'The initiator releases it with the Transport' \
+        'once the handshake completes, before any split or into_datagram' \
+        'The responder releases it with vouch on the Transport that PendingTransport::confirm returns, before any split or into_datagram'
     # Walkthrough lines, in the rendered example blocks only.
     require_in_examples "$docdir" XX \
         'hs.read_message_2_with(&msg2, accept_peer)' \
@@ -566,7 +584,9 @@ EOF
         'hiss::noise::TransportSend<K>' 'hiss::noise::TransportRecv<K>'
     require_in_examples "$docdir" pq_arms::PqIK \
         'hs.read_message_1_with(&msg1, accept_peer)' \
-        'pending.confirm(first_record, buf)' 'transport.vouch(payload1)'
+        'pending.confirm(first_record, buf)' 'transport.vouch(payload1)' \
+        'hs.read_message_1_intro(&msg1)' 'mid.complete()' \
+        'Completing proves nothing about the peer'
     require_in_examples "$docdir" pq_arms::PqXX \
         'hs.claimed_static(); // still a claim' \
         'transport.vouch(payload2)' 'transport.vouch(payload3)'
@@ -577,7 +597,9 @@ EOF
         'hiss::noise::TransportSend<PqN>' 'hiss::noise::TransportRecv<PqN>' \
         'configured, never confirmed'
     require_in_examples "$docdir" pq_arms::PqIKpsk1 \
-        'psk_for_peer' 'transport.vouch(payload1)'
+        'psk_for_peer' 'transport.vouch(payload1)' \
+        'hs.read_message_1_intro(&msg1)' 'mid.complete(&psk)' \
+        'written with this PSK'
     echo "── $name: OK ──"
 }
 

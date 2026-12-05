@@ -600,6 +600,129 @@ macro_rules! per_set {
                 assert!(enclave_decapsulation_failures() > before);
             }
 
+            // ---- a failing enclave inside a handshake ----------------------------------
+
+            /// pqIK over this parameter set, driven with the fake backend.
+            #[allow(dead_code)]
+            mod pq {
+                use super::*;
+                use hiss::noise::{Blake2b, ChaChaPoly};
+
+                hiss::noise! {
+                    pub PqIK as "pqIK"<$marker, ChaChaPoly, Blake2b> {
+                        <- s
+                        ...
+                        -> skem, e, s
+                        <- ekem, skem
+                    }
+                }
+            }
+            use pq::PqIK;
+
+            const PROLOGUE: &[u8] = b"hiss-apple unit";
+
+            /// Whether `e` is `HandshakeError::Crypto` whose source is this
+            /// crate's enclave decapsulation error.
+            fn is_enclave_decapsulation_fault(e: &hiss::noise::HandshakeError) -> bool {
+                let hiss::noise::HandshakeError::Crypto(source) = e else {
+                    return false;
+                };
+                matches!(
+                    source.downcast_ref::<Error>(),
+                    Some(Error::Enclave { operation: Operation::Decapsulate, .. })
+                )
+            }
+
+            /// The pending responder confirms on the initiator's first record.
+            fn confirm(
+                pending: hiss::noise::PendingTransport<PqIK>,
+                mut initiator: hiss::noise::Transport<PqIK>,
+            ) {
+                let (mut wire, mut out) = ([0u8; 64], [0u8; 64]);
+                let n = initiator.send(b"confirm", &mut wire).unwrap();
+                let (m, _) = pending.confirm(&wire[..n], &mut out).unwrap();
+                assert_eq!(&out[..m], b"confirm");
+            }
+
+            /// An enclave fault in the responder's message-1 `skem` is
+            /// `HandshakeError::Crypto` carrying this crate's error; a fresh
+            /// responder over the same static reads the same bytes and the
+            /// handshake completes.
+            #[test]
+            fn responder_decapsulation_fault_is_crypto_and_retried() {
+                let server = enclave_key();
+                let client = software_key(SoftwareReason::Requested);
+                let ((m1, initiator), _) = with_fake(Fake::default(), || {
+                    PqIK::initiator(provider(prefer()), PROLOGUE, server.public_key().clone())
+                        .write_message_1(client)
+                        .unwrap()
+                });
+
+                let before = enclave_decapsulation_failures();
+                let fault = Fake {
+                    decap_answer: answer(code::DECAPSULATE_FAILED),
+                    ..Fake::default()
+                };
+                let (got, calls) = with_fake(fault, || {
+                    PqIK::responder(provider(prefer()), PROLOGUE, server.duplicate())
+                        .unwrap()
+                        .read_message_1(&m1)
+                        .map(|_| ())
+                });
+                let e = got.unwrap_err();
+                assert!(is_enclave_decapsulation_fault(&e), "{e:?}");
+                assert_eq!(calls.decapsulate, 1);
+                assert!(enclave_decapsulation_failures() > before);
+
+                let ((pending, initiator), calls) = with_fake(Fake::default(), || {
+                    let rs = PqIK::responder(provider(prefer()), PROLOGUE, server)
+                        .unwrap()
+                        .read_message_1(&m1)
+                        .unwrap();
+                    let (m2, pending) = rs.write_message_2().unwrap();
+                    (pending, initiator.read_message_2(&m2).unwrap())
+                });
+                assert_eq!(calls.decapsulate, 1);
+                confirm(pending, initiator);
+            }
+
+            /// An enclave fault in the initiator's message-2 `skem` (its
+            /// static) is `HandshakeError::Crypto` carrying this crate's
+            /// error; the state is spent, and a fresh initiation completes.
+            #[test]
+            fn initiator_decapsulation_fault_is_crypto_and_restarts() {
+                let client = enclave_key();
+                let server = software_key(SoftwareReason::Requested);
+                let run = |fake: Fake| {
+                    let ((m1, initiator), _) = with_fake(Fake::default(), || {
+                        PqIK::initiator(provider(prefer()), PROLOGUE, server.public_key().clone())
+                            .write_message_1(client.duplicate())
+                            .unwrap()
+                    });
+                    let ((m2, pending), _) = with_fake(Fake::default(), || {
+                        PqIK::responder(provider(prefer()), PROLOGUE, server.duplicate())
+                            .unwrap()
+                            .read_message_1(&m1)
+                            .unwrap()
+                            .write_message_2()
+                            .unwrap()
+                    });
+                    let (read, calls) = with_fake(fake, || initiator.read_message_2(&m2));
+                    assert_eq!(calls.decapsulate, 1, "the static `skem`, in the enclave");
+                    (read, pending)
+                };
+
+                let (read, _) = run(Fake {
+                    decap_answer: answer(code::DECAPSULATE_FAILED),
+                    ..Fake::default()
+                });
+                let e = read.err().unwrap();
+                assert!(is_enclave_decapsulation_fault(&e), "{e:?}");
+
+                let (read, pending) = run(Fake::default());
+                confirm(pending, read.unwrap());
+            }
+
             // ---- check::<C> ------------------------------------------------------------
 
             #[test]

@@ -23,8 +23,10 @@ static DECAPSULATION_FAILURES: AtomicU64 = AtomicU64::new(0);
 /// including those made by the pairwise checks in key generation and
 /// [`SecureEnclaveKem::check`].
 ///
-/// A handshake turns every such error into `DecryptionFailed`, so this is the
-/// operator's only signal that the enclave, not the peer, failed.
+/// A handshake reports an enclave decapsulation failure as
+/// [`HandshakeError::Crypto`](hiss::noise::HandshakeError::Crypto), with this
+/// crate's [`Error`] as its source. The counter remains as a diagnostic: it
+/// also covers the pairwise checks, and errors an application discarded.
 pub fn enclave_decapsulation_failures() -> u64 {
     DECAPSULATION_FAILURES.load(Ordering::Relaxed)
 }
@@ -104,8 +106,10 @@ impl<R: CryptoRng> SecureEnclaveKem<R> {
     /// `public_key` (policy-checked), encapsulate to it, decapsulate, compare.
     /// A mismatch is `Err(MlKem(PairwiseConsistency))`.
     ///
-    /// Returns the real error, where a handshake would report only
-    /// `DecryptionFailed`. An enclave key's check makes one enclave request.
+    /// Returns the error itself; a handshake reports the same failure as
+    /// [`HandshakeError::Crypto`](hiss::noise::HandshakeError::Crypto) with
+    /// this crate's [`Error`] as its source. An enclave key's check makes one
+    /// enclave request.
     pub fn check<C: KemCurve>(
         &mut self,
         key: &<Self as CryptoKeyProvider<C>>::PrivateKey,

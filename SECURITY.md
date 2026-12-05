@@ -181,9 +181,11 @@ party's host OS or RNG.
 > accepts the peer's first transport record (see
 > [PQNoise handshakes](#pqnoise-handshakes)); a side that completes into a
 > `Transport` holds a peer static that is proven, or none at all where the
-> peer is anonymous. The exception is the explicit opt-out
-> `PendingTransport::into_unverified()`, whose `Transport` holds the static the
-> peer only claimed.
+> peer is anonymous. The exception is `PendingTransport::into_unverified()`, the
+> path for an application that confirms the peer itself (for example over
+> datagrams): its `Transport` holds the static the peer only claimed until a
+> record from the peer opens under the transport's receive key, which the
+> application, not hiss, observes.
 
 ### Out of scope
 
@@ -395,27 +397,32 @@ Notes:
   the paper's 12, and pqIKpsk1) one side finishes the handshake before its
   peer has proven its static key. `hiss` returns a `PendingTransport` to that
   side, exposes the peer's key only as `Claimed`, and gives a full `Transport`
-  only after `confirm()` accepts the peer's first record. **Every payload a
-  party encrypts after encapsulating to a peer static key that is not yet
-  proven, up to the peer's proving message, has at most weak forward
-  secrecy.** In a first message — pqN, pqNK, pqKK, pqXK, pqIK and pqIKpsk1,
-  and for pqN all transport data too — it has none: anyone who records it
-  and later obtains the recipient's static key (and the PSK, for pqIKpsk1)
-  reads it, as with any 0-RTT payload. Later in the handshake it takes an
-  active attacker: one who forged the peer's earlier messages and later
-  compromises the claimed static key reads it. That covers what the pending
-  side sends before `confirm()`, and also handshake messages sent by the
-  other side — msg 2 of pqKX and pqIX, msg 3 of pqXX. The per-pattern table
-  is in `docs/pqnoise.md`, § "Forward secrecy of payloads sent to an
+  only after `confirm()` accepts the peer's first record — or, for an
+  application that confirms the peer itself (over datagrams, for instance),
+  through `into_unverified()`, after which the first record from the peer that
+  opens is the same proof, checked by that application rather than by hiss.
+  **Every payload a party encrypts after encapsulating to a peer static key
+  that is not yet proven, up to the peer's proving message, has at most weak
+  forward secrecy.** In a first message — pqN, pqNK, pqKK, pqXK, pqIK and
+  pqIKpsk1, and for pqN all transport data too — it has none: anyone who
+  records it and later obtains the recipient's static key (and the PSK, for
+  pqIKpsk1) reads it, as with any 0-RTT payload. Later in the handshake it
+  takes an active attacker: one who forged the peer's earlier messages and
+  later compromises the claimed static key reads it. That covers what the
+  pending side sends before `confirm()`, and also handshake messages sent by
+  the other side — msg 2 of pqKX and pqIX, msg 3 of pqXX. The per-pattern
+  table is in `docs/pqnoise.md`, § "Forward secrecy of payloads sent to an
   unproven peer".
 - **Claimed payloads.** Handshake payloads read while the sender's static key is
   known but not yet proven — msg 1 of pqKN, pqKK, pqKX, pqIN, pqIK, pqIKpsk1 and
   pqIX; msg 2 of pqNX, pqKX, pqIX and pqXX; msg 3 of pqXN, pqXK and pqXX — are not
   sender-authenticated and are returned as `Claimed`. `Transport::vouch` releases
-  one only on the confirmed transport of the same handshake. For pqKK, pqIK,
-  pqIKpsk1, pqNX, pqKX, pqIX, pqXN, pqXK and pqXX this is a loss against the
-  classical pattern. pqIK's msg-1 payload is neither sender-authenticated nor
-  replay-protected when read.
+  one only on the confirmed transport of the same handshake; a transport taken
+  with `into_unverified()` vouches for nothing, and the application on that
+  path releases a claim itself (`Claimed::into_unverified`) once a record from
+  the peer has opened. For pqKK, pqIK, pqIKpsk1, pqNX, pqKX, pqIX, pqXN, pqXK
+  and pqXX this is a loss against the classical pattern. pqIK's msg-1 payload
+  is neither sender-authenticated nor replay-protected when read.
 - **One-way `pqN`** gives the recipient a receive-only transport: it must not
   send, and cannot. The classical one-way patterns (N, K, Kpsk0, X) do the
   same.
@@ -425,8 +432,9 @@ Notes:
   the responder of pqKX and pqIX. A side that completes into a
   `PendingTransport` — the responder of pqKN, pqKK, pqXN, pqXK, pqXX, pqIN,
   pqIK and pqIKpsk1; the initiator of pqNX, pqKX and pqIX — has proven nothing
-  about its peer until `confirm()` succeeds. Unlike the
-  classical `ss` of KK/IK/IKpsk1, a PQNoise message 1 carries no
+  about its peer until `confirm()` succeeds (on the `into_unverified()` path,
+  until a record from the peer opens under the transport's receive key).
+  Unlike the classical `ss` of KK/IK/IKpsk1, a PQNoise message 1 carries no
   static-to-static evidence at all: before confirmation the peer is a claim,
   not a KCI-vulnerable proof.
 - **Hand-driven handshakes fail closed.** The engine re-checks the
@@ -438,6 +446,14 @@ Notes:
   to. So a sequence driven through the `#[doc(hidden)]` support functions
   rather than `noise!` cannot produce a transport that `vouch`es for an
   unproven peer.
+- **A KEM provider fault is reported, not disguised.** An error from the
+  KEM provider's decapsulation is `HandshakeError::Crypto` with the
+  provider's error as its source, distinct from a failed tag. This is
+  sound because decapsulation rejects implicitly: a conforming provider
+  (hiss's own, or one meeting the `KemProvider` contract) never errors on
+  a ciphertext, so the error carries nothing about the peer's message.
+  Applications must treat it like a failed tag in what they send back to
+  the peer.
 - **No randomness hardening.** The paper's SEEC construction is not implemented.
   Without it, **a predictable RNG on either side costs authentication as well as
   confidentiality**: a responder whose coins can be predicted accepts an

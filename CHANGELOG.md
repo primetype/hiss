@@ -120,18 +120,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     peer's key only as `claimed_static()`, and becomes a `Transport` through
     `confirm(record, out)` on the peer's first record (`ConfirmError` hands
     the state back on a too-small buffer and is terminal otherwise), or
-    through `into_unverified()`;
+    through `into_unverified()` — the supported path for an application that
+    confirms the peer itself, for example in datagram mode
+    (`into_unverified()`, then `into_datagram()` /
+    `into_datagram_with_epoch()`), where the first record from the peer that
+    opens, at any counter and with any associated data, is the same proof
+    and the application releases `Claimed` values itself;
   - payloads read from a peer not yet proven, and the peer key an identity
     hook or PSK lookup sees, are wrapped in the new `Claimed<T>`;
     `Transport::vouch` releases one, and only for a claim of the same
     handshake (else the new `HandshakeError::UnrelatedClaim`);
   - the one-way `pqN` gives its sender a `TransportSend` and its recipient a
-    `TransportRecv`.
+    `TransportRecv`;
+  - a first message ending in an `s` (or `s, psk`) that follows an `skem`
+    (pqIK, pqIKpsk1) can be read in two calls: `read_message_1_intro` pays
+    the static-key decapsulation and returns the `Claimed` static with an
+    owned `…ResponderMsg1Intro` mid-state, whose `complete` (taking
+    pqIKpsk1's PSK) returns what the one-shot read returns;
+    `MSG1_INTRO_TAIL` for those patterns.
 
-  While reading, any error from a KEM decapsulation is reported as
-  `HandshakeError::DecryptionFailed` — the same variant and text as a failed
-  tag, with the provider's error dropped. Also new: the `Ekem`/`Skem` arms of
-  `noise_message_size!`; `Noise::CIPHERTEXT_SIZE` for KEM suites; the
+  An error from the KEM provider — decapsulation while reading,
+  encapsulation while writing — is `HandshakeError::Crypto` with the
+  provider's error as its source; a rejected ciphertext is not an error and
+  surfaces as the next failed tag (`DecryptionFailed`). Also new: the
+  `Ekem`/`Skem` arms of `noise_message_size!`; `Noise::CIPHERTEXT_SIZE` for
+  KEM suites; the
   `Dh`/`Kem` family markers and the sealed `CurveFamily` trait in
   `hiss::curve`; `KemCurve`, `MlKem768`, `MlKem1024`, `Claimed`,
   `PendingTransport` and `ConfirmError` re-exported from `hiss::noise`.
@@ -149,7 +162,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shows a pre-known peer static as `claimed_static()`, identity hooks and PSK
   lookups over `Claimed` keys, a pending side's `confirm` on the peer's first
   record, `vouch` releasing `Claimed` payloads, and the one-way halves bound
-  by type. `MlKem768` and `MlKem1024` join the suite names it can respell.
+  by type; a pattern with the staged message-1 read gets a third, staged
+  walkthrough. Its docs say, per reading role, where a `Claimed` payload is
+  released — on the `Transport` the handshake completes into or the one
+  `confirm` returns, before any `split` or `into_datagram`. `MlKem768` and
+  `MlKem1024` join the suite names it can respell.
 
   A handshake state also records, at run time, whether the peer's static is
   confirmed (an `skem` sent to it, then a message from the peer that

@@ -37,6 +37,27 @@ use std::rc::Rc;
 use hiss::noise::{Claimed, HandshakeError, PendingTransport, Protocol, Transport};
 use rand::{TryCryptoRng, TryRng};
 
+thread_local! {
+    /// pqIK / pqIKpsk1 responder: read message 1 through the staged
+    /// `read_message_1_intro` / `complete` pair instead of the one-shot
+    /// read. A thread-local, not a field of [`Inputs`], so that the other
+    /// harness including this file is untouched; libtest runs each test on
+    /// its own thread, so a test that sets it affects only itself.
+    pub static STAGED: Cell<bool> = const { Cell::new(false) };
+    /// How many times a responder arm took the staged branch on this
+    /// thread, so a test that sets [`STAGED`] can prove it was honoured.
+    pub static STAGED_ARMS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Whether the staged read is switched on for this thread; counts the arm.
+pub fn staged_arm() -> bool {
+    let on = STAGED.with(Cell::get);
+    if on {
+        STAGED_ARMS.with(|n| n.set(n.get() + 1));
+    }
+    on
+}
+
 /// The bytes of the transcript, in wire order: handshake messages, then the
 /// transport records, then the handshake hash.
 pub type Tr = Vec<Vec<u8>>;
@@ -716,7 +737,16 @@ macro_rules! pq_pattern {
             pub fn responder(inp: &Inputs, p: &mut dyn Peer, t: &mut Tr) {
                 let mut pr = prov(inp);
                 let s = own(&mut pr);
-                let (p1, hs): (Claimed<[u8; $a]>, _) = PqIK::responder(pr, &inp.prologue, s).unwrap().read_message_1(arr(&get(p, inp, 1, t))).unwrap();
+                let rsp = PqIK::responder(pr, &inp.prologue, s).unwrap();
+                let m1 = get(p, inp, 1, t);
+                let (p1, hs): (Claimed<[u8; $a]>, _) = if staged_arm() {
+                    let (claimed, mid) = rsp.read_message_1_intro(arr(&m1)).unwrap();
+                    assert_eq!(claimed.unverified(), mid.claimed_static().into_unverified());
+                    assert_eq!(claimed.unverified(), &peer(inp), "intro reveals the initiator's static");
+                    mid.complete().unwrap()
+                } else {
+                    rsp.read_message_1(arr(&m1)).unwrap()
+                };
                 let (m2, pend): (_, PendingTransport<PqIK>) = hs.write_message_2(&inp.pla(2)).unwrap();
                 put(p, inp, &m2, 2, t);
                 let tr = fin_r(pend, inp, p, t);
@@ -770,7 +800,16 @@ macro_rules! pq_pattern {
             pub fn responder(inp: &Inputs, p: &mut dyn Peer, t: &mut Tr) {
                 let mut pr = prov(inp);
                 let s = own(&mut pr);
-                let (p1, hs): (Claimed<[u8; $a]>, _) = PqIKpsk1::responder(pr, &inp.prologue, s).unwrap().read_message_1(arr(&get(p, inp, 1, t)), &psk(inp)).unwrap();
+                let rsp = PqIKpsk1::responder(pr, &inp.prologue, s).unwrap();
+                let m1 = get(p, inp, 1, t);
+                let (p1, hs): (Claimed<[u8; $a]>, _) = if staged_arm() {
+                    let (claimed, mid) = rsp.read_message_1_intro(arr(&m1)).unwrap();
+                    assert_eq!(claimed.unverified(), mid.claimed_static().into_unverified());
+                    assert_eq!(claimed.unverified(), &peer(inp), "intro reveals the initiator's static");
+                    mid.complete(&psk(inp)).unwrap()
+                } else {
+                    rsp.read_message_1(arr(&m1), &psk(inp)).unwrap()
+                };
                 let (m2, pend): (_, PendingTransport<PqIKpsk1>) = hs.write_message_2(&inp.pla(2)).unwrap();
                 put(p, inp, &m2, 2, t);
                 let tr = fin_r(pend, inp, p, t);
