@@ -1,0 +1,5 @@
+error: the responder's `s` (msg 2) is never the target of an `skem`, so the responder can never prove it holds the private key: add `skem` to a later message from the initiator
+ --> tests/ui_pq/rule4_unconfirmable_static.rs:5:18
+  |
+5 |         <- ekem, s
+  |                  ^

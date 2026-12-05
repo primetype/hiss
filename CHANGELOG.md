@@ -44,9 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   doctest instead of degrading to a sketch.
 
 - **ML-KEM-768 and ML-KEM-1024 (FIPS 203) as a key-encapsulation layer:
-  `hiss::curve::mlkem`.** Groundwork only: no `noise!` suite and no Noise
-  `Protocol` accepts the new markers, because a protocol's curve must be a
-  `DhCurve` and these are not. New items:
+  `hiss::curve::mlkem`.** The key-encapsulation mechanisms of the PQNoise
+  handshakes below. New items:
   - the markers `MlKem768` and `MlKem1024` (`Curve` + the new `KemCurve`
     trait; name tokens `MLKEM768` and `MLKEM1024`, which are not part of the
     Noise specification);
@@ -78,6 +77,114 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `hiss`'s API (the Wycheproof files' other 40 cases are wrong-length private keys,
   which the fixed-size seed cannot express).
 
+- **PQNoise handshakes over ML-KEM.** `noise!` gains two tokens, `ekem`
+  (encapsulate to the recipient's ephemeral) and `skem` (to its static), and
+  an explicit wire name, `pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Sha256>
+  { … }`. A KEM pattern's suite names `MlKem768` or `MlKem1024`; protocol
+  names have the form `Noise_pqIK_MLKEM768_ChaChaPoly_SHA256`, an unofficial
+  convention shared with clatter. Fourteen markers ship in the new
+  `hiss::noise::pattern::pq`: the thirteen patterns of the PQNoise paper
+  (pqN, pqNN, pqNK, pqNX, pqKN, pqKK, pqKX, pqXN, pqXK, pqXX, pqIN, pqIK,
+  pqIX) and `pqIKpsk1`, which the paper does not define. There is no
+  PQNoise K, X or Kpsk0. The wire format — clatter 2.3.0's token
+  processing, which differs from the paper's pseudocode — the validity
+  rules, message sizes and per-pattern properties are specified in the new
+  `docs/pqnoise.md`, which ships in the package.
+
+  `noise!` checks KEM patterns against rules of its own: each `ekem`/`skem`
+  has a target, each party sends its `e` and its `s` at most once, one
+  `ekem` per ephemeral, every static is challenged by a later `skem`,
+  tokens in the order `ekem`, `skem`, `e`/`s`, messages alternate, each
+  message of a suite at most 65535 bytes, a wire name of `pq` followed by an
+  uppercase letter (`pqIK`; not `pq0` or `pqpq…`) — and, for a name hiss
+  ships, that pattern's tokens — and
+  **own freshness**: a party never encrypts — an `s`, an `skem` ciphertext,
+  a payload, transport data — before it has mixed fresh key material of its
+  own. Errors point at the offending token, except two that concern the
+  whole pattern: own freshness at `Split` (reported at the pattern name)
+  and the size cap (a compile-time assertion naming the message). The
+  own-freshness rule is hiss's strengthening of Noise §7.3 rule 4 for KEMs;
+  it is checked again at run time, so a handshake driven by hand fails with
+  the new `HandshakeError::FreshnessViolation` instead of encrypting.
+
+  Authentication in PQNoise is deferred, and the generated API says so:
+  - a role that finishes before its peer has proven its static key
+    completes into the new `PendingTransport`, which can `send`, exposes the
+    peer's key only as `claimed_static()`, and becomes a `Transport` through
+    `confirm(record, out)` on the peer's first record (`ConfirmError` hands
+    the state back on a too-small buffer and is terminal otherwise), or
+    through `into_unverified()`;
+  - payloads read from a peer not yet proven, and the peer key an identity
+    hook or PSK lookup sees, are wrapped in the new `Claimed<T>`;
+    `Transport::vouch` releases one, and only for a claim of the same
+    handshake (else the new `HandshakeError::UnrelatedClaim`);
+  - the one-way `pqN` gives its sender a `TransportSend` and its recipient a
+    `TransportRecv`.
+
+  While reading, any error from a KEM decapsulation is reported as
+  `HandshakeError::DecryptionFailed` — the same variant and text as a failed
+  tag, with the provider's error dropped. Also new: the `Ekem`/`Skem` arms of
+  `noise_message_size!`; `Noise::CIPHERTEXT_SIZE` for KEM suites; the
+  `Dh`/`Kem` family markers and the sealed `CurveFamily` trait in
+  `hiss::curve`; `KemCurve`, `MlKem768`, `MlKem1024`, `Claimed`,
+  `PendingTransport` and `ConfirmError` re-exported from `hiss::noise`.
+  Randomness hardening (the paper's SEEC) is not implemented: without it a
+  predictable RNG costs authentication as well as confidentiality.
+
+  Tested by round trips of every pattern over eight suites, tamper sweeps,
+  replay tests for every interactive pattern, the run-time guard driven by
+  hand, and compile-fail tests for every rule. There are no standard test
+  vectors for PQNoise; the wire bytes are pinned against clatter 2.3.0 (see
+  "PQNoise wire bytes pinned against clatter 2.3.0" below).
+
+  `hiss-macros`: a KEM pattern's type gets a `# Usage` walkthrough per role,
+  compiled as a doctest in the consumer's crate like the classical ones: it
+  shows a pre-known peer static as `claimed_static()`, identity hooks and PSK
+  lookups over `Claimed` keys, a pending side's `confirm` on the peer's first
+  record, `vouch` releasing `Claimed` payloads, and the one-way halves bound
+  by type. `MlKem768` and `MlKem1024` join the suite names it can respell.
+
+  A handshake state also records, at run time, whether the peer's static is
+  confirmed (an `skem` sent to it, then a message from the peer that
+  verified), and forgets both when the peer's static is replaced. The
+  `#[doc(hidden)]` support function that mints a `Transport` refuses with the
+  new `HandshakeError::UnconfirmedPeer` while it is not confirmed, and the one
+  that mints a `PendingTransport` refuses when no `skem` was sent to that
+  static, so a handshake driven by hand cannot produce a transport whose
+  `vouch` releases claims from an unproven peer. `noise!` never reaches the
+  error: it gives such a role a `PendingTransport`.
+
+- **`PatternFamily` and `FamilyOf<P>` are public** (`hiss::noise`): a
+  pattern's key-agreement family, `Dh` or `Kem`, as a trait and its alias.
+  They are what `Protocol::Curve` is bounded by, and what a generic
+  `Protocol` impl with a fixed curve names (see the `Protocol` entry under
+  Changed).
+
+- **Benchmarks for PQNoise handshakes**: pqN, pqIK and pqXX over ML-KEM-768
+  and ML-KEM-1024 in `benches/noise.rs`.
+
+- **PQNoise wire bytes pinned against clatter 2.3.0.** A new known-answer
+  test, `tests/pqnoise_kat.rs`, replays in both roles 40 frozen vectors that
+  clatter 2.3.0 (a third-party implementation, over RustCrypto's `ml-kem`)
+  generated with hiss taking no part — the thirteen patterns hiss shares
+  with clatter over `MLKEM768_ChaChaPoly_SHA256` and
+  `MLKEM1024_AESGCM_SHA512`, and `pqIKpsk1` over all sixteen suites —
+  checking every coin's order and length and every coin value that reaches
+  the transcript, every handshake message, payload, the handshake hash and
+  four transport records, and pins each seed's `z` by a known decapsulation
+  result. It also replays go-clatter's two published plain-PQNoise vectors
+  (`pqIK`, `pqXX`), vendored with their licence. `pqN`, which clatter does not
+  implement, gets a lock of hiss's own output and a tamper sweep. This is
+  agreement with one implementation, not conformance: there is no PQNoise
+  standard. Provenance and regeneration:
+  `tests/vectors/pqnoise/PROVENANCE.md`. Also new:
+  `tests/pqnoise_forward_secrecy.rs`, which checks each claim of the
+  forward-secrecy table in `docs/pqnoise.md` and which first-message
+  payloads travel in clear. `hiss-interop` gains live interop with clatter
+  (13 patterns × 16 suites × both roles), the corpus generators and a
+  hiss-vs-clatter PQNoise handshake bench (`benches/pq_comparison.rs`);
+  hiss's own tests do not link clatter.
+
 ### Changed
 
 - **P-256's key-agreement code now runs on a shared, crate-private SEC 2
@@ -98,6 +205,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   straight into the key's own storage, so when it gives up after its retry
   budget the last rejected candidate is wiped with it rather than left in a
   local.
+
+- **Breaking: `Protocol::Curve` is bounded by `Curve`, not `DhCurve`.** A
+  protocol's curve is now any `Curve` of the pattern's family: `Noise<P, Cu,
+  Ci, H>` implements `Protocol` only when the curve's family (`Dh` or `Kem`,
+  through the sealed `CurveFamily`) matches the pattern's, so a DH pattern
+  still needs a `DhCurve` and a KEM pattern a `KemCurve`, and mixing them is
+  a compile error. Three kinds of generic code break. Code generic over
+  `P: Protocol` that relied on `P::Curve: DhCurve` must now state that bound
+  itself (`where P::Curve: DhCurve`). Code generic over the *pattern* — for
+  example `fn f<P: WellFormed>(t: &Transport<Noise<P, X25519, ChaChaPoly,
+  Sha256>>)` — no longer proves `Noise<P, …>: Protocol` from the pattern
+  bound alone: add `where Noise<P, X25519, ChaChaPoly, Sha256>: Protocol`
+  (or the same over generic curve, cipher and hash). A user type that
+  implements `Protocol` generically over the pattern with a fixed curve —
+  `impl<P: WellFormed> Protocol for Wrap<P> { type Curve = X25519; … }` —
+  also breaks: the compiler cannot see that `X25519` suits every
+  `P: WellFormed`. Bound it by the pattern's family, which the impl then
+  covers exactly: `impl<P: WellFormed> Protocol for Wrap<P> where X25519:
+  CurveFamily<FamilyOf<P>> { … }` (`hiss::curve::CurveFamily`,
+  `hiss::noise::FamilyOf`). `Pattern` gains the
+  bound `Messages: MessagesFamily` (it is not meant to be implemented by
+  hand); `Noise`'s `DHLEN` is now only defined for DH curves, its other
+  constants for any curve. The type-level token-size machinery
+  (`WireSize` for the DH tokens) is bounded by `DhCurve`.
+
+- **Breaking, small: `noise!` rejects a DH pattern whose wire name starts
+  with `pq`**, the prefix that marks a PQNoise pattern.
+
+- **`HandshakeError` gains `FreshnessViolation`, `UnrelatedClaim` and
+  `UnconfirmedPeer`** (additive: the enum is `#[non_exhaustive]`).
+
+- **Breaking: one-way patterns complete into one-way transports.** The
+  sender of N, K, Kpsk0, X — and of any one-message `noise!` pattern —
+  now gets a send-only `TransportSend` from its `write_message_1`, and the
+  recipient a receive-only `TransportRecv` from its `read_message_1`, instead
+  of a full `Transport` each. Noise §7.4 says the recipient of a one-way
+  pattern must not send; before, it could, and a reply was encrypted under
+  keys the sender alone chose, so a replayed message 1 made the recipient
+  reuse key and nonce. Migration: the sender calls `encrypt` instead of
+  `send`, the recipient `decrypt` instead of `receive`; `session_id`,
+  `remote_static`, `local_ephemeral`, `remote_ephemeral` and `rekey` are on
+  both halves as before. Code that names the type changes `Transport<N>` to
+  `TransportSend<N>` or `TransportRecv<N>`. There is no `split`, datagram
+  mode or `vouch` on a half; a recipient that sent anything has no
+  replacement — it was the bug. The frozen vectors are unchanged. Among the
+  `#[doc(hidden)]` support functions, the one that splits a classical
+  handshake into a full `Transport` now fails to build for a one-way
+  pattern, and the classical one-way splitters fail to build for an
+  interactive pattern or the wrong role (the send-only half for anything but
+  the initiator, the receive-only half for anything but the responder);
+  these are post-monomorphisation errors, raised by `cargo build`, not by
+  `cargo check`. Beyond that they take the caller's role on trust, as every
+  hidden support function does: the handshake state does not record which
+  side drove it, so a recipient driven by hand that names the sender's role
+  still gets the sender's cipher. It is the generated API that gives a
+  one-way recipient no send cipher.
+
+- **Breaking for custom patterns: `noise!` enforces Noise §7.1, §7.3 rule 4
+  and §9.3.** A DH pattern whose handshake messages do not alternate
+  starting with the initiator — a first message written `<-`, or two
+  consecutive messages in the same direction — is rejected at the first
+  message out of turn (§7.1: "The first actual handshake message is sent from
+  the initiator to the responder. The next message is sent from the
+  responder, the next from the initiator, and so on in alternating
+  fashion."), as a PQNoise pattern already was; before, it compiled. The
+  one-way transports above, and the generated `# Usage` walkthroughs, take
+  the initiator to be the party that sends first. A DH pattern is also
+  rejected, at the token where it happens, if a party would encrypt after a
+  DH with its own static key without having performed the matching DH with
+  its ephemeral (rule 4: "After performing a DH between a remote public key
+  (either static or ephemeral) and the local static key, the local party
+  must not call ENCRYPT() unless it has also performed a DH between its
+  local ephemeral key and the remote public key."), or, in a pattern with
+  a `psk`, would send encrypted data before it has sent an `e` (§9.3: "A
+  party may not send any encrypted data after it processes a "psk" token
+  unless it has previously sent an ephemeral public key (an "e" token),
+  either before or after the "psk" token."). Encrypting covers an `s`,
+  every payload of a keyed message (an empty one included), and transport
+  sends; a one-way recipient sends none. Every pattern hiss ships passes
+  all three. Before, a pattern breaking rule 4 or §9.3 compiled and its
+  victim could reuse key and nonce under a replayed message.
+  Migration: add the token the diagnostic names; write a pattern spelled
+  Bob-initiated in canonical form (Noise §7.2: reverse the arrows and swap
+  `es` with `se`), so the party that sends first is the initiator.
+
+- **Generated payload docs say when a payload's encryption is public.** In a
+  pattern with a `psk`, every `e` keys the cipher, so a payload after the
+  first `e` but before any DH, KEM secret or the PSK was documented as
+  encrypted and authenticated — it is under a key anyone can compute from the
+  public ephemeral and the protocol name. The generated docs now call such a
+  payload what it is: cleartext, unauthenticated until a later token. No
+  shipped pattern has one; the wire is unchanged. The bullet for an `s` token
+  says the same of the static key it carries (and, before any key, that it
+  travels in the clear).
+
+- **Generated docs say what reading a peer's static proves.** Every
+  generated read that reveals the peer's `s` — its method docs and the
+  `# Usage` walkthrough — now states, from the pattern's tokens, what a
+  completed read proves about that key (Noise §7.7): that the peer holds it
+  (a DH between it and the reader's ephemeral in the same message); only
+  `ss`, which anyone holding the reader's own static private key (and the
+  PSK, if one is mixed) can forge, and which can be replayed on a first
+  message; or nothing yet (then any static can be sent by an active
+  attacker — one who knows the PSK, if one is mixed). It also says when the
+  peer proves more — a later handshake message or its first transport
+  message — or that the handshake never does. The staged mid-state's
+  `claimed_static` docs now say that `complete` adds only the `ss` evidence.
+  Before, the walkthrough said completing such a read proves the peer holds
+  a static key, which is false for the IN and IX responders and
+  overstated for IK, IKpsk1 and X. `Transport::remote_static`'s docs are
+  corrected the same way. A classical one-way walkthrough now binds
+  `TransportSend` / `TransportRecv` by type, like the PQNoise one.
+
+- **Generated code no longer depends on the caller's names.** `noise!`'s
+  expansion names `Ok` and `debug_assert_eq!` by absolute path and prefixes
+  its local bindings with `__hiss_`, so a consumer module with a constant,
+  unit struct or macro called `Ok`, `cursor`, `n`, `buf`, `tail`, `next`,
+  `inner`, … now compiles. Parameter names (`message`, `payload`, `psk`,
+  `static_key`, `verify`) are unchanged; the `noise!` docs gain a
+  "Limitations" section saying a lowercase `const` of one of those names, a
+  crate renamed away from `hiss`, and two `psk` tokens in one message are
+  not supported.
 
 - **A larger `Curve` public key now fits in a handshake.** The stack buffer a
   remote static key is decrypted into grew from 128 to 160 bytes, so a

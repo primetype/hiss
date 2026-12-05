@@ -88,10 +88,14 @@ Noise matrix. The security claims below apply only to this surface:
 > Ed25519 is exposed for **standalone** signing through the provider API; it is not
 > used as the curve inside a Noise pattern, and cannot be.
 
-**ML-KEM-768 and ML-KEM-1024** (FIPS 203) are present as a primitive layer,
-`hiss::curve::mlkem`, that no handshake can use yet: a Noise protocol's curve must
-be a Diffie–Hellman curve, which they are not. Nothing in this document about
-handshakes involves them; what applies to them is in
+**PQNoise handshakes** — Noise patterns whose key agreement is ML-KEM-768 or
+ML-KEM-1024 (FIPS 203) instead of Diffie–Hellman — are provided as fourteen
+patterns in `hiss::noise::pattern::pq` (the thirteen of the PQNoise paper and
+`pqIKpsk1`). Their wire format, validity rules and per-pattern properties are
+specified in `docs/pqnoise.md`; their security caveats are in
+[PQNoise handshakes](#pqnoise-handshakes) below. Everything else in this
+document about handshakes concerns the Diffie–Hellman patterns. What applies to
+ML-KEM as a primitive is in
 [Validated test vectors](#validated-test-vectors),
 [Randomness requirements](#randomness-requirements) and
 [Secret handling and zeroization](#secret-handling-and-zeroization).
@@ -131,14 +135,50 @@ party's host OS or RNG.
 - Constant-time secret-scalar **point** multiplication in the software P-256
   backend (subject to the upstream caveat in [Side-channel posture](#side-channel-posture-per-backend)).
 
-> **Mutual authentication is conditional on the application checking the peer's
-> static key.** Completing IK / IKpsk1 / IX / XK / XX / KX — or, for the one side
-> they authenticate, X / NX / XN / IN — proves the peer holds the
-> private half of *a* static key — not that you trust that identity. hiss
-> surfaces the verified key via `Transport::remote_static()` (and the handshake
-> state's `remote_static()` accessor) but does **not** check it against any
-> policy for you; the application must compare it to its own trust store /
-> allow-list and reject unknown peers. See `examples/tcp_xx_channel.rs`.
+> **Mutual authentication is conditional — on the application checking the
+> peer's static key, and on which side's completion you are looking at.**
+> Completing a handshake proves, at most, that the peer holds the private half of
+> *a* static key — not that you trust that identity. hiss surfaces that key via
+> `Transport::remote_static()` (and the handshake state's `remote_static()` or
+> `claimed_static()` accessor) but does **not** check it against any policy for
+> you; the application must compare it to its own trust store / allow-list and
+> reject unknown peers. See `examples/tcp_xx_channel.rs`.
+>
+> And completing does not prove the same thing on both sides (Noise §7.7,
+> payload security properties). For the classical patterns:
+>
+> - **The initiator's completion proves the responder** in NK, NX, KK, KX, XK,
+>   XX, IK, IKpsk1 and IX: the responder's last message has source property 2
+>   (sender authentication resistant to key-compromise impersonation).
+> - **The responder's completion proves the initiator** only in XN, XK and XX,
+>   whose last message (`-> s, se`) the initiator writes.
+> - **KN, IN, KX and IX responders complete with the initiator unproven.** The
+>   responder's evidence binding the initiator's ephemeral to its static arrives
+>   with the initiator's **first transport record** (source property 2); until
+>   then an active attacker can have impersonated the initiator.
+> - **KK, IK and IKpsk1 responders complete holding only the `ss` evidence of
+>   message 1**, which is vulnerable to key-compromise impersonation (source
+>   property 1: anyone holding the responder's static private key — and, for
+>   IKpsk1, the PSK — can forge it). It becomes KCI-resistant at the
+>   initiator's first transport record.
+> - **One-way recipients (K, X, Kpsk0) hold only replayable, KCI-vulnerable
+>   sender authentication** (source property 1, on `ss`): the message could come
+>   from the sender or from anyone holding the recipient's own static private
+>   key (and, for Kpsk0, the PSK), and can be replayed. N's sender is
+>   anonymous. **A one-way sender's completion proves nothing about the
+>   recipient**: it never hears back.
+> - NN, and the anonymous side of NK, NX, XN, KN and IN, prove nothing.
+>
+> hiss does not encode the classical cases above in its types: a classical
+> responder gets a full `Transport` either way. In the **PQNoise** patterns the
+> deferral is in the types: a side whose peer is still unproven completes into a
+> `PendingTransport` and sees the peer only as `Claimed` until `confirm()`
+> accepts the peer's first transport record (see
+> [PQNoise handshakes](#pqnoise-handshakes)); a side that completes into a
+> `Transport` holds a peer static that is proven, or none at all where the
+> peer is anonymous. The exception is the explicit opt-out
+> `PendingTransport::into_unverified()`, whose `Transport` holds the static the
+> peer only claimed.
 
 ### Out of scope
 
@@ -214,6 +254,31 @@ Notes:
   intended for encrypting data at rest to a known public key (for example, sealing a
   per-pair PSK to a device's own Secure Enclave key). Because there is no recipient
   ephemeral, compromise of the recipient's static private key exposes past payloads.
+  The sender completes into a send-only `TransportSend` and the recipient into a
+  receive-only `TransportRecv`: Noise §7.4's "the recipient must not send any
+  messages using it" (the discarded second `CipherState`) is a type error, not
+  a convention. (A recipient that replied would
+  encrypt under keys the sender alone chose, and a replayed message would make it
+  reuse key and nonce.)
+- **Custom patterns.** `noise!` rejects — naming the offending token, or the
+  pattern itself when the violation is a transport send — a pattern whose
+  messages do not alternate starting with the initiator (Noise §7.1: "The first
+  actual handshake message is sent from the initiator to the responder. The next
+  message is sent from the responder, the next from the initiator, and so on in
+  alternating fashion." — the one-way transports above take the sender to be the
+  initiator; patterns are written in canonical form, `->` being the initiator, so a
+  Bob-initiated spelling (Noise §7.2) is rejected and must be rewritten by hand —
+  reverse every arrow, swap `es` with `se` — before use), or that breaks Noise §7.3
+  rule 4 ("After performing a DH between a remote public key (either static or
+  ephemeral) and the local static key, the local party must not call ENCRYPT()
+  unless it has also performed a DH between its local ephemeral key and the remote
+  public key.") or, for a pattern with a `psk`, Noise
+  §9.3 ("A party may not send any encrypted data after it processes a "psk" token
+  unless it has previously sent an ephemeral public key (an "e" token), either before
+  or after the "psk" token."). Every pattern in the [Scope](#scope) table satisfies
+  all three. The checks are at expansion only: classical handshakes are generated
+  by `noise!`, and the `#[doc(hidden)]` engine functions it calls carry no semver
+  promise and no run-time re-check.
 - `X` is a **one-way, sender-authenticated seal with sender-identity hiding**. Like `K`
   it authenticates the sender via the static–static `ss` DH, but where `K` pre-shares
   *both* statics out of band, `X` pre-knows only the recipient's static (`<- s`) and
@@ -298,6 +363,82 @@ Notes:
   static is either pre-shared or arrives early, so the responder starts sending before
   it has evidence binding the initiator's ephemeral to a key it has verified. It does
   **not** apply to the one-way `K`/`Kpsk0`, whose responder never sends.
+
+### PQNoise handshakes
+
+> **There is no standard for PQNoise.** There is no specification beyond the
+> paper (Angel et al., CCS 2022; ePrint 2022/539, revision of 2023-09-25), which
+> does not fix a byte-level wire format, and no standards-body test vectors.
+> `hiss` follows the token processing of the paper authors' reference code as
+> carried forward by clatter 2.3.0, including `skem` → `MixKeyAndHash`, which
+> differs from the paper's Algorithm 1. The protocol-name tokens `MLKEM768` and
+> `MLKEM1024` are an unofficial convention. The ML-KEM primitive is pinned by
+> NIST ACVP and Wycheproof vectors; the handshakes above it are pinned against
+> one third-party implementation, clatter 2.3.0, by frozen vectors it generated
+> (`tests/pqnoise_kat.rs`, every `cargo test`) and by live interop in
+> `hiss-interop` — agreement with one implementation, not conformance. `pqN`
+> is not among them: clatter has no `pqN`, so `hiss`'s `pqN` bytes have been
+> compared with no other implementation, and only a lock of `hiss`'s own
+> output holds them. `pqIKpsk1` is not defined in the paper and has no security
+> proof. `hiss`'s own validity rule for KEM patterns — a party never encrypts
+> before mixing fresh key material of its own — is its adaptation of Noise §7.3
+> rule 4, enforced by `noise!` and at run time; it is not from the paper and has
+> no proof. Identity hiding is not analysed by the paper, and ML-KEM ciphertext
+> anonymity is proven only for its round-3 predecessor.
+
+- **Authentication is deferred.** In 11 of the 13 interactive patterns (10 of
+  the paper's 12, and pqIKpsk1) one side finishes the handshake before its
+  peer has proven its static key. `hiss` returns a `PendingTransport` to that
+  side, exposes the peer's key only as `Claimed`, and gives a full `Transport`
+  only after `confirm()` accepts the peer's first record. **Every payload a
+  party encrypts after encapsulating to a peer static key that is not yet
+  proven, up to the peer's proving message, has at most weak forward
+  secrecy.** In a first message — pqN, pqNK, pqKK, pqXK, pqIK and pqIKpsk1,
+  and for pqN all transport data too — it has none: anyone who records it
+  and later obtains the recipient's static key (and the PSK, for pqIKpsk1)
+  reads it, as with any 0-RTT payload. Later in the handshake it takes an
+  active attacker: one who forged the peer's earlier messages and later
+  compromises the claimed static key reads it. That covers what the pending
+  side sends before `confirm()`, and also handshake messages sent by the
+  other side — msg 2 of pqKX and pqIX, msg 3 of pqXX. The per-pattern table
+  is in `docs/pqnoise.md`, § "Forward secrecy of payloads sent to an
+  unproven peer".
+- **Claimed payloads.** Handshake payloads read while the sender's static key is
+  known but not yet proven — msg 1 of pqKN, pqKK, pqKX, pqIN, pqIK, pqIKpsk1 and
+  pqIX; msg 2 of pqNX, pqKX, pqIX and pqXX; msg 3 of pqXN, pqXK and pqXX — are not
+  sender-authenticated and are returned as `Claimed`. `Transport::vouch` releases
+  one only on the confirmed transport of the same handshake. For pqKK, pqIK,
+  pqIKpsk1, pqNX, pqKX, pqIX, pqXN, pqXK and pqXX this is a loss against the
+  classical pattern. pqIK's msg-1 payload is neither sender-authenticated nor
+  replay-protected when read.
+- **One-way `pqN`** gives the recipient a receive-only transport: it must not
+  send, and cannot. The classical one-way patterns (N, K, Kpsk0, X) do the
+  same.
+- **Which side's completion proves what.** A side that completes into a
+  `Transport` holds a proven peer static, or has an anonymous peer: the peer is
+  proven for the initiator of pqNK, pqKK, pqXK, pqXX, pqIK and pqIKpsk1 and for
+  the responder of pqKX and pqIX. A side that completes into a
+  `PendingTransport` — the responder of pqKN, pqKK, pqXN, pqXK, pqXX, pqIN,
+  pqIK and pqIKpsk1; the initiator of pqNX, pqKX and pqIX — has proven nothing
+  about its peer until `confirm()` succeeds. Unlike the
+  classical `ss` of KK/IK/IKpsk1, a PQNoise message 1 carries no
+  static-to-static evidence at all: before confirmation the peer is a claim,
+  not a KCI-vulnerable proof.
+- **Hand-driven handshakes fail closed.** The engine re-checks the
+  own-freshness rule at run time (`HandshakeError::FreshnessViolation`) and
+  refuses to mint a `Transport` while the peer's static is unconfirmed
+  (`HandshakeError::UnconfirmedPeer`). A confirmation is tied to the key it
+  challenged: replacing the peer's static clears it, and a
+  `PendingTransport` is refused for a static this side never sent an `skem`
+  to. So a sequence driven through the `#[doc(hidden)]` support functions
+  rather than `noise!` cannot produce a transport that `vouch`es for an
+  unproven peer.
+- **No randomness hardening.** The paper's SEEC construction is not implemented.
+  Without it, **a predictable RNG on either side costs authentication as well as
+  confidentiality**: a responder whose coins can be predicted accepts an
+  impersonated initiator from anyone who knows that initiator's public key, and an
+  initiator whose coins can be predicted accepts an impersonated responder.
+  Classical `IK` keeps both authentications in that case; pqIK does not.
 
 ## Side-channel posture (per backend)
 
@@ -416,13 +557,17 @@ in-tree tests:
 | Noise round-trip, **X448** | pattern `XX` | hiss↔hiss self round-trip; `snow` has no `448` resolver, so no live interop is possible |
 | Noise round-trip, **P-384** and **P-521** | `XX`, `IK` and `IKpsk1` (staged read), `IN`, `N` (with a tamper sweep) | hiss↔hiss; no other Noise implementation is known to speak these curves |
 | Noise regression lock, **P-384** and **P-521** | `N`, `IK`, `XX` | handshake hash and first transport message, pinned from **`hiss`'s own output** with fixed keys — a lock on the wire format, not conformance |
+| PQNoise handshake KATs, **third-party** (clatter 2.3.0) | **40** vectors: the 13 `hiss` patterns clatter also implements × {`MLKEM768_ChaChaPoly_SHA256`, `MLKEM1024_AESGCM_SHA512`} (26), plus `pqIKpsk1` over the other 14 suites | `tests/vectors/pqnoise/clatter.json`, generated by clatter 2.3.0 alone (both parties clatter, scripted coins; `hiss` took no part), frozen, and replayed byte-for-byte **in both roles** by `tests/pqnoise_kat.rs` on every `cargo test` (handshake messages + handshake hash + transport records). Agreement with one implementation, not conformance: no standard PQNoise and no standards-body vectors exist. See `tests/vectors/pqnoise/PROVENANCE.md` |
+| PQNoise handshake KATs, go-clatter | **2** vectors (`pqIK`, `pqXX`, ML-KEM-768) | go-clatter's published vectors, vendored verbatim and replayed in both roles. go-clatter generated them from Rust clatter 2.2.0: the same lineage as `clatter.json`, **not** independent of it |
+| PQNoise regression lock, `pqN` | **4** vectors (four suites) | `tests/vectors/pqnoise/pqn_hiss.json`, **`hiss`'s own output** — clatter has no `pqN`, so these bytes have been compared with no other implementation. A lock on the wire format, not conformance; `tests/pqnoise_kat.rs` adds a tamper sweep over it |
+| PQNoise interop, **clatter 2.3.0** | the 13 patterns clatter also implements × ML-KEM-768/1024 × both ciphers × all four hashes × both role assignments — 416 runs | byte-for-byte agreement with clatter, live (unfrozen): every handshake message, four transport records and the handshake hash. Same `hiss-interop` schedule — **not** under `cargo test` and not a release gate |
 | Negative / boundary sweeps | eleven patterns (`N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`) over P-256 / ChaChaPoly / BLAKE2b, deterministic | every-byte tamper of every handshake message; on an `N` transport, every-byte ciphertext tamper, replay and out-of-order; `Kpsk0` wrong-PSK; a non-canonical ephemeral encoding → all rejected. The other six patterns (`NX`, `XN`, `KN`, `KK`, `KX`, `IN`) are not swept. Truncated and over-length handshake messages are no longer swept at run time: `read_message_N` takes `&[u8; MSGn_SIZE]`, so a wrong-length buffer is a compile error, pinned by a `compile_fail` doctest on `noise!` |
 
 The Wycheproof corpora are third-party authoritative. The negative sweeps are
 generated deterministically (each driver runs a genuine handshake that must complete
 first, so the tests are non-vacuous).
 
-> **Provenance of the Noise KATs (read this).** There are two corpora here and they
+> **Provenance of the Noise KATs (read this).** The frozen handshake corpora here
 > are not equally strong.
 >
 > The **P-256** corpora — BLAKE2b and SHA-256 — are **"agreement with snow"**: they
@@ -451,6 +596,14 @@ first, so the tests are non-vacuous).
 > Residual: apart from the staged `IK` / `IKpsk1` responder reads, these replays call
 > only the plain readers; the `read_message_N_with` per-peer-PSK and
 > verification-closure variants are never exercised against third-party vectors.
+>
+> The **PQNoise** corpus is agreement with **one** implementation, clatter 2.3.0,
+> which generated `clatter.json` with no part played by `hiss`; go-clatter's two
+> published vectors come from the same code line and add no independence. There
+> is no PQNoise standard to conform to (see
+> [PQNoise handshakes](#pqnoise-handshakes) above). `pqN` is not covered by
+> either: clatter has no `pqN`, and its four vectors are `hiss`'s own output, a
+> regression lock and nothing more.
 >
 > The primitives underneath are separately anchored: the SHA-256, SHA-512 and
 > BLAKE2s rows above are NIST / RFC 4231 / RFC 7693 vectors — except HMAC-BLAKE2s,
@@ -620,7 +773,9 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   regression lock and nothing more. X25519 and X448 now carry frozen **third-party**
   (`cacophony`) vectors, but "third-party" there means *independent of snow*, not
   *from a standards body* — nobody in this chain audited the Cacophony
-  implementation.
+  implementation. The PQNoise vectors are agreement with one implementation,
+  clatter 2.3.0, not conformance — PQNoise has no standard — and the `pqN`
+  ones are `hiss`'s own output.
 - **Upstream constant-time dependency.** Constant-time P-256 rests on `eccoxide`'s
   released crates.io `0.5.0`; the property is only as strong as that upstream backend,
   which `hiss` does not independently verify. The requirement is pinned to that one

@@ -345,8 +345,8 @@ fn transport_round_trip(c: &mut Criterion) {
             let mut ct = vec![0u8; size + 16];
             let mut pt = vec![0u8; size];
             b.iter(|| {
-                let n = send.send(&plaintext, &mut ct).unwrap();
-                let m = recv.receive(&ct[..n], &mut pt).unwrap();
+                let n = send.encrypt(&plaintext, &mut ct).unwrap();
+                let m = recv.decrypt(&ct[..n], &mut pt).unwrap();
                 black_box(m)
             });
         });
@@ -373,7 +373,7 @@ fn transport_encrypt(c: &mut Criterion) {
         g.bench_with_input(BenchmarkId::new("hiss", label), &size, |b, &size| {
             let (mut send, _recv) = hiss_pair!();
             let mut ct = vec![0u8; size + 16];
-            b.iter(|| black_box(send.send(&plaintext, &mut ct).unwrap()));
+            b.iter(|| black_box(send.encrypt(&plaintext, &mut ct).unwrap()));
         });
         g.bench_with_input(BenchmarkId::new("snow", label), &size, |b, &size| {
             let (mut send, _recv) = snow_pair();
@@ -402,13 +402,13 @@ fn transport_decrypt(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let mut ct = vec![0u8; size + 16];
-                    let n = send.send(&plaintext, &mut ct).unwrap();
+                    let n = send.encrypt(&plaintext, &mut ct).unwrap();
                     ct.truncate(n);
                     ct
                 },
                 |ct| {
                     let mut pt = vec![0u8; size];
-                    black_box(recv.receive(&ct, &mut pt).unwrap())
+                    black_box(recv.decrypt(&ct, &mut pt).unwrap())
                 },
                 BatchSize::SmallInput,
             );

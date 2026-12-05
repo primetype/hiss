@@ -1,0 +1,5 @@
+error: the initiator completes the handshake with a send cipher derived from no fresh material of its own (no `ekem`/`skem` it encapsulated, no `ekem` to its own `e`): the responder alone determines its transport keys, so a repeated or replayed peer message would reuse key and nonce
+ --> tests/ui_pq/rule5_split_without_fresh.rs:4:9
+  |
+4 |     pub PqBad as "pqBad" {
+  |         ^^^^^

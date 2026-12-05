@@ -165,8 +165,8 @@ fn noise_kat_n() {
     let v = vector(&file, "Noise_N_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
-    // N's one message is also its last, so the writer yields the `Transport`
-    // directly rather than a further handshake state.
+    // N's one message is also its last, so the writer yields its send-only
+    // `TransportSend` directly rather than a further handshake state.
     let (msg1, mut transport) = N::initiator(provider, &[], public_key(&RESP_STATIC))
         .write_message_1()
         .unwrap();
@@ -179,7 +179,7 @@ fn noise_kat_n() {
     );
 
     let mut ct = [0u8; 256];
-    let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+    let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
     assert_eq!(
         &ct[..n],
         decode(&v.transport[0].ciphertext),
@@ -213,7 +213,7 @@ fn noise_kat_k() {
     );
 
     let mut ct = [0u8; 256];
-    let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+    let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
     assert_eq!(
         &ct[..n],
         decode(&v.transport[0].ciphertext),
@@ -248,7 +248,7 @@ fn noise_kat_kpsk0() {
     );
 
     let mut ct = [0u8; 256];
-    let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+    let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
     assert_eq!(
         &ct[..n],
         decode(&v.transport[0].ciphertext),
@@ -565,7 +565,7 @@ fn noise_kat_x() {
     );
 
     let mut ct = [0u8; 256];
-    let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+    let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
     assert_eq!(
         &ct[..n],
         decode(&v.transport[0].ciphertext),
@@ -859,7 +859,7 @@ mod sha256 {
         );
 
         let mut ct = [0u8; 256];
-        let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+        let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
         assert_eq!(
             &ct[..n],
             decode(&v.transport[0].ciphertext),

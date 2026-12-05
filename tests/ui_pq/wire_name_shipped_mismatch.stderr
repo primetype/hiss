@@ -1,0 +1,5 @@
+error: `pqNN` is the wire name of a PQNoise pattern hiss ships (`-> e <- ekem`), but this pattern is `<- s ... -> skem, e <- ekem`: the protocol name would claim one handshake and run another, and interoperate with no implementation of `pqNN`. Rename it, or write the shipped pattern's tokens (payload lengths may differ)
+ --> tests/ui_pq/wire_name_shipped_mismatch.rs:4:17
+  |
+4 |     pub PqNN as "pqNN" {
+  |                 ^^^^^^

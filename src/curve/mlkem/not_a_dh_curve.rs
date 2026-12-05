@@ -1,18 +1,19 @@
-//! Compile-time pins: the ML-KEM markers cannot reach the Noise engine.
+//! Compile-time pins: the ML-KEM markers reach the Noise engine only through
+//! KEM patterns, and DH curves only through DH patterns.
 //!
 //! Private, so it renders nowhere; rustdoc still runs these examples under
 //! `cargo test`. On a stable toolchain rustdoc checks only that a
 //! `compile_fail` case fails, not the error code it names, so each case but
-//! the sealing one has a twin that compiles with a DH curve (or the matching
-//! parameter set) in the same position: a failure for an unrelated reason (a
-//! typo, a moved path) shows up as the twin failing, not as a silent pass.
+//! the sealing one has a twin that compiles with the right family (or the
+//! matching parameter set) in the same position: a failure for an unrelated
+//! reason (a typo, a moved path) shows up as the twin failing, not as a
+//! silent pass.
 //!
-//! A `noise!` suite over an ML-KEM marker does not compile: the generated
-//! state machines require a [`DhProvider`](crate::provider::DhProvider) for
-//! the suite's curve, and [`Protocol`](crate::noise::Protocol) requires a
-//! [`DhCurve`](crate::curve::DhCurve).
+//! A DH pattern over an ML-KEM marker does not compile. Spelled with the
+//! marker's own name, `noise!` rejects the suite itself (a macro error, so
+//! no error code):
 //!
-//! ```compile_fail,E0277
+//! ```compile_fail
 //! use hiss::curve::mlkem::MlKem768;
 //! use hiss::noise::{ChaChaPoly, Sha256};
 //! hiss::noise! {
@@ -35,6 +36,36 @@
 //! fn main() {}
 //! ```
 //!
+//! Spelled through an alias the macro cannot see through, the
+//! [`Protocol`](crate::noise::Protocol) impl's family tie rejects it — a
+//! DH pattern needs a [`DhCurve`](crate::curve::DhCurve):
+//!
+//! ```compile_fail,E0277
+//! use hiss::curve::mlkem::MlKem768 as Kem;
+//! use hiss::noise::{ChaChaPoly, Sha256};
+//! hiss::noise! {
+//!     pub NN<Kem, ChaChaPoly, Sha256> {
+//!         -> e
+//!         <- e, ee
+//!     }
+//! }
+//! fn main() {}
+//! ```
+//!
+//! ```
+//! use hiss::noise::X25519 as Dh;
+//! use hiss::noise::{ChaChaPoly, Sha256};
+//! hiss::noise! {
+//!     pub NN<Dh, ChaChaPoly, Sha256> {
+//!         -> e
+//!         <- e, ee
+//!     }
+//! }
+//! fn main() {}
+//! ```
+//!
+//! The same tie on a [`Noise`](crate::noise::Noise) descriptor, both ways:
+//!
 //! ```compile_fail,E0277
 //! use hiss::curve::mlkem::MlKem1024;
 //! use hiss::noise::{ChaChaPoly, Noise, Protocol, Sha512, pattern::XX};
@@ -46,6 +77,18 @@
 //! use hiss::noise::{ChaChaPoly, Noise, Protocol, Sha512, X448, pattern::XX};
 //! fn protocol<P: Protocol>() {}
 //! protocol::<Noise<XX, X448, ChaChaPoly, Sha512>>();
+//! ```
+//!
+//! ```compile_fail,E0277
+//! use hiss::noise::{ChaChaPoly, Noise, Protocol, Sha512, X448, pattern::pq::PqXX};
+//! fn protocol<P: Protocol>() {}
+//! protocol::<Noise<PqXX, X448, ChaChaPoly, Sha512>>();
+//! ```
+//!
+//! ```
+//! use hiss::noise::{ChaChaPoly, MlKem1024, Noise, Protocol, Sha512, pattern::pq::PqXX};
+//! fn protocol<P: Protocol>() {}
+//! protocol::<Noise<PqXX, MlKem1024, ChaChaPoly, Sha512>>();
 //! ```
 //!
 //! An ML-KEM private key is not a DH provider's key, for any provider.

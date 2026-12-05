@@ -1,0 +1,5 @@
+error: `ekem` at msg 4 (`<-`) targets the initiator's `e`, which already received an `ekem` at msg 2: an ephemeral KEM key is decapsulated once and destroyed
+ --> tests/ui_pq/rule3_double_ekem.rs:7:12
+  |
+7 |         <- ekem, skem
+  |            ^^^^

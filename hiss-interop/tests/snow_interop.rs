@@ -238,7 +238,9 @@ fn n_hiss_initiator_snow_responder() {
     assert_eq!(N::MSG1_SIZE, 81); // 65 (ephemeral) + 16 (payload tag)
 
     let mut sealed = [0u8; 64]; // 32 + 16 tag
-    let sealed_len = transport.send(psk_to_seal.as_bytes(), &mut sealed).unwrap();
+    let sealed_len = transport
+        .encrypt(psk_to_seal.as_bytes(), &mut sealed)
+        .unwrap();
 
     // ── Snow responder opens ─────────────────────────────────
     let mut buf = [0u8; 256];
@@ -300,7 +302,7 @@ fn kpsk0_hiss_initiator_snow_responder() {
     assert_eq!(Kpsk0::MSG1_SIZE, 81); // 65 (ephemeral) + 16 (payload tag)
 
     let mut sealed = [0u8; 64];
-    let sealed_len = transport.send(&payload, &mut sealed).unwrap();
+    let sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
     // ── Snow responder opens ─────────────────────────────────
     let mut buf = [0u8; 256];
@@ -349,7 +351,7 @@ fn n_with_prologue_hiss_initiator_snow_responder() {
 
     let payload = b"sealed with prologue";
     let mut sealed = [0u8; 64];
-    let sealed_len = transport.send(payload, &mut sealed).unwrap();
+    let sealed_len = transport.encrypt(payload, &mut sealed).unwrap();
 
     // ── Snow responder opens ─────────────────────────────────
     let mut buf = [0u8; 256];
@@ -459,7 +461,7 @@ fn n_rekey_hiss_initiator_snow_responder() {
     // Send a message before rekey.
     let mut ct = [0u8; 256];
     let mut pt = [0u8; 256];
-    let ct_len = transport.send(b"before rekey", &mut ct).unwrap();
+    let ct_len = transport.encrypt(b"before rekey", &mut ct).unwrap();
     let pt_len = snow_responder.read_message(&ct[..ct_len], &mut pt).unwrap();
     assert_eq!(&pt[..pt_len], b"before rekey");
 
@@ -468,7 +470,7 @@ fn n_rekey_hiss_initiator_snow_responder() {
     snow_responder.rekey_incoming();
 
     // Messages after rekey must still be compatible.
-    let ct_len = transport.send(b"after rekey", &mut ct).unwrap();
+    let ct_len = transport.encrypt(b"after rekey", &mut ct).unwrap();
     let pt_len = snow_responder.read_message(&ct[..ct_len], &mut pt).unwrap();
     assert_eq!(&pt[..pt_len], b"after rekey");
 }
@@ -726,7 +728,7 @@ fn k_hiss_initiator_snow_responder() {
     assert_eq!(K::MSG1_SIZE, 81); // 65 (ephemeral) + 16 (payload tag)
 
     let mut sealed = [0u8; 64];
-    let sealed_len = transport.send(&payload, &mut sealed).unwrap();
+    let sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
     // ── Snow responder opens ─────────────────────────────────
     let mut buf = [0u8; 256];
@@ -1474,7 +1476,7 @@ fn x_hiss_initiator_snow_responder() {
     assert_eq!(X::MSG1_SIZE, 162);
 
     let mut sealed = [0u8; 64];
-    let sealed_len = transport.send(&payload, &mut sealed).unwrap();
+    let sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
     // ── Snow responder opens ─────────────────────────────────
     let mut buf = [0u8; 256];

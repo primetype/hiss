@@ -1,0 +1,5 @@
+error: a `pq` wire name marks a PQNoise (KEM) pattern, but `pqXX` uses no `ekem`/`skem` token; rename it, or write it with KEM tokens
+ --> tests/ui_pq/dh_with_pq_prefix.rs:3:17
+  |
+3 |     pub PqXX as "pqXX" {
+  |                 ^^^^^^

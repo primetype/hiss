@@ -1,0 +1,5 @@
+error: `skem` at msg 2 (`<-`): the initiator has no static key yet; add `-> s` as a pre-message or have the initiator send `s` earlier
+ --> tests/ui_pq/rule1_skem_without_static.rs:5:18
+  |
+5 |         <- ekem, skem
+  |                  ^^^^

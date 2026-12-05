@@ -1,0 +1,5 @@
+error: the responder completes the handshake to send transport messages after the `psk` (msg 3) without having sent an ephemeral key `e`: its keys then depend only on the PSK and on values it did not choose, so they repeat whenever those do (a replayed initiator message, another handshake under the same PSK), reusing key and nonce. Noise §9.3: "A party may not send any encrypted data after it processes a "psk" token unless it has previously sent an ephemeral public key (an "e" token), either before or after the "psk" token." Have the responder send `e` before this point
+ --> tests/ui_dh/rule93_transport.rs:6:9
+  |
+6 |     pub NoResponderE {
+  |         ^^^^^^^^^^^^

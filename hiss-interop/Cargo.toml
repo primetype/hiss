@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.97"
 publish = false
 license = "MIT OR Apache-2.0"
-description = "Cross-implementation interop suite and comparison benchmarks for hiss, against snow."
+description = "Cross-implementation interop suite and comparison benchmarks for hiss, against snow and clatter."
 
 [dependencies]
 # The crate under test, by path. `default-features = false` so the feature
@@ -48,6 +48,18 @@ x25519-cryptoxide = ["hiss/x25519-cryptoxide"]
 # GHSA-5396-6p4r-5hxg, GHSA-wgf2-rcv2-vhhr), so nothing older is worth
 # comparing against.
 snow = { version = "0.10.3", features = ["default-resolver", "use-p256", "use-chacha20poly1305", "use-aes-gcm", "use-blake2", "use-sha2"] }
+# The PQNoise comparison target (`tests/clatter_interop.rs`) and the
+# generator of hiss's frozen PQNoise corpus (`tests/generate_pqnoise_vectors.rs`).
+# hiss's PQNoise wire format is that of clatter 2.3.0 (docs/pqnoise.md), so the
+# range stops short of 2.4: a minor release that moves the bytes must be read
+# before it is compared against. Default features off: they pull clatter's
+# second ML-KEM backend (PQClean, C code) and `getrandom`. `use-rust-crypto-ml-kem`
+# selects RustCrypto's `ml-kem`, an ML-KEM independent of hiss's cryptoxide one;
+# the cipher and hash features cover the two ciphers and four hashes hiss ships.
+clatter = { version = ">=2.3.0, <2.4", default-features = false, features = ["alloc", "use-aes-gcm", "use-chacha20poly1305", "use-sha", "use-blake2", "use-rust-crypto-ml-kem"] }
+# clatter's `Rng` trait is rand_core 0.6's `RngCore + CryptoRng`; the scripted
+# coin stream it draws from implements it directly.
+rand_core06 = { package = "rand_core", version = ">=0.6.4, <0.7" }
 
 criterion = { version = "0.8.2", features = ["html_reports"] }
 # `tests/snow_diag.rs` reaches for these two directly: it derives a P-256
@@ -82,6 +94,12 @@ harness = false
 # `target/criterion/report/index.html`.
 [[bench]]
 name = "suite_25519_aesgcm_sha256"
+harness = false
+
+# PQNoise handshakes — pqN, pqIK, pqXX over ML-KEM-768 and ML-KEM-1024
+# (ChaChaPoly, BLAKE2b), hiss vs clatter (pqN: hiss only, clatter has none).
+[[bench]]
+name = "pq_comparison"
 harness = false
 
 # Stand alone: do NOT get absorbed into (or absorb) the parent hiss package.

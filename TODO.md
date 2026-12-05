@@ -7,8 +7,10 @@ nothing here is needed to use what `hiss` ships today — see the
 ## Providers
 
 Beyond the software and Apple Secure Enclave backends that ship today. A backend
-can carry the Noise channel only if it will hand back a raw Diffie–Hellman shared
-secret; one that can only sign fits an identity layer around the channel instead.
+can carry a classical Noise channel only if it will hand back a raw Diffie–Hellman
+shared secret (a PQNoise one, only if its ML-KEM decapsulation hands back the
+shared secret); one that can only sign fits an identity layer around the channel
+instead.
 
 - **Android Keystore / StrongBox** — can do DH.
 - **Linux TPM2** — can do DH, policy permitting.

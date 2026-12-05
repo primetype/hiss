@@ -21,6 +21,32 @@
 //! provider-free token crypto is delegated to the private `process`
 //! module.
 //!
+//! # Two families
+//!
+//! The helpers that encrypt — `send_s`, `send_tail` and the split into a
+//! transport — exist twice: the DH ones are bounded on
+//! [`DhCurve`], the KEM ones (`*_kem`, plus `send_ekem`/`recv_ekem`/
+//! `send_skem`/`recv_skem`) on [`KemCurve`] and [`KemProvider`]. A curve is
+//! one or the other — `KemCurve` is sealed and no hiss KEM marker is a
+//! `DhCurve` — so a KEM handshake cannot reach an encrypting helper that
+//! skips the KEM checks below, and a DH handshake runs exactly the code it
+//! always has.
+//!
+//! The KEM helpers enforce, at run time, the rules `noise!` checks for KEM
+//! patterns at expansion (see `docs/pqnoise.md`):
+//!
+//! * **own freshness** — while the cipher is keyed, nothing is encrypted
+//!   (an `s`, an `skem` ciphertext, a payload) and no transport is split
+//!   off for a sending role until this party has mixed fresh material of
+//!   its own; otherwise [`HandshakeError::FreshnessViolation`], before any
+//!   randomness is drawn;
+//! * **one decapsulation per ephemeral** — `recv_ekem` takes the ephemeral
+//!   key out of the state and drops it after its single decapsulation;
+//! * **one failure** — any error a [`KemProvider`] returns while a message
+//!   is being read becomes [`HandshakeError::DecryptionFailed`], the error a
+//!   failed tag returns, and the provider's error value is dropped (unlike
+//!   the DH helpers, which preserve it as [`HandshakeError::Crypto`]).
+//!
 //! # An error is terminal
 //!
 //! These helpers mutate the symmetric state in place; the contract is the
@@ -32,13 +58,15 @@
 use super::Protocol;
 use super::buffers::{RecvBuffer, SendBuffer};
 use super::cipher::Cipher;
+use super::claimed::{Claimed, HandshakeId};
 use super::error::HandshakeError;
 use super::hash::Hash;
+use super::pattern::Pattern;
 use super::process;
 use super::role::Role;
-use super::transport::Transport;
-use crate::curve::{Curve, DhCurve};
-use crate::provider::{CryptoKeyProvider, DhProvider};
+use super::transport::{PendingTransport, Transport, TransportRecv, TransportSend};
+use crate::curve::{Curve, DhCurve, KemCurve};
+use crate::provider::{CryptoKeyProvider, DhProvider, KemProvider};
 
 #[doc(hidden)]
 pub use super::handshake::HandshakeInner;
@@ -74,6 +102,10 @@ pub fn set_rs<Cu, Ci, H, CP>(
 {
     inner.symmetric.mix_hash(remote_static.as_ref());
     inner.rs = Some(remote_static);
+    // A new peer static is unchallenged: any `skem` sent, and any
+    // confirmation earned, was for the key this replaces.
+    inner.skem_sent = false;
+    inner.peer_confirmed = false;
 }
 
 /// Pre-message: record our local static key (deriving its public half).
@@ -190,7 +222,7 @@ pub fn send_s<Cu, Ci, H, CP>(
     static_key: CP::PrivateKey,
 ) -> Result<usize, HandshakeError>
 where
-    Cu: Curve,
+    Cu: DhCurve,
     Cu::PublicKey: AsRef<[u8]>,
     Ci: Cipher,
     H: Hash,
@@ -229,7 +261,7 @@ pub fn recv_s<Cu, Ci, H, CP>(
     input: &[u8],
 ) -> Result<(Cu::PublicKey, usize), HandshakeError>
 where
-    Cu: Curve,
+    Cu: DhCurve,
     Cu::PublicKey: AsRef<[u8]>,
     Ci: Cipher,
     H: Hash,
@@ -430,7 +462,7 @@ pub fn send_tail<Cu, Ci, H, CP>(
     payload: &[u8],
 ) -> Result<usize, HandshakeError>
 where
-    Cu: Curve,
+    Cu: DhCurve,
     Ci: Cipher,
     H: Hash,
     CP: CryptoKeyProvider<Cu>,
@@ -462,14 +494,566 @@ where
 }
 
 /// Split the completed handshake into the post-handshake [`Transport`].
+/// Interactive patterns only — a compile-time error for a one-way pattern,
+/// whose roles complete through [`into_send_only`] / [`into_recv_only`]
+/// (Noise §7.4: the recipient must not send).
 #[doc(hidden)]
 pub fn into_transport<Proto, R, CP>(
     inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
 ) -> Transport<Proto>
 where
     Proto: Protocol,
+    Proto::Curve: DhCurve,
     R: Role,
     CP: CryptoKeyProvider<Proto::Curve>,
 {
+    const {
+        assert!(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
+            "a one-way pattern completes into into_send_only / into_recv_only (Noise §7.4)"
+        )
+    };
     process::recv_to_transport::<Proto, R, CP>(inner)
+}
+
+/// Split a completed **one-way** DH handshake into the sender's
+/// [`TransportSend`]: its sending cipher, and no receive direction.
+/// A compile-time error unless `Proto` is one-way and `R` is
+/// [`Initiator`](crate::noise::Initiator), its sender. Like every
+/// `#[doc(hidden)]` support function, it takes the role on trust: the
+/// state does not record which side drove it.
+#[doc(hidden)]
+pub fn into_send_only<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> TransportSend<Proto>
+where
+    Proto: Protocol,
+    Proto::Curve: DhCurve,
+    R: Role,
+    CP: CryptoKeyProvider<Proto::Curve>,
+{
+    const {
+        assert!(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && R::IS_INITIATOR,
+            "into_send_only is for a one-way pattern's sender, its initiator (Noise §7.4)"
+        )
+    };
+    process::to_send_only::<Proto, R, CP>(inner)
+}
+
+/// Split a completed **one-way** DH handshake into the recipient's
+/// [`TransportRecv`]: its receiving cipher, and no send direction — a
+/// one-way recipient must not send (Noise §7.4). A compile-time error
+/// unless `Proto` is one-way and `R` is
+/// [`Responder`](crate::noise::Responder), its recipient.
+#[doc(hidden)]
+pub fn into_recv_only<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> TransportRecv<Proto>
+where
+    Proto: Protocol,
+    Proto::Curve: DhCurve,
+    R: Role,
+    CP: CryptoKeyProvider<Proto::Curve>,
+{
+    const {
+        assert!(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
+            "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)"
+        )
+    };
+    process::to_recv_only::<Proto, R, CP>(inner)
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  KEM (PQNoise) handshakes
+// ═══════════════════════════════════════════════════════════════
+
+/// Build the runtime handshake state for a KEM `Proto`, mixing the
+/// prologue, with a fresh handshake id for its [`Claimed`] values.
+#[doc(hidden)]
+pub fn new_handshake_kem<Proto, CP>(
+    provider: CP,
+    prologue: &[u8],
+) -> HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>
+where
+    Proto: Protocol,
+    Proto::Curve: KemCurve,
+    CP: KemProvider<Proto::Curve>,
+{
+    let mut inner = HandshakeInner::new::<Proto>(provider, prologue);
+    inner.handshake = HandshakeId::fresh();
+    inner
+}
+
+/// Wrap `value` as a claim made during this handshake.
+#[doc(hidden)]
+pub fn claim<Cu, Ci, H, CP, T>(inner: &HandshakeInner<Cu, Ci, H, CP>, value: T) -> Claimed<T>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: CryptoKeyProvider<Cu>,
+{
+    Claimed::new(value, inner.handshake)
+}
+
+/// The peer's static public key as a claim, once a pre-message or an `s`
+/// token has named it.
+#[doc(hidden)]
+pub fn claimed_remote_static<Cu, Ci, H, CP>(
+    inner: &HandshakeInner<Cu, Ci, H, CP>,
+) -> Option<Claimed<&Cu::PublicKey>>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: CryptoKeyProvider<Cu>,
+{
+    inner
+        .rs
+        .as_ref()
+        .map(|rs| Claimed::new(rs, inner.handshake))
+}
+
+/// The own-freshness guard: refuse to encrypt under a keyed cipher until
+/// this party has mixed fresh material of its own. An unkeyed write is not
+/// encryption (it travels in the clear) and passes.
+fn check_own_fresh<Cu, Ci, H, CP>(
+    inner: &HandshakeInner<Cu, Ci, H, CP>,
+) -> Result<(), HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: CryptoKeyProvider<Cu>,
+{
+    if inner.symmetric.has_key() && !inner.own_fresh {
+        Err(HandshakeError::FreshnessViolation)
+    } else {
+        Ok(())
+    }
+}
+
+/// The error a failed encapsulation returns. Writing side: the provider's
+/// error is kept, as for every other provider failure while writing.
+fn encapsulation_failed<T, E>(result: Result<T, E>) -> HandshakeError
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    match result {
+        Err(e) => HandshakeError::Crypto(Box::new(e)),
+        // Only called on an `Err`.
+        Ok(_) => HandshakeError::Crypto("encapsulation failed".into()),
+    }
+}
+
+/// `e` (send) in a KEM handshake: generate our ephemeral KEM key pair (for
+/// [`EphemeralOnly`](crate::provider::EphemeralOnly): draws `d` then `z`),
+/// write its public (encapsulation) key in the clear and `MixHash` it; in a
+/// PSK pattern also `MixKey` it, which counts as own fresh material.
+#[doc(hidden)]
+pub fn send_e_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    out: &mut [u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Cu::PublicKey: AsRef<[u8]>,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let e = inner
+        .provider
+        .generate_ephemeral_key()
+        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
+    let e_pub = inner
+        .provider
+        .public_key(&e)
+        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
+    let mut buffer = SendBuffer::new(out);
+    buffer.write(e_pub.as_ref());
+    inner.symmetric.mix_hash(e_pub.as_ref());
+    if inner.has_psk {
+        inner.symmetric.mix_key(e_pub.as_ref());
+        inner.own_fresh = true;
+    }
+    inner.e = Some(e);
+    inner.e_pub = Some(e_pub);
+    Ok(buffer.finish().len())
+}
+
+/// `e` (recv) in a KEM handshake: parse the peer's ephemeral public key —
+/// exact length and the curve's validation (for ML-KEM, the FIPS 203 §7.2
+/// modulus check) — `MixHash` it, and `MixKey` it in a PSK pattern. Never
+/// own fresh material. Returns the key and the byte count consumed.
+#[doc(hidden)]
+pub fn recv_e_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    input: &[u8],
+) -> Result<(Cu::PublicKey, usize), HandshakeError>
+where
+    Cu: KemCurve,
+    Cu::PublicKey: AsRef<[u8]>,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let mut buffer = RecvBuffer::new(input);
+    let re = process::recv_e(inner, &mut buffer)?;
+    let consumed = input.len() - buffer.remaining().len();
+    Ok((re, consumed))
+}
+
+/// `s` (send) in a KEM handshake: `EncryptAndHash` our static public key —
+/// refused with [`HandshakeError::FreshnessViolation`] while the cipher is
+/// keyed and we hold no fresh material of our own.
+#[doc(hidden)]
+pub fn send_s_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    out: &mut [u8],
+    static_key: CP::PrivateKey,
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Cu::PublicKey: AsRef<[u8]>,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    check_own_fresh(inner)?;
+    let mut buffer = SendBuffer::new(out);
+    process::send_s(inner, &mut buffer, static_key)?;
+    Ok(buffer.finish().len())
+}
+
+/// `s` (recv) in a KEM handshake: `DecryptAndHash` the peer's static public
+/// key into a heap buffer sized for the curve's key (a KEM key does not fit
+/// the DH path's fixed stack scratch), then parse it with the curve's
+/// validation (for ML-KEM, length and the FIPS 203 §7.2 modulus check).
+/// Returns the key and the byte count consumed.
+#[doc(hidden)]
+pub fn recv_s_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    input: &[u8],
+) -> Result<(Cu::PublicKey, usize), HandshakeError>
+where
+    Cu: KemCurve,
+    Cu::PublicKey: AsRef<[u8]>,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let wire_len = if inner.symmetric.has_key() {
+        Cu::PUBLIC_KEY_SIZE + Ci::TAG_SIZE
+    } else {
+        Cu::PUBLIC_KEY_SIZE
+    };
+    let mut buffer = RecvBuffer::new(input);
+    let ciphertext = buffer.read(wire_len)?;
+    let mut key = vec![0u8; Cu::PUBLIC_KEY_SIZE];
+    let len = inner.symmetric.decrypt_and_hash(ciphertext, &mut key)?;
+    let rs = Cu::public_key_from_bytes(&key[..len])
+        .map_err(|e| HandshakeError::InvalidPublicKey(Box::new(e)))?;
+    inner.rs = Some(rs.clone());
+    // As in `set_rs`: a confirmation is tied to the key it challenged.
+    inner.skem_sent = false;
+    inner.peer_confirmed = false;
+    Ok((rs, wire_len))
+}
+
+/// `ekem` (send): encapsulate to the peer's ephemeral (for
+/// [`EphemeralOnly`](crate::provider::EphemeralOnly): draws `m`), write the
+/// ciphertext in the clear, `MixHash` it, then `MixKey` the shared secret —
+/// own fresh material. Returns the byte count written.
+#[doc(hidden)]
+pub fn send_ekem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    out: &mut [u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let re = inner
+        .re
+        .as_ref()
+        .ok_or(HandshakeError::MissingRemoteEphemeral)?;
+    // Bound by reference and dropped in place: the shared secret is never
+    // moved out of the provider's result, so no copy of it outlives this
+    // function unwiped (`SharedSecret` wipes itself on drop).
+    let encapsulated = inner.provider.encapsulate(re);
+    let (ciphertext, secret) = match &encapsulated {
+        Ok((ciphertext, secret)) => (ciphertext, secret),
+        Err(_) => return Err(encapsulation_failed(encapsulated)),
+    };
+    let mut buffer = SendBuffer::new(out);
+    buffer.write(ciphertext.as_ref());
+    inner.symmetric.mix_hash(ciphertext.as_ref());
+    inner.symmetric.mix_key(secret.as_ref());
+    inner.own_fresh = true;
+    Ok(buffer.finish().len())
+}
+
+/// `ekem` (recv): read the ciphertext (length only), `MixHash` it,
+/// decapsulate it with our ephemeral — which is taken out of the state and
+/// destroyed, so it decapsulates exactly once — then `MixKey` the shared
+/// secret: own fresh material, because the ephemeral is ours. Any provider
+/// error is [`HandshakeError::DecryptionFailed`]. Returns the byte count
+/// consumed.
+#[doc(hidden)]
+pub fn recv_ekem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    input: &[u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let mut buffer = RecvBuffer::new(input);
+    let bytes = buffer.read(Cu::CIPHERTEXT_SIZE)?;
+    let ciphertext =
+        Cu::ciphertext_from_bytes(bytes).map_err(|_| HandshakeError::DecryptionFailed)?;
+    inner.symmetric.mix_hash(bytes);
+    // Single use (SP 800-227 §4.2): the ephemeral leaves the state here and
+    // is dropped — and wiped — once its one decapsulation returns.
+    let e = inner.e.take().ok_or(HandshakeError::MissingEphemeralKey)?;
+    let decapsulated = inner.provider.decapsulate(&e, &ciphertext);
+    drop(e);
+    let Ok(secret) = &decapsulated else {
+        return Err(HandshakeError::DecryptionFailed);
+    };
+    inner.symmetric.mix_key(secret.as_ref());
+    inner.own_fresh = true;
+    Ok(Cu::CIPHERTEXT_SIZE)
+}
+
+/// `skem` (send): encapsulate to the peer's static (for
+/// [`EphemeralOnly`](crate::provider::EphemeralOnly): draws `m`),
+/// `EncryptAndHash` the ciphertext (in the clear while unkeyed), then
+/// `MixKeyAndHash` the shared secret — own fresh material, from then on.
+/// Refused with [`HandshakeError::FreshnessViolation`], before anything is
+/// drawn, while the cipher is keyed and we hold no fresh material yet: the
+/// ciphertext is encrypted before its own secret is mixed. Returns the byte
+/// count written.
+#[doc(hidden)]
+pub fn send_skem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    out: &mut [u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    check_own_fresh(inner)?;
+    let rs = inner
+        .rs
+        .as_ref()
+        .ok_or(HandshakeError::MissingRemoteStatic)?;
+    // See `send_ekem`: the result is bound by reference and dropped in place.
+    let encapsulated = inner.provider.encapsulate(rs);
+    let (ciphertext, secret) = match &encapsulated {
+        Ok((ciphertext, secret)) => (ciphertext, secret),
+        Err(_) => return Err(encapsulation_failed(encapsulated)),
+    };
+    let out_len = if inner.symmetric.has_key() {
+        Cu::CIPHERTEXT_SIZE + Ci::TAG_SIZE
+    } else {
+        Cu::CIPHERTEXT_SIZE
+    };
+    let mut buffer = SendBuffer::new(out);
+    let slot = buffer.reserve(out_len);
+    inner
+        .symmetric
+        .encrypt_and_hash(ciphertext.as_ref(), slot)?;
+    inner.symmetric.mix_key_and_hash(secret.as_ref());
+    inner.own_fresh = true;
+    inner.skem_sent = true;
+    Ok(buffer.finish().len())
+}
+
+/// `skem` (recv): `DecryptAndHash` the ciphertext (read in the clear, plus
+/// `MixHash`, while unkeyed), decapsulate it with our **static** key, then
+/// `MixKeyAndHash` the shared secret. Not own fresh material: the peer chose
+/// it, and a replayed message repeats it. Any provider error is
+/// [`HandshakeError::DecryptionFailed`]. Returns the byte count consumed.
+#[doc(hidden)]
+pub fn recv_skem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    input: &[u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let wire_len = if inner.symmetric.has_key() {
+        Cu::CIPHERTEXT_SIZE + Ci::TAG_SIZE
+    } else {
+        Cu::CIPHERTEXT_SIZE
+    };
+    let mut buffer = RecvBuffer::new(input);
+    let wire = buffer.read(wire_len)?;
+    let mut bytes = vec![0u8; Cu::CIPHERTEXT_SIZE];
+    let len = inner.symmetric.decrypt_and_hash(wire, &mut bytes)?;
+    let ciphertext =
+        Cu::ciphertext_from_bytes(&bytes[..len]).map_err(|_| HandshakeError::DecryptionFailed)?;
+    let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
+    let decapsulated = inner.provider.decapsulate(s, &ciphertext);
+    let Ok(secret) = &decapsulated else {
+        return Err(HandshakeError::DecryptionFailed);
+    };
+    inner.symmetric.mix_key_and_hash(secret.as_ref());
+    Ok(wire_len)
+}
+
+/// Close an outgoing KEM-handshake message: `EncryptAndHash` the payload —
+/// refused with [`HandshakeError::FreshnessViolation`] while the cipher is
+/// keyed and we hold no fresh material of our own. Returns the byte count
+/// written.
+#[doc(hidden)]
+pub fn send_tail_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    out: &mut [u8],
+    payload: &[u8],
+) -> Result<usize, HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    check_own_fresh(inner)?;
+    let mut buffer = SendBuffer::new(out);
+    process::send_payload(inner, &mut buffer, payload)?;
+    Ok(buffer.finish().len())
+}
+
+/// Close an incoming KEM-handshake message: decrypt the trailing payload
+/// into `payload_out` and verify its tag, as [`recv_tail`] does. A message
+/// that verifies after this party's `skem` to the peer's static key
+/// **confirms** that key: its key depends on a secret only the static's
+/// holder can decapsulate. The confirmation belongs to the key the `skem`
+/// went to: [`set_rs`] and [`recv_s_kem`] clear it, with the `skem`.
+#[doc(hidden)]
+pub fn recv_tail_kem<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    input: &[u8],
+    payload_out: &mut [u8],
+) -> Result<(), HandshakeError>
+where
+    Cu: KemCurve,
+    Ci: Cipher,
+    H: Hash,
+    CP: KemProvider<Cu>,
+{
+    let mut buffer = RecvBuffer::new(input);
+    process::recv_payload(inner, &mut buffer, payload_out)?;
+    if inner.skem_sent {
+        inner.peer_confirmed = true;
+    }
+    Ok(())
+}
+
+/// Split a completed KEM handshake whose role ends with its peer's static
+/// confirmed (or with no peer static) into a [`Transport`]. Refused with
+/// [`HandshakeError::FreshnessViolation`] if this party never mixed fresh
+/// material of its own: its send cipher would be the peer's choice alone.
+/// Refused with [`HandshakeError::UnconfirmedPeer`] if there is a peer
+/// static and the peer has not confirmed it (see [`recv_tail_kem`]): a
+/// `Transport` can [`vouch`](Transport::vouch) for this handshake's
+/// [`Claimed`] values, so it is minted only once they are facts — an
+/// unconfirmed role completes through [`into_pending_kem`] instead.
+#[doc(hidden)]
+pub fn into_transport_kem<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> Result<Transport<Proto>, HandshakeError>
+where
+    Proto: Protocol,
+    Proto::Curve: KemCurve,
+    R: Role,
+    CP: KemProvider<Proto::Curve>,
+{
+    if !inner.own_fresh {
+        return Err(HandshakeError::FreshnessViolation);
+    }
+    if inner.rs.is_some() && !inner.peer_confirmed {
+        return Err(HandshakeError::UnconfirmedPeer);
+    }
+    Ok(process::recv_to_transport::<Proto, R, CP>(inner))
+}
+
+/// Split a completed KEM handshake whose role ends with its peer's static
+/// still **unconfirmed** into a [`PendingTransport`]. Refused like
+/// [`into_transport_kem`]; [`HandshakeError::MissingRemoteStatic`] if there
+/// is no peer static to confirm; [`HandshakeError::UnconfirmedPeer`] if
+/// this party never sent an `skem` to that static — the peer's first
+/// transport record would then prove nothing about it, so
+/// [`PendingTransport::confirm`] must not accept it as proof.
+#[doc(hidden)]
+pub fn into_pending_kem<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> Result<PendingTransport<Proto>, HandshakeError>
+where
+    Proto: Protocol,
+    Proto::Curve: KemCurve,
+    R: Role,
+    CP: KemProvider<Proto::Curve>,
+{
+    if !inner.own_fresh {
+        return Err(HandshakeError::FreshnessViolation);
+    }
+    if inner.rs.is_none() {
+        return Err(HandshakeError::MissingRemoteStatic);
+    }
+    if !inner.skem_sent {
+        return Err(HandshakeError::UnconfirmedPeer);
+    }
+    Ok(PendingTransport::new(process::recv_to_transport::<
+        Proto,
+        R,
+        CP,
+    >(inner)))
+}
+
+/// Split a completed one-way KEM handshake into the sender's
+/// [`TransportSend`]. Refused like [`into_transport_kem`].
+#[doc(hidden)]
+pub fn into_send_only_kem<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> Result<TransportSend<Proto>, HandshakeError>
+where
+    Proto: Protocol,
+    Proto::Curve: KemCurve,
+    R: Role,
+    CP: KemProvider<Proto::Curve>,
+{
+    if !inner.own_fresh {
+        return Err(HandshakeError::FreshnessViolation);
+    }
+    Ok(process::to_send_only::<Proto, R, CP>(inner))
+}
+
+/// Split a completed one-way KEM handshake into the recipient's
+/// [`TransportRecv`]: it holds no send cipher, so it never encrypts and
+/// needs no fresh material of its own.
+#[doc(hidden)]
+pub fn into_recv_only_kem<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> TransportRecv<Proto>
+where
+    Proto: Protocol,
+    Proto::Curve: KemCurve,
+    R: Role,
+    CP: KemProvider<Proto::Curve>,
+{
+    process::to_recv_only::<Proto, R, CP>(inner)
 }

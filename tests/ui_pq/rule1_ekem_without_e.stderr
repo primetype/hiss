@@ -1,0 +1,5 @@
+error: `ekem` at msg 2 (`<-`): the initiator has sent no `e` to encapsulate to; `ekem` needs the receiver's ephemeral key from an earlier message
+ --> tests/ui_pq/rule1_ekem_without_e.rs:7:12
+  |
+7 |         <- ekem
+  |            ^^^^

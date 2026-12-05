@@ -5,10 +5,11 @@
 //! Four shapes, each compiled here for the first time:
 //!
 //! * `N` — one-way pattern whose single handshake message is also the final
-//!   one, so `write_message_1` / `read_message_1` return the `Transport`
-//!   directly. Its only pre-message is the *remote* static, so the initiator
-//!   constructor is infallible and the responder's (holding the *local*
-//!   static) is fallible.
+//!   one, so `write_message_1` / `read_message_1` complete directly, into
+//!   the sender's `TransportSend` and the recipient's `TransportRecv`. Its
+//!   only pre-message is the *remote* static, so the initiator constructor
+//!   is infallible and the responder's (holding the *local* static) is
+//!   fallible.
 //! * `K` — both statics are pre-messages, so both roles' constructors are
 //!   fallible and take their keys in pattern order.
 //! * `Kpsk0` — `psk` is the first token of the first message; no `s` precedes
@@ -148,8 +149,9 @@ fn n_macro_round_trip() {
     let r_static = rp.generate::<X25519>().unwrap();
     let r_pub = rp.public(&r_static).unwrap();
 
-    // `write_message_1` / `read_message_1` return the `Transport` directly —
-    // N has a single message that is also the final one.
+    // `write_message_1` / `read_message_1` complete directly — N has a single
+    // message that is also the final one — into the sender's send-only and
+    // the recipient's receive-only transport (Noise §7.4).
     let (msg1, mut i_t) = N::initiator(ip, PROLOGUE, r_pub).write_message_1().unwrap();
     let mut r_t = N::responder(rp, PROLOGUE, r_static)
         .unwrap()
@@ -158,13 +160,13 @@ fn n_macro_round_trip() {
 
     assert_eq!(i_t.session_id(), r_t.session_id());
 
-    // One transport record, initiator -> responder (N is one-directional at
-    // the handshake level, but the transport keys are bidirectional).
+    // One transport record, initiator -> responder: the only direction a
+    // one-way pattern's transport has.
     let payload = b"one-way, no io";
     let mut sealed = vec![0u8; payload.len() + Transport::<N>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -193,9 +195,9 @@ fn k_macro_round_trip() {
 
     let payload = b"K: both statics pre-shared";
     let mut sealed = vec![0u8; payload.len() + Transport::<K>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -225,9 +227,9 @@ fn kpsk0_macro_round_trip() {
 
     let payload = b"psk0 mixes first";
     let mut sealed = vec![0u8; payload.len() + Transport::<Kpsk0>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -295,9 +297,9 @@ fn x_macro_round_trip() {
 
     let payload = b"X: identified courier";
     let mut sealed = vec![0u8; payload.len() + Transport::<X>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -340,9 +342,9 @@ fn x_macro_verify_accepts_the_enrolled_peer() {
 
     let payload = b"verified before completion";
     let mut sealed = vec![0u8; payload.len() + Transport::<X>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -405,9 +407,9 @@ fn xpsk0_macro_verify_takes_the_psk_then_the_closure() {
 
     let payload = b"psk, then identity check";
     let mut sealed = vec![0u8; payload.len() + Transport::<Xpsk0>::OVERHEAD];
-    let n = i_t.send(payload, &mut sealed).unwrap();
+    let n = i_t.encrypt(payload, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], payload);
 }
 
@@ -827,7 +829,8 @@ fn staged_tampered_tail_passes_intro_and_fails_complete() {
 fn staged_read_on_a_one_way_final_message_completes_into_transport() {
     // X's single message ends `…, s, ss`, so its recipient gets the pair
     // too — and `complete()` is the final read, so it yields the
-    // `Transport` directly, exactly as the one-shot read would.
+    // recipient's `TransportRecv` directly, exactly as the one-shot read
+    // would.
     let mut ip = provider(891);
     let i_static = ip.generate::<X25519>().unwrap();
     let i_pub = ip.public(&i_static).unwrap();
@@ -849,9 +852,9 @@ fn staged_read_on_a_one_way_final_message_completes_into_transport() {
 
     let word = b"one way, staged";
     let mut sealed = vec![0u8; word.len() + Transport::<X>::OVERHEAD];
-    let n = i_t.send(word, &mut sealed).unwrap();
+    let n = i_t.encrypt(word, &mut sealed).unwrap();
     let mut opened = vec![0u8; n];
-    let m = r_t.receive(&sealed[..n], &mut opened).unwrap();
+    let m = r_t.decrypt(&sealed[..n], &mut opened).unwrap();
     assert_eq!(&opened[..m], word);
 }
 

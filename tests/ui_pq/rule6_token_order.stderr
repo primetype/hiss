@@ -1,0 +1,5 @@
+error: `skem` after `e` in msg 1 (`->`): PQNoise orders a message's tokens `ekem`, `skem`, then `e`/`s` (`psk` may sit anywhere)
+ --> tests/ui_pq/rule6_token_order.rs:6:15
+  |
+6 |         -> e, skem
+  |               ^^^^

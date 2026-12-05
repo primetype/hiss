@@ -46,7 +46,8 @@ use crate::curve::{Curve, DhCurve};
 use crate::noise::buffers::{RecvBuffer, SendBuffer};
 use crate::noise::handshake::HandshakeInner;
 use crate::noise::process::{
-    do_es_initiator, do_es_responder, recv_e, recv_payload, recv_to_transport, send_e, send_payload,
+    do_es_initiator, do_es_responder, recv_e, recv_payload, send_e, send_payload, to_recv_only,
+    to_send_only,
 };
 use crate::noise::role::{Initiator, Responder};
 use crate::noise::{Blake2b, ChaChaPoly, HandshakeError, Noise, Transport, pattern};
@@ -119,11 +120,12 @@ where
         send_payload(&mut inner, &mut buffer, &[]).map_err(seal)?;
     }
 
-    let mut transport = recv_to_transport::<N, Initiator, P>(inner);
+    // One-way (Noise §7.4): the sender's half only.
+    let mut transport = to_send_only::<N, Initiator, P>(inner);
 
     let mut sealed_transport = [0u8; SEALED_TRANSPORT_SIZE];
     let sealed_len = transport
-        .send(payload, &mut sealed_transport)
+        .encrypt(payload, &mut sealed_transport)
         .map_err(seal)?;
 
     let mut blob = [0u8; SEALED_SIZE];
@@ -183,10 +185,12 @@ where
         recv_payload(&mut inner, &mut tag_buffer, &mut []).map_err(open)?;
     }
 
-    let mut transport = recv_to_transport::<N, Responder, P>(inner);
+    // One-way (Noise §7.4): the recipient's half only — it holds no send
+    // cipher.
+    let mut transport = to_recv_only::<N, Responder, P>(inner);
 
     let mut payload = [0u8; SEAL_PAYLOAD_SIZE];
-    transport.receive(ciphertext, &mut payload).map_err(open)?;
+    transport.decrypt(ciphertext, &mut payload).map_err(open)?;
 
     Ok(payload)
 }

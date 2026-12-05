@@ -21,9 +21,8 @@
 //! * [`SigningProvider`] / [`SigningProviderAsync`] — digital signatures over
 //!   a [`SigningCurve`]. The Noise handshake never
 //!   signs, so these are independent of the DH surface.
-//! * [`KemProvider`] — key encapsulation over a [`KemCurve`] (ML-KEM). No
-//!   Noise handshake uses it yet; it is the primitive layer a KEM-based
-//!   handshake will be built on.
+//! * [`KemProvider`] — key encapsulation over a [`KemCurve`] (ML-KEM): what
+//!   a PQNoise handshake's `ekem`/`skem` tokens call.
 //!
 //! All operation traits are **independent**: a backend implements exactly the
 //! ones its curve and environment support — a DH-only curve has no signing
@@ -270,7 +269,13 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
 /// Key generation stays on the [`CryptoKeyProvider`] base:
 /// `provider.generate::<MlKem768>()` works through [`ProviderExt`].
 ///
-/// No Noise handshake calls this trait yet.
+/// A PQNoise handshake calls it for its `ekem` and `skem` tokens. During a
+/// handshake **read**, any error `decapsulate` returns becomes
+/// [`HandshakeError::DecryptionFailed`](crate::noise::HandshakeError::DecryptionFailed)
+/// — the error a failed authentication tag returns — and the provider's
+/// error value is dropped, so the error does not tell a decapsulation
+/// failure from a tag failure. An `encapsulate` error (on the writing side)
+/// is kept, as [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto).
 ///
 /// # Contract for implementations
 ///

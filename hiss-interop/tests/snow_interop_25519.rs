@@ -61,7 +61,7 @@ fn n_hiss_initiator_snow_responder() {
 
     let payload = b"x25519 N interop";
     let mut sealed = [0u8; 256];
-    let sealed_len = transport.send(payload, &mut sealed).unwrap();
+    let sealed_len = transport.encrypt(payload, &mut sealed).unwrap();
 
     // Snow responder reads the handshake, then opens the sealed payload.
     let mut buf = [0u8; 256];

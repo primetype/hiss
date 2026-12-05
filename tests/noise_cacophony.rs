@@ -95,7 +95,8 @@ use common::ScriptedRng;
 use hiss::curve::x448::SoftwareX448PrivateKey;
 use hiss::curve::x25519::SoftwareX25519PrivateKey;
 use hiss::noise::{
-    AesGcm, Blake2b, Blake2s, ChaChaPoly, Curve, Protocol, Sha256, Sha512, Transport, X448, X25519,
+    AesGcm, Blake2b, Blake2s, ChaChaPoly, Curve, Protocol, SessionId, Sha256, Sha512, Transport,
+    TransportRecv, TransportSend, X448, X25519,
 };
 use hiss::provider::EphemeralOnly;
 use hiss::psk::Psk;
@@ -245,8 +246,12 @@ fn oneway_resp_provider() -> EphemeralOnly<ScriptedRng> {
 }
 
 fn assert_session_id<P: Protocol>(t: &Transport<P>, v: &Vector) {
+    assert_handshake_hash(t.session_id(), v);
+}
+
+fn assert_handshake_hash(session_id: &SessionId, v: &Vector) {
     assert_eq!(
-        t.session_id().as_ref(),
+        session_id.as_ref(),
         decode(&v.handshake_hash),
         "{} handshake hash",
         v.protocol_name
@@ -260,20 +265,16 @@ enum Side {
     Responder,
 }
 
-/// Replay every transport message from index `first` onward.
+/// Replay every transport message from index `first` onward, over an
+/// interactive pattern's `Transport`.
 ///
-/// Direction follows `snow`'s own driver: for interactive patterns the
-/// sender alternates by index parity, and for one-way patterns every
-/// transport message is initiator→responder.
-fn replay_transport<P: Protocol>(
-    t: &mut Transport<P>,
-    v: &Vector,
-    first: usize,
-    one_way: bool,
-    side: Side,
-) {
+/// Direction follows `snow`'s own driver: the sender alternates by index
+/// parity. A one-way pattern's transport messages all run
+/// initiator→responder, and its two ends hold the two halves — see
+/// [`replay_one_way_sent`] and [`replay_one_way_received`].
+fn replay_transport<P: Protocol>(t: &mut Transport<P>, v: &Vector, first: usize, side: Side) {
     for (i, m) in v.messages.iter().enumerate().skip(first) {
-        let sender_is_initiator = one_way || i % 2 == 0;
+        let sender_is_initiator = i % 2 == 0;
         let we_send = sender_is_initiator == (side == Side::Initiator);
         let want = decode(&m.ciphertext);
         let plain = decode(&m.payload);
@@ -295,6 +296,42 @@ fn replay_transport<P: Protocol>(
                 v.protocol_name
             );
         }
+    }
+}
+
+/// A one-way pattern's sender, which holds a send-only `TransportSend`:
+/// every transport message from index `first` on is sent, and must match
+/// the recorded ciphertext.
+fn replay_one_way_sent<P: Protocol>(t: &mut TransportSend<P>, v: &Vector, first: usize) {
+    for (i, m) in v.messages.iter().enumerate().skip(first) {
+        let want = decode(&m.ciphertext);
+        let plain = decode(&m.payload);
+        let mut buf = [0u8; 256];
+        let n = t.encrypt(&plain, &mut buf).unwrap();
+        assert_eq!(
+            &buf[..n],
+            want.as_slice(),
+            "{} transport message {i} (sent)",
+            v.protocol_name
+        );
+    }
+}
+
+/// A one-way pattern's recipient, which holds a receive-only
+/// `TransportRecv`: every transport message from index `first` on is
+/// received, and must decrypt to the recorded payload.
+fn replay_one_way_received<P: Protocol>(t: &mut TransportRecv<P>, v: &Vector, first: usize) {
+    for (i, m) in v.messages.iter().enumerate().skip(first) {
+        let want = decode(&m.ciphertext);
+        let plain = decode(&m.payload);
+        let mut buf = [0u8; 256];
+        let n = t.decrypt(&want, &mut buf).unwrap();
+        assert_eq!(
+            &buf[..n],
+            plain.as_slice(),
+            "{} transport message {i} (received)",
+            v.protocol_name
+        );
     }
 }
 
@@ -489,16 +526,16 @@ macro_rules! cacophony_suite {
                 let file = load();
                 let v = load_vector(&file, concat!("Noise_N_", $suite));
 
-                // N's one message is also its last, so the writer yields the
-                // `Transport` directly.
+                // N's one message is also its last, so the writer yields its
+                // send-only `TransportSend` directly.
                 let (msg1, mut transport) =
                     N::initiator(init_provider(v), &prologue(v), remote_static(v))
                         .write_message_1(&payload(&v.messages[0].payload))
                         .unwrap();
                 assert_wire(&msg1, &v.messages[0].ciphertext, concat!("N/", $suite, " msg1"));
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Initiator);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_sent(&mut transport, v, 1);
             }
 
             #[test]
@@ -519,8 +556,8 @@ macro_rules! cacophony_suite {
                 .unwrap();
                 assert_wire(&msg1, &v.messages[0].ciphertext, concat!("K/", $suite, " msg1"));
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Initiator);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_sent(&mut transport, v, 1);
             }
 
             #[test]
@@ -545,8 +582,8 @@ macro_rules! cacophony_suite {
                     concat!("Kpsk0/", $suite, " msg1"),
                 );
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Initiator);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_sent(&mut transport, v, 1);
             }
 
             #[test]
@@ -579,7 +616,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -601,7 +638,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -624,7 +661,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -656,7 +693,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -685,7 +722,7 @@ macro_rules! cacophony_suite {
                 assert_wire(&msg3, &v.messages[2].ciphertext, concat!("XK/", $suite, " msg3"));
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Initiator);
+                replay_transport(&mut transport, v, 3, Side::Initiator);
             }
 
             #[test]
@@ -710,7 +747,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -744,7 +781,7 @@ macro_rules! cacophony_suite {
                 assert_wire(&msg3, &v.messages[2].ciphertext, concat!("XX/", $suite, " msg3"));
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Initiator);
+                replay_transport(&mut transport, v, 3, Side::Initiator);
             }
 
             #[test]
@@ -760,8 +797,8 @@ macro_rules! cacophony_suite {
                         .unwrap();
                 assert_wire(&msg1, &v.messages[0].ciphertext, concat!("X/", $suite, " msg1"));
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Initiator);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_sent(&mut transport, v, 1);
             }
 
             /// `NX` — `XX` without msg3: the initiator is anonymous, so only
@@ -792,7 +829,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             /// `XN` — three messages, and the only static on the wire is
@@ -823,7 +860,7 @@ macro_rules! cacophony_suite {
                 assert_wire(&msg3, &v.messages[2].ciphertext, concat!("XN/", $suite, " msg3"));
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Initiator);
+                replay_transport(&mut transport, v, 3, Side::Initiator);
             }
 
             /// `KN` — our static is pre-shared, so nothing identifying rides
@@ -850,7 +887,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             /// `KK` — both statics pre-shared, so msg1's payload is already
@@ -882,7 +919,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             /// `KX` — our static pre-shared, theirs revealed encrypted in
@@ -912,7 +949,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             /// `IN` — our static rides msg1 **in the clear**, before any DH
@@ -938,7 +975,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -967,7 +1004,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -995,7 +1032,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Initiator);
+                replay_transport(&mut transport, v, 2, Side::Initiator);
             }
 
             #[test]
@@ -1037,7 +1074,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Initiator);
+                replay_transport(&mut transport, v, 3, Side::Initiator);
             }
 
             // ── Responder-role replays ───────────────────────────
@@ -1098,7 +1135,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Responder);
+                replay_transport(&mut transport, v, 3, Side::Responder);
             }
 
             /// `IK` from the other side: msg1 reveals the initiator's static
@@ -1137,7 +1174,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `IK` from the other side, read **staged**: intro reveals the
@@ -1176,7 +1213,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `IKpsk1` from the other side. The `psk` token trails the `s`
@@ -1211,7 +1248,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `IKpsk1` from the other side, read **staged**. Msg1 ends
@@ -1255,7 +1292,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `NK` from the other side. Msg1 carries no `s`, so nothing is
@@ -1285,7 +1322,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `NN` from the other side: no statics exist at all, so the
@@ -1317,7 +1354,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `IX` from the other side. Both statics travel in-handshake:
@@ -1354,7 +1391,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `XK` from the other side — the three-message shape, so our
@@ -1401,7 +1438,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Responder);
+                replay_transport(&mut transport, v, 3, Side::Responder);
             }
 
             // The four one-way recipients. They write nothing, so there is no
@@ -1420,7 +1457,7 @@ macro_rules! cacophony_suite {
                     N::responder(oneway_resp_provider(), &prologue(v), resp_static(v)).unwrap();
 
                 // The pattern's only message is also its last, so the reader
-                // yields the `Transport` alongside the payload.
+                // yields its receive-only `TransportRecv` alongside the payload.
                 let msg1 = frozen(&v.messages[0].ciphertext);
                 let (got, mut transport) = hs.read_message_1(&msg1).unwrap();
                 assert_eq!(
@@ -1429,8 +1466,8 @@ macro_rules! cacophony_suite {
                     concat!("N/", $suite, " responder msg1 payload")
                 );
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Responder);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_received(&mut transport, v, 1);
             }
 
             /// `K` from the other side: both statics are pre-messages, so
@@ -1457,8 +1494,8 @@ macro_rules! cacophony_suite {
                     concat!("K/", $suite, " responder msg1 payload")
                 );
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Responder);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_received(&mut transport, v, 1);
             }
 
             /// `Kpsk0` from the other side. `psk` is the first token and no
@@ -1485,8 +1522,8 @@ macro_rules! cacophony_suite {
                     concat!("Kpsk0/", $suite, " responder msg1 payload")
                 );
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Responder);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_received(&mut transport, v, 1);
             }
 
             /// `X` from the other side — the one one-way pattern whose single
@@ -1513,8 +1550,8 @@ macro_rules! cacophony_suite {
                     concat!("X/", $suite, " revealed initiator static")
                 );
 
-                assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 1, true, Side::Responder);
+                assert_handshake_hash(transport.session_id(), v);
+                replay_one_way_received(&mut transport, v, 1);
             }
 
             /// `NX` from the other side: our static leaves in msg2, and the
@@ -1546,7 +1583,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `XN` from the other side: we are the anonymous party, so we
@@ -1590,7 +1627,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Responder);
+                replay_transport(&mut transport, v, 3, Side::Responder);
             }
 
             /// `KN` from the other side. We hold **no** static — only the
@@ -1621,7 +1658,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `KK` from the other side — both statics pre-shared, so unlike
@@ -1660,7 +1697,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `KX` from the other side: infallible constructor like `KN`,
@@ -1690,7 +1727,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `IN` from the other side. Msg1 is not final, so the revealed
@@ -1726,7 +1763,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `NNpsk0` from the other side: the psk arrives with the very
@@ -1756,7 +1793,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `NNpsk2` from the other side: the psk token sits in the
@@ -1786,7 +1823,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 2, false, Side::Responder);
+                replay_transport(&mut transport, v, 2, Side::Responder);
             }
 
             /// `XXpsk3` from the other side: the final read carries `s`,
@@ -1831,7 +1868,7 @@ macro_rules! cacophony_suite {
                 );
 
                 assert_session_id(&transport, v);
-                replay_transport(&mut transport, v, 3, false, Side::Responder);
+                replay_transport(&mut transport, v, 3, Side::Responder);
             }
         }
     };

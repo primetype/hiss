@@ -1,0 +1,5 @@
+error: a KEM pattern's wire name is `pq` followed by the pattern's name, which starts with an uppercase letter as Noise pattern names do (e.g. `as "pqIK"`); found `pqpqNN`
+ --> tests/ui_pq/wire_name_pqpq.rs:3:17
+  |
+3 |     pub PqNN as "pqpqNN" {
+  |                 ^^^^^^^^

@@ -427,14 +427,14 @@ macro_rules! interop_suite {
 /// message is a different plaintext so a stuck counter or a replayed
 /// ciphertext cannot pass by coincidence.
 fn hiss_sends_to_snow<P: hiss::noise::Protocol>(
-    hiss_t: &mut hiss::noise::Transport<P>,
+    hiss_t: &mut hiss::noise::TransportSend<P>,
     snow_t: &mut snow::TransportState,
     label: &str,
 ) {
     for i in 0..TRANSPORT_ROUNDS {
         let plain = [i.wrapping_add(1); 24];
         let mut ct = [0u8; 128];
-        let n = hiss_t.send(&plain, &mut ct).unwrap();
+        let n = hiss_t.encrypt(&plain, &mut ct).unwrap();
         let mut got = [0u8; 128];
         let m = snow_t
             .read_message(&ct[..n], &mut got)
@@ -450,7 +450,7 @@ fn hiss_sends_to_snow<P: hiss::noise::Protocol>(
 /// `snow` writes, hiss reads — [`TRANSPORT_ROUNDS`] times.
 fn snow_sends_to_hiss<P: hiss::noise::Protocol>(
     snow_t: &mut snow::TransportState,
-    hiss_t: &mut hiss::noise::Transport<P>,
+    hiss_t: &mut hiss::noise::TransportRecv<P>,
     label: &str,
 ) {
     for i in 0..TRANSPORT_ROUNDS {
@@ -459,7 +459,7 @@ fn snow_sends_to_hiss<P: hiss::noise::Protocol>(
         let n = snow_t.write_message(&plain, &mut ct).unwrap();
         let mut got = [0u8; 128];
         let m = hiss_t
-            .receive(&ct[..n], &mut got)
+            .decrypt(&ct[..n], &mut got)
             .unwrap_or_else(|e| panic!("{label}: hiss rejected snow transport msg {i}: {e:?}"));
         assert_eq!(
             &got[..m],

@@ -80,6 +80,42 @@ pub enum HandshakeError {
         reason: String,
     },
 
+    /// A KEM (PQNoise) handshake was about to encrypt — a static key, an
+    /// `skem` ciphertext, a payload, or (at the end of the handshake)
+    /// transport data — under keys that carry none of this party's own fresh
+    /// material, so the peer alone would have determined the key, and a
+    /// replayed or repeated message would reuse key and nonce.
+    ///
+    /// `noise!` rejects every pattern that could reach this at expansion
+    /// time, so a generated handshake never returns it; it is the run-time
+    /// guard behind that rule, for a handshake driven any other way. Nothing
+    /// was encrypted and no randomness was drawn for the refused step. See
+    /// `docs/pqnoise.md`.
+    #[error("refused to encrypt: no fresh key material of our own mixed into the handshake yet")]
+    FreshnessViolation,
+
+    /// [`Transport::vouch`](super::Transport::vouch) was handed a
+    /// [`Claimed`](super::Claimed) value that this transport's handshake did
+    /// not produce (or the transport cannot vouch for anything, e.g. one
+    /// taken with
+    /// [`PendingTransport::into_unverified`](super::PendingTransport::into_unverified)).
+    #[error("this transport cannot vouch for a claimed value from another handshake")]
+    UnrelatedClaim,
+
+    /// A PQNoise (KEM) handshake was asked to complete into a full
+    /// [`Transport`](super::Transport) while the peer's static key is still
+    /// unconfirmed: the peer has not yet sent anything after this party's
+    /// `skem` to it. Such a role completes into a
+    /// [`PendingTransport`](super::PendingTransport), which `noise!` always
+    /// generates. Also refused: a `PendingTransport` for a peer static this
+    /// party never sent an `skem` to (nothing the peer sends can then
+    /// confirm it), and either completion after the peer static was
+    /// replaced — a confirmation belongs to the key it challenged. Only a
+    /// handshake driven by hand through the `#[doc(hidden)]` support
+    /// functions can reach this error.
+    #[error("refused to complete: the peer's static key is not confirmed yet")]
+    UnconfirmedPeer,
+
     /// An I/O error occurred while reading or writing the handshake
     /// transcript.
     ///

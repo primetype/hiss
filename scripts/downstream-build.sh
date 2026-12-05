@@ -38,8 +38,9 @@
 #   3. Resolves and builds it WITHOUT `--offline`, so Cargo picks the newest
 #      semver-compatible release of every dependency, then runs it.
 #   4. Builds a lib target — the README's `hiss::noise!` invocation plus
-#      four more patterns chosen to reach every arm of the walkthrough (see
-#      section 1b) — and runs `cargo test --doc` over it. `noise!` emits a
+#      seven more classical and six PQNoise patterns chosen to reach every
+#      arm of the two walkthrough generators (see section 1b) — and runs
+#      `cargo test --doc` over it. `noise!` emits a
 #      `# Usage` walkthrough onto every pattern type it generates, as a
 #      doctest, and that doctest is compiled *nowhere else*: doctests do not
 #      run for binaries, and hiss's own `noise!` invocations are marker-mode,
@@ -47,7 +48,19 @@
 #      emitting a walkthrough that does not compile and every gate would stay
 #      green. A companion grep catches the other half of that: a walkthrough
 #      the macro quietly demoted to an uncompiled sketch, which `cargo test
-#      --doc` cannot see because it simply collects one doctest fewer.
+#      --doc` cannot see because it simply collects one doctest fewer, and a
+#      per-arm doctest count catches a walkthrough that vanished outright.
+#      The same holds for the PQNoise (KEM) walkthrough generator, which six
+#      more patterns reach. Last, each arm's rendered walkthroughs (the
+#      example blocks alone) are grepped for the lines it was chosen for (a
+#      `vouch`, a `confirm`, the identity hook's call, a one-way half bound
+#      by type), and the method docs of the reading role for the generated
+#      sentences on what a read proves and how a payload is keyed: dropping
+#      one of those lines from a walkthrough that still compiles, or
+#      changing one of those sentences, goes red here. These needles cover
+#      the arms below, not every sentence the generator can write; the
+#      exhaustive per-class checks are hiss-macros' unit tests
+#      (`cargo test -p hiss-macros`).
 #   5. Repeats with `default-features = false`, which swaps the X25519
 #      backend from cryptoxide to eccoxide — a path the rest of CI treats as
 #      first-class.
@@ -142,7 +155,7 @@ main_rs="$work/main.rs"
 # `psk`), the staged third walkthrough (`read_message_1_intro` →
 # `complete`). The README's `XX` reaches none of those arms, so on its own
 # this gate would let a walkthrough that does not compile ship to every
-# consumer of every other pattern. These five cover the generator:
+# consumer of every other pattern. These eight cover the DH generator:
 #
 #   XX      (from the README) — verify hook, no pre-messages, no PSK.
 #             X25519 / ChaChaPoly / Blake2b
@@ -159,17 +172,45 @@ main_rs="$work/main.rs"
 #             a local static in both constructors (the fallible arm).
 #             P384 / ChaChaPoly / Blake2s
 #   IK      — the staged walkthrough with a declared payload: intro returns
-#             the claimed static, `complete()` returns the payload.
+#             the claimed static, `complete()` returns the payload; `ss`
+#             alone behind the static (KCI-vulnerable, replayable).
 #             P521 / ChaChaPoly / Sha512
+#   INpsk2  — a payload and a static keyed only from public values (the
+#             psk-mode `e`), and a static no DH has touched when it is read
+#             (the "nothing proves this key yet" arm).
+#             X25519 / AesGcm / Blake2b
+#   X       — one-way, the sender's static read on `ss` alone: replayable,
+#             and "this handshake proves nothing more"; staged walkthrough
+#             on a one-way read. X448 / ChaChaPoly / Blake2s
+#   I1N     — a deferred `se`: the static read at message 1 is proven by
+#             the writer's own message 3. P256 / AesGcm / Sha256
 #
-# The suites are spread deliberately: between them the five arms spell
-# **every** type in `hiss-macros`' `HISS_SUITE_TYPES` — five curves, two
-# ciphers, four hashes. `X25519` and `Blake2b` are spelled only by the
-# README's `XX`, so a quickstart that changes suite must hand them to an arm
-# below. The sketch-degrade guard below only fires for a type some arm
-# actually writes, so this is what makes it total rather than per-suite.
-# Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm spells is
-# guarded by nothing.
+# PQNoise (KEM) patterns get their own walkthrough generator, with its own
+# arms. Six patterns in `pq_arms` reach them all:
+#
+#   PqIK      — responder completes into a `PendingTransport` and confirms;
+#               `Claimed` identity hook; `Claimed` msg-1 payload released by
+#               `vouch`; plain msg-2 payload. MlKem768 / ChaChaPoly / Sha512
+#   PqXX      — `s` read mid-handshake (`claimed_static()` on the next
+#               state); `Claimed` msg-2 and msg-3 payloads; responder
+#               pending. MlKem1024 / AesGcm / Sha256
+#   PqNX      — the *initiator* is the pending side.
+#               MlKem768 / ChaChaPoly / Blake2s
+#   PqKK      — pre-known statics on both sides: `claimed_static()` right
+#               after construction, with no `s` read anywhere; `Claimed`
+#               msg-1 payload. MlKem768 / AesGcm / Sha512
+#   PqN       — one-way: `TransportSend` / `TransportRecv` bound by type.
+#               MlKem1024 / ChaChaPoly / Sha256
+#   PqIKpsk1  — a PSK lookup over a `Claimed` identity; `Claimed` msg-1
+#               payload. MlKem768 / ChaChaPoly / Blake2b
+#
+# The suites are spread deliberately: between them the arms spell **every**
+# type in `hiss-macros`' `HISS_SUITE_TYPES` — five DH curves and both KEMs
+# (`MlKem768`, `MlKem1024`), two ciphers, four hashes. `X25519` is spelled
+# by the README's `XX` and by `INpsk2`. The sketch-degrade guard below only fires for a type some
+# arm actually writes, so this is what makes it total rather than
+# per-suite. Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm
+# spells is guarded by nothing.
 lib_rs="$work/lib.rs"
 {
     cat "$blocks/block1"
@@ -177,7 +218,9 @@ lib_rs="$work/lib.rs"
 
 /// Patterns picked to reach every arm of the walkthrough `noise!` emits.
 pub mod arms {
-    use hiss::noise::{AesGcm, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha512, X448};
+    use hiss::noise::{
+        AesGcm, Blake2b, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha512, X448, X25519,
+    };
 
     hiss::noise! {
         /// Pre-messages, a per-peer PSK lookup, and declared payloads.
@@ -219,11 +262,178 @@ pub mod arms {
             <- e, ee, se
         }
     }
+
+    hiss::noise! {
+        /// A static and a payload keyed from public values only (the
+        /// psk-mode `e`), and a static no DH has touched yet.
+        pub INpsk2<X25519, AesGcm, Blake2b> {
+            -> e, s [8]
+            <- e, ee, se, psk
+        }
+    }
+
+    hiss::noise! {
+        /// One-way with the sender's static read: `ss` alone, and nothing
+        /// more ever proven.
+        pub X<X448, ChaChaPoly, Blake2s> {
+            <- s
+            ...
+            -> e, es, s, ss
+        }
+    }
+
+    hiss::noise! {
+        /// A deferred `se`: the initiator's static is proven by a later
+        /// handshake message of its own (message 3).
+        pub I1N<P256, AesGcm, Sha256> {
+            -> e, s
+            <- e, ee
+            -> se
+        }
+    }
+}
+
+/// PQNoise (KEM) patterns picked to reach every arm of the KEM walkthrough.
+pub mod pq_arms {
+    use hiss::noise::{
+        AesGcm, Blake2b, Blake2s, ChaChaPoly, MlKem768, MlKem1024, Sha256, Sha512,
+    };
+
+    hiss::noise! {
+        /// Responder pending, `Claimed` hook, `Claimed` msg-1 payload,
+        /// plain msg-2 payload; initiator completes into a full transport.
+        pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Sha512> {
+            <- s
+            ...
+            -> skem, e, s [12]
+            <- ekem, skem [4]
+        }
+    }
+
+    hiss::noise! {
+        /// Non-final `s` reads (`claimed_static()` mid-handshake), `Claimed`
+        /// msg-2 and msg-3 payloads, responder pending.
+        pub PqXX as "pqXX"<MlKem1024, AesGcm, Sha256> {
+            -> e
+            <- ekem, s [8]
+            -> skem, s [8]
+            <- skem
+        }
+    }
+
+    hiss::noise! {
+        /// The initiator is the pending side.
+        pub PqNX as "pqNX"<MlKem768, ChaChaPoly, Blake2s> {
+            -> e
+            <- ekem, s
+            -> skem
+        }
+    }
+
+    hiss::noise! {
+        /// Pre-known statics on both sides (`claimed_static()` right after
+        /// construction), `Claimed` msg-1 payload, responder pending.
+        pub PqKK as "pqKK"<MlKem768, AesGcm, Sha512> {
+            -> s
+            <- s
+            ...
+            -> skem, e [8]
+            <- ekem, skem
+        }
+    }
+
+    hiss::noise! {
+        /// One-way: `TransportSend` / `TransportRecv`, anonymous payload.
+        pub PqN as "pqN"<MlKem1024, ChaChaPoly, Sha256> {
+            <- s
+            ...
+            -> skem [16]
+        }
+    }
+
+    hiss::noise! {
+        /// A PSK lookup over a `Claimed` identity, `Claimed` msg-1 payload.
+        pub PqIKpsk1 as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
+            <- s
+            ...
+            -> skem, e, s, psk [12]
+            <- ekem, skem
+        }
+    }
 }
 RS
 } > "$lib_rs"
 
 # ── 2. Build it as a downstream crate ───────────────────────────────
+
+# $1 = the crate's doc dir, $2 = an arm (`XX`, `arms::IK`, …, optionally
+# suffixed `@Initiator` / `@Responder` to search only that role's state
+# types), then the fixed strings its rendered docs must contain, tags
+# stripped (entities such as `&lt;` stay as rustdoc writes them). For the
+# generated prose: what a read proves, how a payload is keyed.
+require_in_docs() {
+    local docdir="$1" arm="$2" role=""
+    shift 2
+    if [ "${arm#*@}" != "$arm" ]; then
+        role="${arm#*@}"
+        arm="${arm%@*}"
+    fi
+    local dir="$docdir" ty="$arm"
+    if [ "${arm#*::}" != "$arm" ]; then
+        dir="$docdir/${arm%%::*}"
+        ty="${arm##*::}"
+    fi
+    local pages
+    if [ -n "$role" ]; then
+        pages=("$dir/struct.${ty}${role}"*.html)
+    else
+        pages=("$dir/struct.$ty.html" "$dir/struct.${ty}Initiator"*.html
+               "$dir/struct.${ty}Responder"*.html)
+    fi
+    local text needle
+    text=$(cat "${pages[@]}" | sed -e 's/<[^>]*>//g')
+    for needle in "$@"; do
+        if ! grep -qF -- "$needle" <<<"$text"; then
+            echo "downstream-build: \`$arm${role:+@$role}\`'s docs lack \`$needle\`" >&2
+            echo "downstream-build: a security sentence the arm exists for is gone" >&2
+            exit 1
+        fi
+    done
+}
+
+# $1 = the crate's doc dir, $2 = an arm, then lines its `# Usage`
+# walkthroughs must contain. Only the rendered example blocks are searched
+# — not the method signatures listed on the same pages — and the HTML
+# entities are decoded, so a needle is written as the walkthrough's code.
+require_in_examples() {
+    local docdir="$1" arm="$2"
+    shift 2
+    local dir="$docdir" ty="$arm"
+    if [ "${arm#*::}" != "$arm" ]; then
+        dir="$docdir/${arm%%::*}"
+        ty="${arm##*::}"
+    fi
+    local code needle
+    code=$(perl -0777 -ne '
+        while (/<pre class="rust rust-example-rendered"><code>(.*?)<\/code><\/pre>/sg) {
+            my $t = $1;
+            $t =~ s/<[^>]*>//g;
+            $t =~ s/&lt;/</g; $t =~ s/&gt;/>/g; $t =~ s/&quot;/"/g;
+            $t =~ s/&#39;/\x27/g; $t =~ s/&amp;/&/g;
+            print "$t\n";
+        }' "$dir/struct.$ty.html")
+    if [ -z "$code" ]; then
+        echo "downstream-build: no rendered walkthrough found on \`$arm\`'s page" >&2
+        exit 1
+    fi
+    for needle in "$@"; do
+        if ! grep -qF -- "$needle" <<<"$code"; then
+            echo "downstream-build: \`$arm\`'s walkthroughs lack \`$needle\`" >&2
+            echo "downstream-build: a walkthrough line the arm exists for is gone" >&2
+            exit 1
+        fi
+    done
+}
 
 # $1 = crate name, $2 = the `hiss` dependency line
 build_downstream() {
@@ -269,6 +479,26 @@ EOF
     echo "── $name: compiling the doctests \`noise!\` emitted ──"
     ( cd "$dir" && cargo test --doc --quiet )
 
+    # Every arm must carry its walkthroughs *as doctests*: one per role, plus
+    # the staged third on a msg1 ending `…, s, ss`. A generator arm that
+    # stops emitting a doctest — rather than degrading it to a sketch, which
+    # the grep below catches — would otherwise only make rustdoc collect
+    # fewer tests, and the step above would pass.
+    echo "── $name: checking every arm carries its walkthrough doctests ──"
+    local listed arm want got
+    listed=$(cd "$dir" && cargo test --doc --quiet -- --list 2>/dev/null)
+    for arm in XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3 arms::INpsk2:2 \
+               arms::X:3 arms::I1N:2 pq_arms::PqIK:2 pq_arms::PqXX:2 pq_arms::PqNX:2 \
+               pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:2; do
+        want=${arm##*:}
+        arm=${arm%:*}
+        got=$(grep -cE "^src/lib\.rs - ${arm} \(line [0-9]+\)" <<<"$listed" || true)
+        if [ "$got" -ne "$want" ]; then
+            echo "downstream-build: \`$arm\` carries $got walkthrough doctest(s), expected $want" >&2
+            exit 1
+        fi
+    done
+
     # `noise!` degrades a walkthrough from a compiled doctest to an
     # uncompiled ```text sketch whenever it cannot respell the suite for a
     # doctest crate — i.e. when a suite type is missing from
@@ -283,6 +513,71 @@ EOF
         echo "downstream-build: a suite type used above is missing from HISS_SUITE_TYPES (hiss-macros/src/codegen.rs)" >&2
         exit 1
     fi
+
+    # A walkthrough that still compiles can still lose a line — the
+    # `vouch`, the `confirm`, the one-way half bound by type — or say
+    # something false about what a read proves. Neither breaks a doctest,
+    # so each arm's rendered docs (the pattern type's page and its state
+    # types') must still carry the lines and sentences it was chosen for.
+    echo "── $name: checking each arm's docs carry what the arm is for ──"
+    local docdir="$CARGO_TARGET_DIR/doc/${name//-/_}"
+    # Generated prose, on the pages where each read's method is documented.
+    # `@Initiator` / `@Responder` pins which read carries it: XX's msg-2
+    # read (the initiator's) and msg-3 read (the responder's) must each say
+    # what they prove, so a regression on one cannot hide behind the other.
+    require_in_docs "$docdir" XX@Initiator \
+        'a completed read proves the peer holds its private key, resistantly to key-compromise impersonation'
+    require_in_docs "$docdir" XX@Responder \
+        'a completed read proves the peer holds its private key, resistantly to key-compromise impersonation'
+    require_in_docs "$docdir" arms::IK@Responder \
+        'Only this message’s ss stands behind the key' 'source property 1' \
+        'the message can be replayed to you' \
+        'resistantly to key-compromise impersonation with its first transport message'
+    require_in_docs "$docdir" arms::IKpsk1@Responder \
+        'own static private key and the PSK can forge it' \
+        'only message 1’s ss DH and the PSK stand behind it'
+    require_in_docs "$docdir" arms::INpsk2@Responder \
+        'Nothing about this key' 'with its first transport message' \
+        'treat the key as travelling in the clear' 'treat the bytes as cleartext'
+    require_in_docs "$docdir" arms::X@Responder \
+        'This handshake proves nothing more about the peer.' \
+        'only message 1’s ss DH stands behind it'
+    require_in_docs "$docdir" arms::I1N@Responder \
+        'The peer proves it holds the key with message 3.'
+    # Walkthrough lines, in the rendered example blocks only.
+    require_in_examples "$docdir" XX \
+        'hs.read_message_2_with(&msg2, accept_peer)' \
+        'hs.read_message_3_with(&msg3, accept_peer)' \
+        '// This message proves the peer holds this key'
+    require_in_examples "$docdir" arms::IK \
+        'hs.read_message_1_with(&msg1, accept_peer)' \
+        '// Only this message'"'"'s `ss` stands behind this key' \
+        'a replay of it is accepted' \
+        '// The peer proves it holds it (KCI-resistantly) with its first transport message.'
+    require_in_examples "$docdir" arms::IKpsk1 \
+        'own static private key and the PSK can forge it'
+    require_in_examples "$docdir" arms::INpsk2 \
+        '// Nothing proves this key yet'
+    require_in_examples "$docdir" arms::X \
+        '// This handshake proves nothing more.'
+    require_in_examples "$docdir" arms::I1N \
+        '// The peer proves it holds it with message 3.'
+    require_in_examples "$docdir" arms::K \
+        'hiss::noise::TransportSend<K>' 'hiss::noise::TransportRecv<K>'
+    require_in_examples "$docdir" pq_arms::PqIK \
+        'hs.read_message_1_with(&msg1, accept_peer)' \
+        'pending.confirm(first_record, buf)' 'transport.vouch(payload1)'
+    require_in_examples "$docdir" pq_arms::PqXX \
+        'hs.claimed_static(); // still a claim' \
+        'transport.vouch(payload2)' 'transport.vouch(payload3)'
+    require_in_examples "$docdir" pq_arms::PqNX 'pending.confirm(first_record, buf)'
+    require_in_examples "$docdir" pq_arms::PqKK \
+        'let claimed_peer = hs.claimed_static();' 'transport.vouch(payload1)'
+    require_in_examples "$docdir" pq_arms::PqN \
+        'hiss::noise::TransportSend<PqN>' 'hiss::noise::TransportRecv<PqN>' \
+        'configured, never confirmed'
+    require_in_examples "$docdir" pq_arms::PqIKpsk1 \
+        'psk_for_peer' 'transport.vouch(payload1)'
     echo "── $name: OK ──"
 }
 

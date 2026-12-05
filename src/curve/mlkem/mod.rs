@@ -1,13 +1,16 @@
 //! ML-KEM (FIPS 203) — ML-KEM-768 and ML-KEM-1024 as key-encapsulation
 //! mechanisms.
 //!
-//! **Groundwork: no handshake can use these types yet.** [`MlKem768`] and
-//! [`MlKem1024`] implement [`Curve`] and [`KemCurve`], but not
-//! [`DhCurve`](super::DhCurve), and every Noise [`Protocol`] — so every
-//! `noise!` suite — requires a `DhCurve`. The `noise!` tokens that would
-//! drive a KEM do not exist. What this module provides is the primitive
-//! layer: the parameter sets, their key and ciphertext types, and the
-//! [`KemProvider`] operations through [`EphemeralOnly`].
+//! [`MlKem768`] and [`MlKem1024`] implement [`Curve`] and [`KemCurve`], and
+//! not [`DhCurve`](super::DhCurve): they are the curves of **PQNoise**
+//! suites, whose patterns are written with the KEM tokens `ekem` and `skem`
+//! (see [`noise::pattern::pq`](crate::noise::pattern::pq) and
+//! `docs/pqnoise.md`). A [`Protocol`] ties its pattern's family to its
+//! curve's, so a DH pattern over an ML-KEM marker does not compile. This
+//! module provides the primitive layer: the parameter sets, their key and
+//! ciphertext types, and the [`KemProvider`] operations through
+//! [`EphemeralOnly`]. One parameter set serves both the ephemeral and the
+//! static keys of a suite.
 //!
 //! | | ML-KEM-768 | ML-KEM-1024 |
 //! |---|---|---|
@@ -258,8 +261,9 @@ macro_rules! mlkem_set {
         #[doc = concat!($set, " (FIPS 203) marker — Noise name token `", $name, "`.")]
         ///
         /// Zero-sized type implementing [`Curve`] and [`KemCurve`], and
-        /// **not** [`DhCurve`](super::DhCurve): no Noise handshake can be
-        /// declared over it yet (see the [module documentation](self)).
+        /// **not** [`DhCurve`](super::DhCurve): it is the curve of PQNoise
+        /// suites, whose patterns use `ekem`/`skem` (see the
+        /// [module documentation](self)).
         #[doc = concat!(
                     "Its keys are [`", stringify!($public), "`] and [`",
                     stringify!($private), "`]; its ciphertext is [`",

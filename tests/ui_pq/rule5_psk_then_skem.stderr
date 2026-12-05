@@ -1,0 +1,5 @@
+error: msg 1 (`->`): the initiator encrypts its `skem` ciphertext under keys carrying none of its own fresh material (no `ekem`/`skem` it encapsulated, no `ekem` to its own `e`, no `e` of its own mixed by the psk): the responder alone determines that key, so a replayed message would reuse key and nonce. An `skem` does not cover its own ciphertext, which is encrypted before its secret is mixed: mix fresh material of its own first (an `ekem` to its own `e`, or its own `e` before a `psk`), or move the `psk` after the `skem`.
+ --> tests/ui_pq/rule5_psk_then_skem.rs:7:17
+  |
+7 |         -> psk, skem
+  |                 ^^^^

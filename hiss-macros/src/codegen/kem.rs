@@ -1,0 +1,1678 @@
+//! PQNoise (KEM) patterns: hiss's validity rules for them, and their
+//! suite-mode code generation.
+//!
+//! A pattern built from `ekem`/`skem` is checked here against the rules of
+//! hiss's PQNoise specification (`docs/pqnoise.md` in the `hiss` crate),
+//! in both marker and suite mode, before anything is generated:
+//!
+//! * **alternation** — messages alternate, starting with the initiator
+//!   (the reading of Noise §7.1 notation every PQNoise pattern follows);
+//! * **rule 1** — `ekem` needs the receiver's `e` from an earlier
+//!   message, `skem` the receiver's static (pre-message or earlier `s`);
+//!   checked again at type level by `WellFormed`, here for a spanned
+//!   message;
+//! * **rule 3** — each party sends its `e` and its `s` at most once
+//!   (pre-messages included), and at most one `ekem` per ephemeral;
+//! * **rule 4** — every static is the target of an `skem` from the other
+//!   party, or it can never be authenticated;
+//! * **rule 5** — own freshness: a party never encrypts (an `s`, an
+//!   `skem` ciphertext, a payload) under a keyed cipher, and never
+//!   completes holding a send cipher, before it has mixed fresh material
+//!   of its own;
+//! * **rule 6** — in-message order `ekem`, `skem`, then `e`/`s` (`psk`
+//!   anywhere).
+//!
+//! (Rule 2, one family per pattern, and rule 7, the `pq` prefix, are the
+//! parser's; rule 8, the 65535-byte message cap, is a const assertion in
+//! suite mode.)
+//!
+//! Suite mode then generates the same shape of state machine as for a DH
+//! pattern — one state and one method per message per role — with the
+//! deferred authentication of a KEM handshake in the types: a peer static
+//! known but not yet proven is only reachable as `Claimed`; payloads read
+//! from such a peer are `Claimed`; a role whose last step leaves its peer
+//! unproven completes into a `PendingTransport`; a one-way pattern's
+//! sender gets a `TransportSend` and its recipient a `TransportRecv`.
+
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote};
+use syn::Path;
+
+use super::{
+    Ctx, PUBLIC_KEY_RECEIVING, PUBLIC_KEY_SENDING, Role, SKETCH_NOTE, TailKey, doctest_suite_path,
+    gen_pattern_impl, gen_protocol_impl, gen_sizes, gen_state_struct, has_tok, method_ident,
+    pattern_diagram, premessage_params, psk_after_s, static_keying_note, tail_keying,
+    verify_on_read, with_ident,
+};
+use crate::parse::{Dir, Line, NoiseInput, Suite, Tok};
+
+// ═══════════════════════════════════════════════════════════════
+//  Roles and the per-role flow of a KEM pattern
+// ═══════════════════════════════════════════════════════════════
+
+fn idx(role: Role) -> usize {
+    match role {
+        Role::Initiator => 0,
+        Role::Responder => 1,
+    }
+}
+
+fn peer(role: Role) -> Role {
+    match role {
+        Role::Initiator => Role::Responder,
+        Role::Responder => Role::Initiator,
+    }
+}
+
+fn word(role: Role) -> &'static str {
+    match role {
+        Role::Initiator => "initiator",
+        Role::Responder => "responder",
+    }
+}
+
+fn writer_of(line: &Line) -> Role {
+    match line.dir {
+        Dir::ToResponder => Role::Initiator,
+        Dir::ToInitiator => Role::Responder,
+    }
+}
+
+/// The arrow a role's pre-message (or message) is written with.
+fn arrow_of(role: Role) -> &'static str {
+    role.send_dir().arrow()
+}
+
+/// Where a message sits, for diagnostics: "msg 2 (`<-`)".
+fn at(msg: usize, line: &Line) -> String {
+    format!("msg {} (`{}`)", msg + 1, line.dir.arrow())
+}
+
+/// The last token's span — where a diagnostic about the message as a whole
+/// (its payload) points.
+fn tail_span(line: &Line) -> Span {
+    line.tokens
+        .last()
+        .map(|(_, span)| *span)
+        .expect("a message has tokens")
+}
+
+/// Whether `role` holds a static key in this pattern, and where it is
+/// revealed: `Some(None)` for a pre-message, `Some(Some(msg))` for an `s`
+/// in message `msg`.
+fn static_source(input: &NoiseInput, role: Role) -> Option<(Option<usize>, Span)> {
+    for line in &input.pre_messages {
+        if writer_of(line) == role
+            && let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::S)
+        {
+            return Some((None, *span));
+        }
+    }
+    for (msg, line) in input.messages.iter().enumerate() {
+        if writer_of(line) == role
+            && let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::S)
+        {
+            return Some((Some(msg), *span));
+        }
+    }
+    None
+}
+
+/// The first message in which `role` sends an `skem` (to its peer's
+/// static).
+fn first_skem(input: &NoiseInput, role: Role) -> Option<usize> {
+    input
+        .messages
+        .iter()
+        .enumerate()
+        .find(|(_, line)| writer_of(line) == role && has_tok(line, Tok::Skem))
+        .map(|(msg, _)| msg)
+}
+
+/// What a role knows of its peer's static key at some point.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PeerStatic {
+    /// No peer static (yet): anonymous peer, or not revealed so far.
+    Unknown,
+    /// Known — pre-shared or read — but the peer has not yet proven it.
+    Claimed,
+    /// Proven: the peer has sent under a key that depends on our `skem`
+    /// to it.
+    Confirmed,
+}
+
+/// How a role's last handshake step completes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Completion {
+    /// A full `Transport`: the peer's static (if any) is proven.
+    Transport,
+    /// A `PendingTransport`: the peer's static is still a claim.
+    Pending,
+    /// One-way sender: a send-only `TransportSend`.
+    SendOnly,
+    /// One-way recipient: a receive-only `TransportRecv`.
+    RecvOnly,
+}
+
+/// A KEM pattern's confirmation analysis (the "confirmation fold").
+struct Flow {
+    /// One message, initiator to responder.
+    one_way: bool,
+}
+
+impl Flow {
+    fn new(input: &NoiseInput) -> Self {
+        Self {
+            one_way: input.messages.len() == 1,
+        }
+    }
+
+    /// What `role` knows of its peer's static key **before** message
+    /// `state` (`state == n` is after the handshake).
+    ///
+    /// A peer static is confirmed once the peer has sent a message after
+    /// `role`'s first `skem` to it: that message's tag is under a key only
+    /// the holder of the static's private half can derive.
+    fn peer_static(input: &NoiseInput, role: Role, state: usize) -> PeerStatic {
+        let other = peer(role);
+        let known = match static_source(input, other) {
+            None => false,
+            Some((None, _)) => true,
+            Some((Some(msg), _)) => msg < state,
+        };
+        if !known {
+            return PeerStatic::Unknown;
+        }
+        let confirmed = first_skem(input, role).is_some_and(|skem| {
+            input.messages[..state]
+                .iter()
+                .enumerate()
+                .any(|(msg, line)| msg > skem && writer_of(line) == other)
+        });
+        if confirmed {
+            PeerStatic::Confirmed
+        } else {
+            PeerStatic::Claimed
+        }
+    }
+
+    /// Whether the payload of message `msg` is returned `Claimed` to its
+    /// reader: the reader knows a static key for the sender (pre-shared,
+    /// read earlier, or read in this very message) and has not yet sent an
+    /// `skem` to it before this message — so nothing in it proves the
+    /// sender holds that key.
+    fn claimed_payload(input: &NoiseInput, msg: usize) -> bool {
+        let line = &input.messages[msg];
+        let sender = writer_of(line);
+        let reader = peer(sender);
+        let known = match static_source(input, sender) {
+            None => false,
+            Some((None, _)) => true,
+            Some((Some(at), _)) => at <= msg,
+        };
+        known && !first_skem(input, reader).is_some_and(|skem| skem < msg)
+    }
+
+    fn completion(&self, input: &NoiseInput, role: Role) -> Completion {
+        if self.one_way {
+            return match role {
+                Role::Initiator => Completion::SendOnly,
+                Role::Responder => Completion::RecvOnly,
+            };
+        }
+        match Self::peer_static(input, role, input.messages.len()) {
+            PeerStatic::Claimed => Completion::Pending,
+            PeerStatic::Unknown | PeerStatic::Confirmed => Completion::Transport,
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Validity rules
+// ═══════════════════════════════════════════════════════════════
+
+/// Check a KEM pattern against hiss's PQNoise rules (see the module
+/// docs). Runs in marker and suite mode alike.
+pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
+    let messages = &input.messages;
+
+    // Alternation (Noise §7.1 notation): ->, <-, ->, …
+    for (msg, line) in messages.iter().enumerate() {
+        let expected = if msg % 2 == 0 {
+            Dir::ToResponder
+        } else {
+            Dir::ToInitiator
+        };
+        if line.dir != expected {
+            return Err(syn::Error::new(
+                line.tokens[0].1,
+                format!(
+                    "{}: PQNoise handshake messages alternate, starting with the \
+                     initiator (`->`, `<-`, `->`, …); this message must be `{}`",
+                    at(msg, line),
+                    expected.arrow()
+                ),
+            ));
+        }
+    }
+
+    // Rule 3, first half (Noise §7.3 rule 2): each party sends its `e` and
+    // its `s` at most once, pre-messages included. Checked first, so a
+    // re-sent key is named as such rather than reported through its
+    // consequences (a second `ekem`, a static with two sources).
+    let mut sent_at: [[Option<Option<usize>>; 2]; 2] = [[None; 2]; 2];
+    let lines = input
+        .pre_messages
+        .iter()
+        .map(|line| (None, line))
+        .chain(messages.iter().enumerate().map(|(m, line)| (Some(m), line)));
+    for (msg, line) in lines {
+        let w = writer_of(line);
+        for (tok, span) in &line.tokens {
+            let (slot, name) = match tok {
+                Tok::E => (0, "ephemeral key `e`"),
+                Tok::S => (1, "static key `s`"),
+                _ => continue,
+            };
+            let place = |m: Option<usize>| match m {
+                None => "a pre-message".to_string(),
+                Some(m) => format!("msg {}", m + 1),
+            };
+            if let Some(first) = sent_at[idx(w)][slot] {
+                // The parser already rejects a key twice in one message, so
+                // only two pre-message lines can repeat at the same place.
+                let repeat = match (first, msg) {
+                    (None, None) => "twice in the pre-messages".to_string(),
+                    (a, b) => format!("again at {}, after {}", place(b), place(a)),
+                };
+                return Err(syn::Error::new(
+                    *span,
+                    format!(
+                        "the {} sends its {name} {repeat}: a party sends each of its \
+                         keys at most once per handshake, pre-messages included \
+                         (Noise §7.3 rule 2)",
+                        word(w),
+                    ),
+                ));
+            }
+            sent_at[idx(w)][slot] = Some(msg);
+        }
+    }
+
+    // Rule 1 (structural): `ekem` needs the receiver's `e` from an earlier
+    // message; `skem` needs the receiver's static.
+    let mut e_sent = [false; 2];
+    let mut s_known = [false; 2];
+    for line in &input.pre_messages {
+        if has_tok(line, Tok::S) {
+            s_known[idx(writer_of(line))] = true;
+        }
+    }
+    for (msg, line) in messages.iter().enumerate() {
+        let w = writer_of(line);
+        let r = peer(w);
+        for (tok, span) in &line.tokens {
+            match tok {
+                Tok::Ekem if !e_sent[idx(r)] => {
+                    return Err(syn::Error::new(
+                        *span,
+                        format!(
+                            "`ekem` at {}: the {} has sent no `e` to encapsulate to; \
+                             `ekem` needs the receiver's ephemeral key from an earlier \
+                             message",
+                            at(msg, line),
+                            word(r)
+                        ),
+                    ));
+                }
+                Tok::Skem if !s_known[idx(r)] => {
+                    return Err(syn::Error::new(
+                        *span,
+                        format!(
+                            "`skem` at {}: the {} has no static key yet; add `{} s` as a \
+                             pre-message or have the {} send `s` earlier",
+                            at(msg, line),
+                            word(r),
+                            arrow_of(r),
+                            word(r)
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        // Keys a message reveals are usable from the next message on.
+        if has_tok(line, Tok::E) {
+            e_sent[idx(w)] = true;
+        }
+        if has_tok(line, Tok::S) {
+            s_known[idx(w)] = true;
+        }
+    }
+
+    // Rule 6: in-message order `ekem` < `skem` < `e`/`s`; `psk` ignored.
+    let rank = |tok: Tok| match tok {
+        Tok::Ekem => Some(0),
+        Tok::Skem => Some(1),
+        Tok::E | Tok::S => Some(2),
+        _ => None,
+    };
+    for (msg, line) in messages.iter().enumerate() {
+        let mut highest: Option<(u8, Tok)> = None;
+        for (tok, span) in &line.tokens {
+            let Some(r) = rank(*tok) else { continue };
+            if let Some((h, before)) = highest
+                && r < h
+            {
+                return Err(syn::Error::new(
+                    *span,
+                    format!(
+                        "`{}` after `{}` in {}: PQNoise orders a message's tokens \
+                         `ekem`, `skem`, then `e`/`s` (`psk` may sit anywhere)",
+                        tok.noise_name(),
+                        before.noise_name(),
+                        at(msg, line)
+                    ),
+                ));
+            }
+            if highest.is_none_or(|(h, _)| r > h) {
+                highest = Some((r, *tok));
+            }
+        }
+    }
+
+    // Rule 3: at most one `ekem` per ephemeral (single use, SP 800-227
+    // §4.2).
+    let mut ekem_at: [Option<usize>; 2] = [None, None];
+    for (msg, line) in messages.iter().enumerate() {
+        let target = peer(writer_of(line));
+        if let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::Ekem) {
+            if let Some(first) = ekem_at[idx(target)] {
+                return Err(syn::Error::new(
+                    *span,
+                    format!(
+                        "`ekem` at {} targets the {}'s `e`, which already received an \
+                         `ekem` at msg {}: an ephemeral KEM key is decapsulated once \
+                         and destroyed",
+                        at(msg, line),
+                        word(target),
+                        first + 1
+                    ),
+                ));
+            }
+            ekem_at[idx(target)] = Some(msg);
+        }
+    }
+
+    // Rule 5: own freshness before every encryption, and at Split.
+    let has_psk = input.has_psk();
+    let mut keyed = false;
+    let mut fresh = [false; 2];
+    let violation = |role: Role, what: &str, msg: usize, line: &Line, fix: &str| {
+        format!(
+            "{}: the {} encrypts {what} under keys carrying none of its own fresh \
+             material (no `ekem`/`skem` it encapsulated, no `ekem` to its own `e`{}): \
+             the {} alone determines that key, so a replayed message would reuse key \
+             and nonce. {fix}",
+            at(msg, line),
+            word(role),
+            if has_psk {
+                ", no `e` of its own mixed by the psk"
+            } else {
+                ""
+            },
+            word(peer(role)),
+        )
+    };
+    for (msg, line) in messages.iter().enumerate() {
+        let w = writer_of(line);
+        let r = peer(w);
+        for (tok, span) in &line.tokens {
+            match tok {
+                Tok::E => {
+                    if has_psk {
+                        keyed = true;
+                        fresh[idx(w)] = true;
+                    }
+                }
+                Tok::S => {
+                    if keyed && !fresh[idx(w)] {
+                        return Err(syn::Error::new(
+                            *span,
+                            violation(
+                                w,
+                                "its static key `s`",
+                                msg,
+                                line,
+                                "Mix fresh material of its own before `s`: an `ekem` or \
+                                 `skem` it encapsulates, an `ekem` to its own `e`, or, in \
+                                 a pattern with a `psk`, its own `e`.",
+                            ),
+                        ));
+                    }
+                }
+                Tok::Ekem => {
+                    keyed = true;
+                    fresh[idx(w)] = true;
+                    // The receiver decapsulates with its own ephemeral.
+                    fresh[idx(r)] = true;
+                }
+                Tok::Skem => {
+                    if keyed && !fresh[idx(w)] {
+                        return Err(syn::Error::new(
+                            *span,
+                            violation(
+                                w,
+                                "its `skem` ciphertext",
+                                msg,
+                                line,
+                                "An `skem` does not cover its own ciphertext, which is \
+                                 encrypted before its secret is mixed: mix fresh material \
+                                 of its own first (an `ekem` to its own `e`, or its own \
+                                 `e` before a `psk`), or move the `psk` after the `skem`.",
+                            ),
+                        ));
+                    }
+                    keyed = true;
+                    fresh[idx(w)] = true;
+                }
+                Tok::Psk => keyed = true,
+                Tok::Ee | Tok::Es | Tok::Se | Tok::Ss => {
+                    unreachable!("the parser rejects DH tokens in a KEM pattern")
+                }
+            }
+        }
+        if keyed && !fresh[idx(w)] {
+            let fix = if e_sent_before(input, r, msg) {
+                format!(
+                    "Add `ekem` (to the {}'s `e`) or `skem` before the payload.",
+                    word(r)
+                )
+            } else {
+                "Add an `skem` before the payload.".to_string()
+            };
+            return Err(syn::Error::new(
+                tail_span(line),
+                violation(w, "its payload", msg, line, &fix),
+            ));
+        }
+    }
+    let one_way = messages.len() == 1;
+    for role in [Role::Initiator, Role::Responder] {
+        if one_way && role == Role::Responder {
+            // A one-way recipient holds no send cipher.
+            continue;
+        }
+        if !fresh[idx(role)] {
+            return Err(syn::Error::new(
+                input.name.span(),
+                format!(
+                    "the {} completes the handshake with a send cipher derived from no \
+                     fresh material of its own (no `ekem`/`skem` it encapsulated, no \
+                     `ekem` to its own `e`): the {} alone determines its transport keys, \
+                     so a repeated or replayed peer message would reuse key and nonce",
+                    word(role),
+                    word(peer(role))
+                ),
+            ));
+        }
+    }
+
+    // Rule 4: every static is the target of an `skem` from the other party.
+    for role in [Role::Initiator, Role::Responder] {
+        if let Some((source, span)) = static_source(input, role)
+            && first_skem(input, peer(role)).is_none()
+        {
+            let where_ = match source {
+                None => "pre-message".to_string(),
+                Some(msg) => format!("msg {}", msg + 1),
+            };
+            return Err(syn::Error::new(
+                span,
+                format!(
+                    "the {}'s `s` ({where_}) is never the target of an `skem`, so the {} \
+                     can never prove it holds the private key: add `skem` to a later \
+                     message from the {}",
+                    word(role),
+                    word(role),
+                    word(peer(role))
+                ),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Whether `role` sent an `e` in a message before `msg`.
+fn e_sent_before(input: &NoiseInput, role: Role, msg: usize) -> bool {
+    input.messages[..msg]
+        .iter()
+        .any(|line| writer_of(line) == role && has_tok(line, Tok::E))
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Marker mode
+// ═══════════════════════════════════════════════════════════════
+
+/// The generated doc text of a KEM pattern marker.
+pub(super) fn marker_doc(input: &NoiseInput, diagram: &str) -> String {
+    format!(
+        "\n\n```text\n{diagram}```\n\nSuite-generic PQNoise (key-encapsulation) \
+         pattern marker, wire name `{}`: combine it with a concrete suite through \
+         `Noise<P, Cu, Ci, H>` over an ML-KEM parameter set, or define a \
+         suite-pinned handshake with its own sans-io state machine by invoking \
+         `noise!` with a suite (e.g. `noise! {{ pub PqXX as \"pqXX\"<MlKem768, \
+         ChaChaPoly, Sha512> {{ … }} }}`). The rules this pattern satisfies, and \
+         what each step authenticates, are in hiss's `docs/pqnoise.md`.",
+        input.wire_name()
+    )
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Suite mode
+// ═══════════════════════════════════════════════════════════════
+
+pub(super) fn expand_suite(input: &NoiseInput, suite: &Suite) -> TokenStream {
+    let rendered_suite = {
+        let render = |p: &Path| quote!(#p).to_string().replace(' ', "");
+        format!(
+            "{} / {} / {}",
+            render(&suite.curve),
+            render(&suite.cipher),
+            render(&suite.hash)
+        )
+    };
+    let ctx = Ctx {
+        input,
+        name: &input.name,
+        curve: &suite.curve,
+        cipher: &suite.cipher,
+        hash: &suite.hash,
+        suite: rendered_suite,
+    };
+    let flow = Flow::new(input);
+
+    let main = gen_main_struct(&ctx, &flow);
+    let pattern_impl = gen_pattern_impl(ctx.input);
+    let protocol_impl = gen_protocol_impl(&ctx);
+    let sizes = gen_sizes(&ctx);
+    let cap = gen_size_cap(&ctx);
+    let entries = gen_entries(&ctx);
+    let initiator = gen_role(&ctx, &flow, Role::Initiator);
+    let responder = gen_role(&ctx, &flow, Role::Responder);
+
+    quote! {
+        #main
+        #pattern_impl
+        #protocol_impl
+        #sizes
+        #cap
+        #entries
+        #initiator
+        #responder
+    }
+}
+
+/// Rule 8: every message fits Noise's 65535-byte limit. A free const item,
+/// so it is evaluated at the invocation (an associated const would not be,
+/// unless used).
+fn gen_size_cap(ctx: &Ctx<'_>) -> TokenStream {
+    let mut out = TokenStream::new();
+    for msg in 0..ctx.input.messages.len() {
+        let size = ctx.size_path(msg);
+        let text = format!(
+            "PQNoise handshake message {} exceeds the Noise maximum of 65535 bytes",
+            msg + 1
+        );
+        out.extend(quote! {
+            const _: () = ::core::assert!(#size <= 65535, #text);
+        });
+    }
+    out
+}
+
+/// What the role's last step returns, as (type, doc phrase).
+fn completion_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
+    let input = ctx.input;
+    let other = word(peer(role));
+    match flow.completion(input, role) {
+        Completion::SendOnly => format!(
+            "completes into a send-only `TransportSend`: a one-way pattern never \
+             confirms the {other}'s key (its `remote_static()` is the key it was \
+             configured with)"
+        ),
+        Completion::RecvOnly => format!(
+            "completes into a receive-only `TransportRecv`: a one-way recipient must \
+             never send, and the {other} is anonymous"
+        ),
+        Completion::Pending => format!(
+            "completes into a `PendingTransport`: the {other}'s static key is still a \
+             claim, proven only when `PendingTransport::confirm` accepts the {other}'s \
+             first transport record"
+        ),
+        Completion::Transport => {
+            if static_source(input, peer(role)).is_some() {
+                format!("completes into a `Transport` with the {other}'s static key proven")
+            } else {
+                format!("completes into a `Transport` (the {other} is anonymous)")
+            }
+        }
+    }
+}
+
+fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
+    let attrs = &ctx.input.attrs;
+    let vis = &ctx.input.vis;
+    let name = ctx.name;
+    let diagram = pattern_diagram(ctx.input);
+    let suite = &ctx.suite;
+    let wire = ctx.input.wire_name();
+
+    let mut auth = String::new();
+    for role in [Role::Initiator, Role::Responder] {
+        auth.push_str(&format!(
+            "\n* The {} {}.",
+            word(role),
+            completion_doc(ctx, flow, role)
+        ));
+    }
+    let claimed: Vec<String> = (0..ctx.input.messages.len())
+        .filter(|&msg| ctx.input.messages[msg].payload.is_some())
+        .filter(|&msg| Flow::claimed_payload(ctx.input, msg))
+        .map(|msg| format!("{}", msg + 1))
+        .collect();
+    if !claimed.is_empty() {
+        auth.push_str(&format!(
+            "\n* The payload of message {} is returned as `Claimed`: it was read \
+             while its sender's static key was known but not yet proven. Release it \
+             with the confirmed `Transport`'s `vouch`.",
+            claimed.join(", ")
+        ));
+    }
+
+    let generated = format!(
+        "\n\n```text\n{diagram}```\n\nA PQNoise (key-encapsulation) handshake, wire \
+         name `{wire}`, over the suite {suite}. Generated by `hiss::noise!`. Each \
+         handshake message is a fixed-size byte array and no I/O is performed — \
+         transporting the messages is the caller's job.\n\n# Authentication\n\nIn a \
+         KEM handshake a static key is proven only when its owner sends under a key \
+         that depends on a secret encapsulated to it, so authentication is deferred \
+         and visible in the types:\n{auth}\n\nThe token rules, the validity rules \
+         this pattern satisfies and what each message authenticates are specified \
+         in hiss's `docs/pqnoise.md`.\n\n# Usage\n\n{}",
+        usage_note(ctx, flow)
+    );
+    quote! {
+        #(#attrs)*
+        #[doc = #generated]
+        #[derive(Debug, Clone, Copy, Default)]
+        #vis struct #name;
+    }
+}
+
+/// The `# Usage` section of a KEM pattern: one walkthrough per role, as a
+/// doctest that compiles when the suite can be respelled for a doctest
+/// crate, or as an uncompiled sketch (opened by [`SKETCH_NOTE`]) when it
+/// cannot.
+fn usage_note(ctx: &Ctx<'_>, flow: &Flow) -> String {
+    match (
+        usage_doctest(ctx, flow, Role::Initiator),
+        usage_doctest(ctx, flow, Role::Responder),
+    ) {
+        (Some(initiator), Some(responder)) => format!(
+            "As the initiator:\n\n```\n{initiator}```\n\nAs the responder:\n\n\
+             ```\n{responder}```"
+        ),
+        _ => format!(
+            "{SKETCH_NOTE}\n\nAs the initiator:\n\n```text\n{}```\n\nAs the \
+             responder:\n\n```text\n{}```",
+            usage_snippet(ctx, flow, Role::Initiator),
+            usage_snippet(ctx, flow, Role::Responder),
+        ),
+    }
+}
+
+/// A role's KEM walkthrough as a **doctest that compiles**, or `None` when
+/// the suite cannot be reached from a doctest crate. The DH generator's
+/// `usage_doctest` explains the shape: the visible lines are
+/// [`usage_snippet`]'s; the hidden ones re-declare the pattern over the
+/// absolutely spelled suite (with its wire name) and bind every placeholder
+/// the snippet names, at its real type, as a parameter of a never-called
+/// generic function bounded by `KemProvider`.
+fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> Option<String> {
+    let curve = doctest_suite_path(ctx.curve)?;
+    let cipher = doctest_suite_path(ctx.cipher)?;
+    let hash = doctest_suite_path(ctx.hash)?;
+    let name = ctx.name;
+    let wire = ctx.input.wire_name();
+    let privkey = format!("<CP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
+    let pubkey = format!("<{curve} as ::hiss::curve::Curve>::PublicKey");
+    let claimed = format!("::hiss::noise::Claimed<&{pubkey}>");
+
+    // `extern crate hiss;`: see the DH generator (2015-edition consumers).
+    let mut out = String::from(
+        "# #![allow(unused)]\n# extern crate hiss;\n# fn main() {}\n# ::hiss::noise! {\n",
+    );
+    out.push_str(&format!(
+        "#     pub {name} as {wire:?}<{curve}, {cipher}, {hash}> {{\n"
+    ));
+    for line in &ctx.input.pre_messages {
+        out.push_str(&format!("#         {}\n", line.render()));
+    }
+    if !ctx.input.pre_messages.is_empty() {
+        out.push_str("#         ...\n");
+    }
+    for line in &ctx.input.messages {
+        out.push_str(&format!("#         {}\n", line.render()));
+    }
+    out.push_str(
+        "#     }\n# }\n# fn walkthrough<CP>(\n#     provider: CP,\n#     prologue: &[u8],\n",
+    );
+
+    let mut static_key_bound = false;
+    for (local, _) in premessage_params(ctx, role) {
+        if local {
+            out.push_str(&format!("#     static_key: {privkey},\n"));
+            static_key_bound = true;
+        } else {
+            out.push_str(&format!("#     remote_static: {pubkey},\n"));
+        }
+    }
+    for (i, line) in ctx.input.messages.iter().enumerate() {
+        if line.dir == role.send_dir() {
+            if has_tok(line, Tok::S) && !static_key_bound {
+                out.push_str(&format!("#     static_key: {privkey},\n"));
+                static_key_bound = true;
+            }
+            if let Some(payload) = line.payload {
+                out.push_str(&format!("#     payload{}: [u8; {}],\n", i + 1, payload.len));
+            }
+        } else {
+            out.push_str(&format!(
+                "#     msg{}: [u8; {name}::MSG{}_SIZE],\n",
+                i + 1,
+                i + 1
+            ));
+            if has_tok(line, Tok::S) {
+                let (arg, ret) = if psk_after_s(line) {
+                    ("psk_for_peer", "::hiss::psk::Psk")
+                } else {
+                    ("accept_peer", "()")
+                };
+                out.push_str(&format!(
+                    "#     {arg}: impl FnOnce(\n#         {claimed},\n\
+                     #     ) -> Result<{ret}, ::hiss::noise::HandshakeError>,\n"
+                ));
+            }
+        }
+    }
+    if ctx.input.has_psk() {
+        out.push_str("#     psk: ::hiss::psk::Psk,\n");
+    }
+    if flow.completion(ctx.input, role) == Completion::Pending {
+        out.push_str("#     first_record: &[u8],\n#     buf: &mut [u8],\n");
+    }
+    out.push_str("# ) -> Result<(), ::hiss::noise::HandshakeError>\n");
+    out.push_str(&format!(
+        "# where\n#     CP: ::hiss::provider::KemProvider<{curve}>,\n# {{\n"
+    ));
+    out.push_str(&usage_snippet(ctx, flow, role));
+    out.push_str("# Ok(())\n# }\n");
+    Some(out)
+}
+
+/// The visible walkthrough of a KEM role (design §6.7): the deferred
+/// authentication is spelled out — a peer static known but unproven is
+/// shown as `claimed_static()`, right after construction when it is
+/// pre-known; hooks receive `Claimed` keys; a pending completion is
+/// confirmed by the peer's first transport record; `Claimed` payloads are
+/// released by the confirmed transport's `vouch`; one-way roles bind
+/// `TransportSend` / `TransportRecv`.
+fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
+    let name = ctx.name;
+    let params = premessage_params(ctx, role);
+    let fallible = params.iter().any(|(local, _)| *local);
+    let completion = flow.completion(ctx.input, role);
+    let last = ctx.input.messages.len() - 1;
+    let final_state = match completion {
+        Completion::Pending => "pending",
+        _ => "transport",
+    };
+
+    let mut out = String::new();
+    let mut pre_args = String::new();
+    for (local, _) in &params {
+        pre_args.push_str(if *local {
+            ", static_key"
+        } else {
+            ", remote_static"
+        });
+    }
+    out.push_str(&format!(
+        "let hs = {name}::{}(provider, prologue{pre_args}){};\n",
+        role.name().to_lowercase(),
+        if fallible { "?" } else { "" },
+    ));
+    // (g) A pre-known peer static is a claim from the start.
+    if Flow::peer_static(ctx.input, role, 0) == PeerStatic::Claimed {
+        out.push_str(if completion == Completion::SendOnly {
+            "// Pre-known and configured: a one-way pattern never proves the recipient\n\
+             // holds the private key, so this stays a claim.\n\
+             let claimed_peer = hs.claimed_static();\n"
+        } else {
+            "// Pre-known, but a claim until the peer proves it holds the private key:\n\
+             // filter on it (an allow-list), never treat it as authenticated.\n\
+             let claimed_peer = hs.claimed_static();\n"
+        });
+    }
+
+    let mut claimed_payloads = Vec::new();
+    for (i, line) in ctx.input.messages.iter().enumerate() {
+        let state = if i == last { final_state } else { "hs" };
+        if line.dir == role.send_dir() {
+            let mut args = String::new();
+            for (tok, _) in &line.tokens {
+                match tok {
+                    Tok::S => args.push_str(", static_key"),
+                    Tok::Psk => args.push_str(", &psk"),
+                    _ => {}
+                }
+            }
+            if line.payload.is_some() {
+                args.push_str(&format!(", &payload{}", i + 1));
+            }
+            let args = args.trim_start_matches(", ");
+            out.push_str(&format!(
+                "let (msg{}, {state}) = hs.write_message_{}({args})?; // {}\n",
+                i + 1,
+                i + 1,
+                line.render(),
+            ));
+            continue;
+        }
+        let hook = has_tok(line, Tok::S);
+        let lookup = hook && psk_after_s(line);
+        // Arguments in token order, as `gen_read_method` takes them.
+        let mut args = format!("&msg{}", i + 1);
+        for (tok, _) in &line.tokens {
+            match tok {
+                Tok::S if hook && !lookup => args.push_str(", accept_peer"),
+                Tok::Psk if lookup => args.push_str(", psk_for_peer"),
+                Tok::Psk => args.push_str(", &psk"),
+                _ => {}
+            }
+        }
+        let claimed = line.payload.is_some() && Flow::claimed_payload(ctx.input, i);
+        let binding = if line.payload.is_some() {
+            format!("(payload{}, {state})", i + 1)
+        } else {
+            state.to_string()
+        };
+        if claimed {
+            claimed_payloads.push(i + 1);
+        }
+        if lookup {
+            out.push_str(
+                "// `s` names the peer before `psk` needs a key, so the lookup picks the\n\
+                 // PSK by the identity the peer *claims* (`Err` rejects one you hold no\n\
+                 // PSK for). It is not proven yet: side effects must not trust it.\n",
+            );
+        } else if hook {
+            out.push_str(
+                "// The identity this message reveals is a claim, proven only later:\n\
+                 // `accept_peer` may reject it (`Err` aborts here), never trust it.\n",
+            );
+        }
+        if claimed {
+            out.push_str(&format!(
+                "// `payload{}` is `Claimed`: its sender's static is not proven yet.\n",
+                i + 1
+            ));
+        }
+        out.push_str(&format!(
+            "let {binding} = hs.read_message_{}{}({args})?; // {}\n",
+            i + 1,
+            if hook { "_with" } else { "" },
+            line.render(),
+        ));
+        if hook && i < last {
+            match Flow::peer_static(ctx.input, role, i + 1) {
+                PeerStatic::Claimed => {
+                    out.push_str("let claimed_peer = hs.claimed_static(); // still a claim\n")
+                }
+                // `Confirmed` is unreachable here: confirming a static takes
+                // an earlier `skem` to it, and the KEM rules let no static
+                // be known before the `s` that reveals it is read.
+                PeerStatic::Confirmed | PeerStatic::Unknown => {}
+            }
+        }
+    }
+
+    let peer_known = static_source(ctx.input, peer(role)).is_some();
+    match completion {
+        Completion::Pending => out.push_str(
+            "// The peer's static is still a claim: `pending` can `send` (readable only\n\
+             // by the claimed key's holder, weak forward secrecy until confirmed) but\n\
+             // not receive. The peer's first transport record proves the key — an\n\
+             // empty one is enough. `Err` here is terminal: tear the session down.\n\
+             let (n, transport) = pending.confirm(first_record, buf)?;\n\
+             let peer_identity = transport.remote_static(); // proven\n",
+        ),
+        Completion::Transport if peer_known => {
+            out.push_str("let peer_identity = transport.remote_static(); // proven\n")
+        }
+        Completion::Transport => {}
+        Completion::SendOnly => out.push_str(&format!(
+            "// One-way: a send-only transport. Its `remote_static()` is the key it\n\
+             // encrypted to — configured, never confirmed.\n\
+             let transport: hiss::noise::TransportSend<{name}> = transport;\n"
+        )),
+        Completion::RecvOnly => out.push_str(&format!(
+            "// One-way: a receive-only transport — the recipient must never send.\n\
+             let transport: hiss::noise::TransportRecv<{name}> = transport;\n"
+        )),
+    }
+    if matches!(completion, Completion::Pending | Completion::Transport) {
+        for msg in claimed_payloads {
+            out.push_str(&format!(
+                "let payload{msg} = transport.vouch(payload{msg})?; // now a fact\n"
+            ));
+        }
+    }
+    out
+}
+
+// ── Constructors ─────────────────────────────────────────────────
+
+fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
+    let name = ctx.name;
+    let curve = ctx.curve;
+    let mut fns = TokenStream::new();
+    for role in [Role::Initiator, Role::Responder] {
+        let fn_name = format_ident!("{}", role.name().to_lowercase());
+        let first = ctx.state_ident(role, 0);
+        let params = premessage_params(ctx, role);
+        let fallible = params.iter().any(|(local, _)| *local);
+
+        let mut args = TokenStream::new();
+        let mut setup = TokenStream::new();
+        for (local, arg) in &params {
+            if *local {
+                let privkey = ctx.privkey_ty();
+                args.extend(quote!(, #arg: #privkey));
+                setup.extend(quote! {
+                    ::hiss::noise::support::set_s(&mut __hiss_inner, #arg)?;
+                });
+            } else {
+                let pubkey = ctx.pubkey_ty();
+                args.extend(quote!(, #arg: #pubkey));
+                setup.extend(quote! {
+                    ::hiss::noise::support::set_rs(&mut __hiss_inner, #arg);
+                });
+            }
+        }
+
+        let mut doc = format!(
+            "Begin the `{name}` PQNoise handshake as the **{}**.\n\n\
+             `prologue` is arbitrary context both parties must agree on — it is \
+             mixed into the transcript before anything else, and a mismatch fails \
+             the first authenticated token. Use `&[]` for none.",
+            word(role),
+        );
+        for ((local, _), line) in params.iter().zip(&ctx.input.pre_messages) {
+            let what = if *local {
+                "`static_key` — our static KEM key pair is known to the peer in \
+                 advance; provide its private half"
+            } else {
+                "`remote_static` — the peer's static public (encapsulation) key, \
+                 known in advance (pinned, configured, or exchanged out of band). A \
+                 typed key has already passed the curve's validation (for ML-KEM, \
+                 the FIPS 203 §7.2 checks when it was parsed). It remains a claim, \
+                 observable as `claimed_static()`, until the peer proves it holds \
+                 the private key"
+            };
+            doc.push_str(&format!("\n\nPre-message `{}`: {what}.", line.render()));
+        }
+
+        let body = quote! {
+            #[allow(unused_mut)]
+            let mut __hiss_inner =
+                ::hiss::noise::support::new_handshake_kem::<#name, CP>(provider, prologue);
+            #setup
+        };
+        let f = if fallible {
+            quote! {
+                #[doc = #doc]
+                pub fn #fn_name<CP>(
+                    provider: CP,
+                    prologue: &[u8]
+                    #args
+                ) -> ::core::result::Result<#first<CP>, ::hiss::noise::HandshakeError>
+                where
+                    CP: ::hiss::provider::KemProvider<#curve>,
+                {
+                    #body
+                    ::core::result::Result::Ok(#first { inner: __hiss_inner })
+                }
+            }
+        } else {
+            quote! {
+                #[doc = #doc]
+                pub fn #fn_name<CP>(
+                    provider: CP,
+                    prologue: &[u8]
+                    #args
+                ) -> #first<CP>
+                where
+                    CP: ::hiss::provider::KemProvider<#curve>,
+                {
+                    #body
+                    #first { inner: __hiss_inner }
+                }
+            }
+        };
+        fns.extend(f);
+    }
+    quote! {
+        impl #name {
+            #fns
+        }
+    }
+}
+
+// ── Role state machines ──────────────────────────────────────────
+
+fn gen_role(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> TokenStream {
+    let mut out = TokenStream::new();
+    let mut local_e: Option<usize> = None;
+    let mut remote_e: Option<usize> = None;
+    for (msg, line) in ctx.input.messages.iter().enumerate() {
+        out.extend(gen_state_struct(ctx, role, msg));
+        out.extend(gen_key_accessors(ctx, role, msg, local_e, remote_e));
+        let ours = line.dir == role.send_dir();
+        if ours {
+            out.extend(gen_write_message(ctx, flow, role, msg));
+        } else {
+            out.extend(gen_read_message(ctx, flow, role, msg));
+        }
+        if has_tok(line, Tok::E) {
+            if ours {
+                local_e = Some(msg);
+            } else {
+                remote_e = Some(msg);
+            }
+        }
+    }
+    out
+}
+
+/// Accessors on the state awaiting message `msg`, generated only where the
+/// key is guaranteed present. The peer's static key is `remote_static()`
+/// once proven and `claimed_static()` while it is a claim.
+fn gen_key_accessors(
+    ctx: &Ctx<'_>,
+    role: Role,
+    msg: usize,
+    local_e: Option<usize>,
+    remote_e: Option<usize>,
+) -> TokenStream {
+    let peer_static = Flow::peer_static(ctx.input, role, msg);
+    if local_e.is_none() && remote_e.is_none() && peer_static == PeerStatic::Unknown {
+        return quote!();
+    }
+    let id = ctx.state_ident(role, msg);
+    let curve = ctx.curve;
+    let pubkey = ctx.pubkey_ty();
+    let mut fns = TokenStream::new();
+    if let Some(set_by) = local_e {
+        let doc = format!(
+            "Our ephemeral public (encapsulation) key, generated by message {}'s \
+             `e` token.",
+            set_by + 1,
+        );
+        fns.extend(quote! {
+            #[doc = #doc]
+            pub fn local_ephemeral(&self) -> &#pubkey {
+                ::hiss::noise::support::local_ephemeral(&self.inner)
+                    .expect("set by an earlier message; guaranteed by the state machine")
+            }
+        });
+    }
+    if let Some(set_by) = remote_e {
+        let doc = format!(
+            "The peer's ephemeral public (encapsulation) key, read from message \
+             {}'s `e` token.",
+            set_by + 1,
+        );
+        fns.extend(quote! {
+            #[doc = #doc]
+            pub fn remote_ephemeral(&self) -> &#pubkey {
+                ::hiss::noise::support::remote_ephemeral(&self.inner)
+                    .expect("set by an earlier message; guaranteed by the state machine")
+            }
+        });
+    }
+    let source = match static_source(ctx.input, peer(role)) {
+        Some((None, _)) => "supplied up front via the pre-message argument of the \
+                            constructor"
+            .to_string(),
+        Some((Some(at), _)) => format!("revealed by message {}'s `s` token", at + 1),
+        None => String::new(),
+    };
+    match peer_static {
+        PeerStatic::Unknown => {}
+        PeerStatic::Claimed => {
+            let doc = format!(
+                "The peer's static public key, {source} — a **claim**: the peer has \
+                 not yet proven it holds the private key. Use it to filter (reject \
+                 a peer that is not on an allow-list), never as an authenticated \
+                 identity."
+            );
+            fns.extend(quote! {
+                #[doc = #doc]
+                pub fn claimed_static(&self) -> ::hiss::noise::Claimed<&#pubkey> {
+                    ::hiss::noise::support::claimed_remote_static(&self.inner)
+                        .expect("set by an earlier step; guaranteed by the state machine")
+                }
+            });
+        }
+        PeerStatic::Confirmed => {
+            let doc = format!(
+                "The peer's static public key, {source} — **proven**: the peer has \
+                 sent under a key that depends on a secret encapsulated to it."
+            );
+            fns.extend(quote! {
+                #[doc = #doc]
+                pub fn remote_static(&self) -> &#pubkey {
+                    ::hiss::noise::support::remote_static(&self.inner)
+                        .expect("set by an earlier step; guaranteed by the state machine")
+                }
+            });
+        }
+    }
+    quote! {
+        impl<CP> #id<CP>
+        where
+            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+        {
+            #fns
+        }
+    }
+}
+
+/// The type and expression after message `msg`: the next state, or the
+/// role's completion.
+fn next_state(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> (TokenStream, TokenStream) {
+    let name = ctx.name;
+    if msg + 1 < ctx.input.messages.len() {
+        let id = ctx.state_ident(role, msg + 1);
+        return (quote!(#id<CP>), quote!(#id { inner: self.inner }));
+    }
+    let role_ty = role.hiss_ty();
+    let support = quote!(::hiss::noise::support);
+    match flow.completion(ctx.input, role) {
+        Completion::Transport => (
+            quote!(::hiss::noise::Transport<#name>),
+            quote!(#support::into_transport_kem::<#name, #role_ty, CP>(self.inner)?),
+        ),
+        Completion::Pending => (
+            quote!(::hiss::noise::PendingTransport<#name>),
+            quote!(#support::into_pending_kem::<#name, #role_ty, CP>(self.inner)?),
+        ),
+        Completion::SendOnly => (
+            quote!(::hiss::noise::TransportSend<#name>),
+            quote!(#support::into_send_only_kem::<#name, #role_ty, CP>(self.inner)?),
+        ),
+        Completion::RecvOnly => (
+            quote!(::hiss::noise::TransportRecv<#name>),
+            quote!(#support::into_recv_only_kem::<#name, #role_ty, CP>(self.inner)),
+        ),
+    }
+}
+
+fn token_bullet(tok: Tok, sending: bool) -> &'static str {
+    match (tok, sending) {
+        (Tok::E, true) => {
+            "`e` — generates a fresh ephemeral KEM key pair and writes its public \
+             (encapsulation) key in the clear"
+        }
+        (Tok::E, false) => {
+            "`e` — reads the peer's ephemeral public (encapsulation) key and \
+             validates it (for ML-KEM, FIPS 203 §7.2)"
+        }
+        (Tok::S, true) => {
+            "`s` — writes our static public key, encrypted once the cipher is \
+             keyed (consumes `static_key`)"
+        }
+        (Tok::S, false) => {
+            "`s` — reads (and decrypts) the peer's static public key and validates \
+             it; it is a **claim** until the peer proves it holds the private key"
+        }
+        (Tok::Ekem, true) => {
+            "`ekem` — encapsulates a fresh secret to the peer's ephemeral key, \
+             writes the ciphertext in the clear and mixes the secret into the key \
+             schedule"
+        }
+        (Tok::Ekem, false) => {
+            "`ekem` — reads the ciphertext and decapsulates it with our ephemeral \
+             key, which is then destroyed, mixing the secret into the key schedule. \
+             A ciphertext that does not decapsulate correctly is not detected \
+             here: the message's authentication tag fails (`DecryptionFailed`)"
+        }
+        (Tok::Skem, true) => {
+            "`skem` — encapsulates a fresh secret to the peer's static key, writes \
+             the ciphertext (encrypted once the cipher is keyed) and mixes the \
+             secret into the key schedule: from here on only the holder of that \
+             static key can follow the handshake"
+        }
+        (Tok::Skem, false) => {
+            "`skem` — reads (and decrypts) the ciphertext and decapsulates it with \
+             our static key, mixing the secret into the key schedule; the next \
+             thing we send proves our static key to the peer. Any decapsulation \
+             error is reported as `DecryptionFailed`, like a failed tag"
+        }
+        (Tok::Psk, _) => "`psk` — mixes the pre-shared key into the key schedule",
+        (Tok::Ee | Tok::Es | Tok::Se | Tok::Ss, _) => {
+            unreachable!("the parser rejects DH tokens in a KEM pattern")
+        }
+    }
+}
+
+fn payload_doc(ctx: &Ctx<'_>, msg: usize, n: usize, sending: bool) -> String {
+    let keying = tail_keying(ctx, msg);
+    let claimed = Flow::claimed_payload(ctx.input, msg);
+    match (sending, keying) {
+        (true, TailKey::Secret) => format!(
+            "\n\nThe message also carries a {n}-byte application payload, supplied \
+             as `payload` and sealed into the message's tail: encrypted and \
+             authenticated under a key derived from a secret (a KEM shared secret \
+             or the PSK), readable only by a peer that can follow this handshake's \
+             key schedule. Its exact security is that of this message's position \
+             in the handshake — see the pattern tables in hiss's `docs/pqnoise.md` \
+             (authentication, and forward secrecy against a later key compromise) \
+             before trusting it with secrets."
+        ),
+        (true, TailKey::Public) => format!(
+            "\n\nThe message also carries a {n}-byte application payload, supplied \
+             as `payload` and sealed into the message's tail. {PUBLIC_KEY_SENDING}"
+        ),
+        (true, TailKey::Clear) => format!(
+            "\n\nThe message also carries a {n}-byte application payload, supplied \
+             as `payload` and appended as the message's tail. The cipher is **not \
+             yet keyed** at this point, so the payload travels **in the clear** — \
+             readable, and undetectably alterable at this message, by anyone on the \
+             wire. It is still mixed into the transcript, so a tampered payload \
+             fails the next authenticated token later in the handshake."
+        ),
+        (false, _) => {
+            let integrity = match keying {
+                TailKey::Secret => {
+                    "The cipher **is keyed** by a secret at this point, so the tail was \
+                     decrypted and its authentication tag verified — a tampered tail \
+                     fails with `DecryptionFailed`."
+                }
+                TailKey::Public => PUBLIC_KEY_RECEIVING,
+                TailKey::Clear => {
+                    "The cipher is **not yet keyed** at this point, so the payload \
+                     travelled **in the clear** and nothing verifies it at this read — a \
+                     wire tamper is only caught by the next authenticated token later in \
+                     the handshake."
+                }
+            };
+            if claimed {
+                let psk_mixed = ctx.input.messages[..=msg]
+                    .iter()
+                    .any(|line| has_tok(line, Tok::Psk));
+                let who = if psk_mixed {
+                    "anyone holding the PSK (the reader included) could have sent it \
+                     under that identity"
+                } else {
+                    "anyone could have sent it under that identity"
+                };
+                format!(
+                    "\n\nThe message also carries a {n}-byte application payload, \
+                     returned on success as a `Claimed<[u8; {n}]>`. {integrity} Its \
+                     sender's static key is known but **not yet proven**, so {who}: \
+                     release it with the confirmed `Transport`'s `vouch` (or read it, \
+                     unchecked, with `Claimed::unverified`)."
+                )
+            } else {
+                format!(
+                    "\n\nThe message also carries a {n}-byte application payload, \
+                     returned by value on success. {integrity} Its properties are \
+                     those of this message's position in the handshake (see hiss's \
+                     `docs/pqnoise.md`)."
+                )
+            }
+        }
+    }
+}
+
+fn message_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize, sending: bool) -> String {
+    let name = ctx.name;
+    let line = &ctx.input.messages[msg];
+    let mut doc = if sending {
+        format!(
+            "Build handshake message {} (`{}`) and return it as a \
+             [`{name}::MSG{}_SIZE`]-byte array — transport it to the peer however \
+             you like. Token by token:\n",
+            msg + 1,
+            line.render(),
+            msg + 1,
+        )
+    } else {
+        format!(
+            "Process the peer's handshake message {} (`{}`), exactly \
+             [`{name}::MSG{}_SIZE`] bytes. Token by token:\n",
+            msg + 1,
+            line.render(),
+            msg + 1,
+        )
+    };
+    for (k, (tok, _)) in line.tokens.iter().enumerate() {
+        doc.push_str(&format!("\n* {}", token_bullet(*tok, sending)));
+        if *tok == Tok::S {
+            doc.push_str(static_keying_note(ctx.input, msg, k));
+        }
+    }
+    if let Some(payload) = line.payload {
+        doc.push_str(&payload_doc(ctx, msg, payload.len, sending));
+    }
+    if sending {
+        doc.push_str(
+            "\n\nRefuses with `HandshakeError::FreshnessViolation` to encrypt \
+             anything under keys carrying none of our own fresh material — which \
+             `noise!` has already ruled out for this pattern.",
+        );
+    }
+    if msg + 1 == ctx.input.messages.len() {
+        doc.push_str(&format!(
+            "\n\nThis is the final handshake message: the {} {}.",
+            word(role),
+            completion_doc(ctx, flow, role)
+        ));
+    }
+    doc
+}
+
+fn gen_write_message(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenStream {
+    let line = &ctx.input.messages[msg];
+    let id = ctx.state_ident(role, msg);
+    let curve = ctx.curve;
+    let size = ctx.size_path(msg);
+    let support = quote!(::hiss::noise::support);
+    let method = method_ident(true, msg);
+    let (next_ty, next_expr) = next_state(ctx, flow, role, msg);
+    let doc = message_doc(ctx, flow, role, msg, true);
+
+    let mut args = TokenStream::new();
+    let mut stmts = TokenStream::new();
+    for (tok, _) in &line.tokens {
+        match tok {
+            Tok::E => stmts.extend(quote! {
+                let __hiss_n = #support::send_e_kem(&mut self.inner, &mut __hiss_buf[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::S => {
+                let privkey = ctx.privkey_ty();
+                args.extend(quote!(, static_key: #privkey));
+                stmts.extend(quote! {
+                    let __hiss_n = #support::send_s_kem(&mut self.inner, &mut __hiss_buf[__hiss_cursor..], static_key)?;
+                    let __hiss_cursor = __hiss_cursor + __hiss_n;
+                });
+            }
+            Tok::Ekem => stmts.extend(quote! {
+                let __hiss_n = #support::send_ekem(&mut self.inner, &mut __hiss_buf[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::Skem => stmts.extend(quote! {
+                let __hiss_n = #support::send_skem(&mut self.inner, &mut __hiss_buf[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::Psk => {
+                args.extend(quote!(, psk: &::hiss::psk::Psk));
+                stmts.extend(quote! {
+                    #support::psk(&mut self.inner, psk)?;
+                });
+            }
+            Tok::Ee | Tok::Es | Tok::Se | Tok::Ss => {
+                unreachable!("the parser rejects DH tokens in a KEM pattern")
+            }
+        }
+    }
+    let tail_arg = match line.payload {
+        Some(payload) => {
+            let n = payload.len;
+            args.extend(quote!(, payload: &[u8; #n]));
+            quote!(payload)
+        }
+        None => quote!(&[]),
+    };
+
+    quote! {
+        impl<CP> #id<CP>
+        where
+            CP: ::hiss::provider::KemProvider<#curve>,
+        {
+            #[doc = #doc]
+            pub fn #method(
+                mut self
+                #args
+            ) -> ::core::result::Result<([u8; #size], #next_ty), ::hiss::noise::HandshakeError>
+            {
+                let mut __hiss_buf = [0u8; #size];
+                let __hiss_cursor = 0usize;
+                #stmts
+                let __hiss_tail = #support::send_tail_kem(&mut self.inner, &mut __hiss_buf[__hiss_cursor..], #tail_arg)?;
+                ::core::debug_assert_eq!(__hiss_cursor + __hiss_tail, #size, "message size bookkeeping");
+                ::core::result::Result::Ok((__hiss_buf, #next_expr))
+            }
+        }
+    }
+}
+
+/// How a read exposes the identity its `s` reveals (as in the DH
+/// generator, but the identity is always a `Claimed` value).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadStyle {
+    Plain,
+    /// A PSK lookup closure over the claimed identity (`s` before `psk`).
+    Lookup,
+    /// A verification closure over the claimed identity.
+    Verify,
+}
+
+fn gen_read_message(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenStream {
+    let line = &ctx.input.messages[msg];
+    let id = ctx.state_ident(role, msg);
+    let curve = ctx.curve;
+    let mut methods = gen_read_method(ctx, flow, role, msg, ReadStyle::Plain);
+    if psk_after_s(line) {
+        methods.extend(gen_read_method(ctx, flow, role, msg, ReadStyle::Lookup));
+    } else if verify_on_read(line) {
+        methods.extend(gen_read_method(ctx, flow, role, msg, ReadStyle::Verify));
+    }
+    quote! {
+        impl<CP> #id<CP>
+        where
+            CP: ::hiss::provider::KemProvider<#curve>,
+        {
+            #methods
+        }
+    }
+}
+
+fn gen_read_method(
+    ctx: &Ctx<'_>,
+    flow: &Flow,
+    role: Role,
+    msg: usize,
+    style: ReadStyle,
+) -> TokenStream {
+    let line = &ctx.input.messages[msg];
+    let size = ctx.size_path(msg);
+    let support = quote!(::hiss::noise::support);
+    let method = match style {
+        ReadStyle::Plain => method_ident(false, msg),
+        ReadStyle::Lookup | ReadStyle::Verify => with_ident(msg),
+    };
+    let (next_ty, next_expr) = next_state(ctx, flow, role, msg);
+    let pubkey = ctx.pubkey_ty();
+    let claimed_key = quote!(::hiss::noise::Claimed<&#pubkey>);
+
+    let mut doc = message_doc(ctx, flow, role, msg, false);
+    let with = with_ident(msg);
+    match style {
+        ReadStyle::Plain if psk_after_s(line) => doc.push_str(&format!(
+            "\n\nThe PSK is supplied up front. When it must instead be selected by \
+             the identity this message claims (per-peer PSKs), use \
+             [`{with}`](Self::{with}).",
+        )),
+        ReadStyle::Plain if verify_on_read(line) => doc.push_str(&format!(
+            "\n\nThis message reveals the peer's claimed static identity. To reject \
+             an unknown peer as soon as it is read — before the message's remaining \
+             tokens are processed — use [`{with}`](Self::{with}).",
+        )),
+        ReadStyle::Lookup => doc.push_str(
+            "\n\nVariant taking the PSK as a **lookup**: the closure receives the \
+             identity this message claims, as a `Claimed` key, and returns the PSK \
+             enrolled for it — or an error (e.g. `HandshakeError::PeerRejected`) to \
+             reject the peer and abort the handshake. The identity is a claim: \
+             selecting a PSK by it is sound (a mismatch fails the handshake), but \
+             side effects in the closure must not treat the key as authenticated — \
+             in a KEM handshake it is proven only later, when the peer sends under \
+             a key that depends on an `skem` to it.",
+        ),
+        ReadStyle::Verify => doc.push_str(
+            "\n\nVariant taking a **verification** closure: it receives the identity \
+             this message claims, as a `Claimed` key, as soon as it is read — before \
+             the message's remaining tokens are processed. Return `Ok(())` to \
+             accept, or an error (e.g. `HandshakeError::PeerRejected`) to reject: \
+             the handshake aborts and no next state is produced. The identity is a \
+             claim: rejecting is always safe, but side effects in the closure must \
+             not treat the key as authenticated — in a KEM handshake it is proven \
+             only later, when the peer sends under a key that depends on an `skem` \
+             to it.",
+        ),
+        ReadStyle::Plain => {}
+    }
+
+    let mut args = TokenStream::new();
+    let mut stmts = TokenStream::new();
+    for (tok, _) in &line.tokens {
+        match tok {
+            Tok::E => stmts.extend(quote! {
+                let (_, __hiss_n) =
+                    #support::recv_e_kem(&mut self.inner, &message[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::S => match style {
+                ReadStyle::Verify => {
+                    args.extend(quote! {
+                        , verify: impl ::core::ops::FnOnce(
+                            #claimed_key,
+                        ) -> ::core::result::Result<(), ::hiss::noise::HandshakeError>
+                    });
+                    stmts.extend(quote! {
+                        let (__hiss_remote_static, __hiss_n) =
+                            #support::recv_s_kem(&mut self.inner, &message[__hiss_cursor..])?;
+                        let __hiss_cursor = __hiss_cursor + __hiss_n;
+                        verify(#support::claim(&self.inner, &__hiss_remote_static))?;
+                    });
+                }
+                ReadStyle::Lookup => stmts.extend(quote! {
+                    let (__hiss_remote_static, __hiss_n) =
+                        #support::recv_s_kem(&mut self.inner, &message[__hiss_cursor..])?;
+                    let __hiss_cursor = __hiss_cursor + __hiss_n;
+                }),
+                ReadStyle::Plain => stmts.extend(quote! {
+                    let (_, __hiss_n) =
+                        #support::recv_s_kem(&mut self.inner, &message[__hiss_cursor..])?;
+                    let __hiss_cursor = __hiss_cursor + __hiss_n;
+                }),
+            },
+            Tok::Ekem => stmts.extend(quote! {
+                let __hiss_n = #support::recv_ekem(&mut self.inner, &message[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::Skem => stmts.extend(quote! {
+                let __hiss_n = #support::recv_skem(&mut self.inner, &message[__hiss_cursor..])?;
+                let __hiss_cursor = __hiss_cursor + __hiss_n;
+            }),
+            Tok::Psk => match style {
+                ReadStyle::Lookup => {
+                    args.extend(quote! {
+                        , psk: impl ::core::ops::FnOnce(
+                            #claimed_key,
+                        ) -> ::core::result::Result<::hiss::psk::Psk, ::hiss::noise::HandshakeError>
+                    });
+                    stmts.extend(quote! {
+                        let __hiss_psk = psk(#support::claim(&self.inner, &__hiss_remote_static))?;
+                        #support::psk(&mut self.inner, &__hiss_psk)?;
+                    });
+                }
+                ReadStyle::Plain | ReadStyle::Verify => {
+                    args.extend(quote!(, psk: &::hiss::psk::Psk));
+                    stmts.extend(quote! {
+                        #support::psk(&mut self.inner, psk)?;
+                    });
+                }
+            },
+            Tok::Ee | Tok::Es | Tok::Se | Tok::Ss => {
+                unreachable!("the parser rejects DH tokens in a KEM pattern")
+            }
+        }
+    }
+
+    let claimed = Flow::claimed_payload(ctx.input, msg);
+    let (ret_ty, tail, ok_expr) = match line.payload {
+        Some(payload) => {
+            let n = payload.len;
+            if claimed {
+                (
+                    quote!((::hiss::noise::Claimed<[u8; #n]>, #next_ty)),
+                    quote! {
+                        let mut __hiss_payload = [0u8; #n];
+                        #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut __hiss_payload)?;
+                        let __hiss_payload = #support::claim(&self.inner, __hiss_payload);
+                    },
+                    quote!((__hiss_payload, #next_expr)),
+                )
+            } else {
+                (
+                    quote!(([u8; #n], #next_ty)),
+                    quote! {
+                        let mut __hiss_payload = [0u8; #n];
+                        #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut __hiss_payload)?;
+                    },
+                    quote!((__hiss_payload, #next_expr)),
+                )
+            }
+        }
+        None => (
+            quote!(#next_ty),
+            quote! {
+                #support::recv_tail_kem(&mut self.inner, &message[__hiss_cursor..], &mut [])?;
+                // Bound first: `Ok(split(..)?)` would trip
+                // `clippy::needless_question_mark` in the caller's crate.
+                let __hiss_next = #next_expr;
+            },
+            quote!(__hiss_next),
+        ),
+    };
+
+    quote! {
+        #[doc = #doc]
+        pub fn #method(
+            mut self,
+            message: &[u8; #size]
+            #args
+        ) -> ::core::result::Result<#ret_ty, ::hiss::noise::HandshakeError> {
+            let __hiss_cursor = 0usize;
+            #stmts
+            #tail
+            ::core::result::Result::Ok(#ok_expr)
+        }
+    }
+}

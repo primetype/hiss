@@ -1,0 +1,5 @@
+error: msg 2 (`<-`): the responder encrypts this message's payload after `es` (msg 1: a DH between its static key and the initiator's ephemeral key) without `ee` (a DH between its own ephemeral key and the initiator's ephemeral key): its keys carry no contribution of its own ephemeral, so a replayed or chosen initiator message would make it reuse key and nonce. Noise §7.3 rule 4: "After performing a DH between a remote public key (either static or ephemeral) and the local static key, the local party must not call ENCRYPT() unless it has also performed a DH between its local ephemeral key and the remote public key." Add `ee` before this point
+  --> tests/ui_dh/rule4_responder_es_without_ee.rs:11:12
+   |
+11 |         <- ss
+   |            ^^

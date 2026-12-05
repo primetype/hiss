@@ -1,0 +1,5 @@
+error: msg 1 (`<-`): Noise handshake messages alternate, starting with the initiator (`->`, `<-`, `->`, …); this message must be `->`. Noise §7.1: "The first actual handshake message is sent from the initiator to the responder. The next message is sent from the responder, the next from the initiator, and so on in alternating fashion." `noise!` takes a pattern in canonical (Alice-initiated) form only; to convert a Bob-initiated pattern (Noise §7.2), reverse every arrow and swap `es` with `se`
+  --> tests/ui_dh/order_first_message_from_responder.rs:10:12
+   |
+10 |         <- e, se
+   |            ^

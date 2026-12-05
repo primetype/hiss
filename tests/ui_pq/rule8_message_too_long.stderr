@@ -1,0 +1,10 @@
+error[E0080]: evaluation panicked: PQNoise handshake message 1 exceeds the Noise maximum of 65535 bytes
+ --> tests/ui_pq/rule8_message_too_long.rs:4:1
+  |
+4 | / hiss::noise! {
+5 | |     pub PqNN as "pqNN"<MlKem768, ChaChaPoly, Sha256> {
+6 | |         -> e [64400]
+7 | |         <- ekem
+8 | |     }
+9 | | }
+  | |_^ evaluation of `_` failed here

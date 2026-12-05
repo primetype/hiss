@@ -587,10 +587,10 @@ fn kpsk0_wrong_psk_rejected() {
 
 // ── Transport: tamper sweep + nonce sequencing ───────────────────
 
-type NTransport = Transport<N>;
-
-/// Complete an N handshake hiss↔hiss and return both transport states.
-fn complete_n() -> (NTransport, NTransport) {
+/// Complete an N handshake hiss↔hiss and return both transport states: the
+/// sender's send-only half and the recipient's receive-only half (a one-way
+/// recipient must not send, Noise §7.4).
+fn complete_n() -> (TransportSend<N>, TransportRecv<N>) {
     let (msg1, i_transport) = N::initiator(
         EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL])),
         &[],
@@ -620,10 +620,10 @@ fn transport_ciphertext_tamper_sweep() {
     {
         let (mut it, mut rt) = complete_n();
         let mut ct = [0u8; 256];
-        let n = it.send(payload, &mut ct).unwrap();
+        let n = it.encrypt(payload, &mut ct).unwrap();
         assert_eq!(n, ct_len);
         let mut pt = [0u8; 256];
-        let pn = rt.receive(&ct[..n], &mut pt).unwrap();
+        let pn = rt.decrypt(&ct[..n], &mut pt).unwrap();
         assert_eq!(&pt[..pn], payload);
     }
 
@@ -632,11 +632,11 @@ fn transport_ciphertext_tamper_sweep() {
     for byte in 0..ct_len {
         let (mut it, mut rt) = complete_n();
         let mut ct = [0u8; 256];
-        let n = it.send(payload, &mut ct).unwrap();
+        let n = it.encrypt(payload, &mut ct).unwrap();
         ct[byte] ^= 0xFF;
         let mut pt = [0u8; 256];
         assert!(
-            rt.receive(&ct[..n], &mut pt).is_err(),
+            rt.decrypt(&ct[..n], &mut pt).is_err(),
             "transport ciphertext byte {byte} flip not rejected"
         );
     }
@@ -646,14 +646,14 @@ fn transport_ciphertext_tamper_sweep() {
 fn transport_replay_rejected() {
     let (mut it, mut rt) = complete_n();
     let mut ct = [0u8; 256];
-    let n = it.send(b"once", &mut ct).unwrap();
+    let n = it.encrypt(b"once", &mut ct).unwrap();
 
     let mut pt = [0u8; 256];
-    assert!(rt.receive(&ct[..n], &mut pt).is_ok(), "genuine delivery");
+    assert!(rt.decrypt(&ct[..n], &mut pt).is_ok(), "genuine delivery");
     // Replaying the nonce-0 ciphertext when the receiver has advanced to
     // nonce 1 must fail.
     assert!(
-        rt.receive(&ct[..n], &mut pt).is_err(),
+        rt.decrypt(&ct[..n], &mut pt).is_err(),
         "replayed transport message not rejected"
     );
 }
@@ -662,14 +662,14 @@ fn transport_replay_rejected() {
 fn transport_out_of_order_rejected() {
     let (mut it, mut rt) = complete_n();
     let mut m0 = [0u8; 256];
-    let n0 = it.send(b"first", &mut m0).unwrap(); // nonce 0
+    let n0 = it.encrypt(b"first", &mut m0).unwrap(); // nonce 0
     let mut m1 = [0u8; 256];
-    let n1 = it.send(b"second", &mut m1).unwrap(); // nonce 1
+    let n1 = it.encrypt(b"second", &mut m1).unwrap(); // nonce 1
 
     // Receiver expects nonce 0; handing it the nonce-1 message fails.
     let mut pt = [0u8; 256];
     assert!(
-        rt.receive(&m1[..n1], &mut pt).is_err(),
+        rt.decrypt(&m1[..n1], &mut pt).is_err(),
         "out-of-order (nonce 1 before nonce 0) not rejected"
     );
     let _ = n0; // m0 intentionally not delivered

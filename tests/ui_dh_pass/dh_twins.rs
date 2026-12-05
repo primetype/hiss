@@ -1,0 +1,96 @@
+// Compiling twins of the `tests/ui_dh` compile-fail cases: each failing
+// shape, minimally repaired, compiles — so a failure there is the rule's,
+// not an unrelated typo's.
+
+// rule4_responder_es_without_ee twin: the responder's `ee` (and `se`)
+// before its payload — Noise's KK.
+hiss::noise! {
+    pub KK<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        -> s
+        <- s
+        ...
+        -> e, es, ss
+        <- e, ee, se
+    }
+}
+
+// rule4_responder_ss_without_se twin: `se` alongside the responder's `ss`.
+hiss::noise! {
+    pub KKss<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        -> s
+        <- s
+        ...
+        -> e, es
+        <- e, ee, se, ss [8]
+    }
+}
+
+// rule4_initiator_payload twin: `ee` before the initiator's msg-3 payload.
+hiss::noise! {
+    pub KKee<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        -> s
+        <- s
+        ...
+        -> e
+        <- e, ee, se
+        -> es
+    }
+}
+
+// rule4_initiator_transport twin: Noise's KN.
+hiss::noise! {
+    pub KNee {
+        -> s
+        ...
+        -> e
+        <- e, ee, se
+    }
+}
+
+// rule93_responder_payload twin: the responder sends `e` — Noise's NNpsk2
+// shape, payload kept.
+hiss::noise! {
+    pub NNpsk2<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        -> e
+        <- e, ee, psk [64]
+    }
+}
+
+// rule93_static_before_e twin: the initiator's `e` before its `s`.
+hiss::noise! {
+    pub INpsk0 {
+        -> psk, e, s
+        <- e, ee, se
+    }
+}
+
+// rule93_transport twin: the responder sends `e` before the psk.
+hiss::noise! {
+    pub ResponderE {
+        -> e
+        <- e, s
+        -> psk
+    }
+}
+
+// order_first_message_from_responder twin: the same one-way handshake in
+// canonical form (Noise §7.2: arrows reversed, `se` written `es`) — Noise's N.
+hiss::noise! {
+    pub RevCanonical<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Sha256> {
+        <- s
+        ...
+        -> e, es
+    }
+}
+
+// order_not_alternating twin: the initiator sends its `s` on its next turn,
+// after the responder's — Noise's XN.
+hiss::noise! {
+    pub XNsplit {
+        -> e
+        <- e, ee
+        -> s, se
+    }
+}
+
+fn main() {}

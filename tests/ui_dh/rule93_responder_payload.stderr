@@ -1,0 +1,5 @@
+error: msg 2 (`<-`): the responder encrypts this message's payload after the `psk` (msg 2) without having sent an ephemeral key `e`: its keys then depend only on the PSK and on values it did not choose, so they repeat whenever those do (a replayed initiator message, another handshake under the same PSK), reusing key and nonce. Noise §9.3: "A party may not send any encrypted data after it processes a "psk" token unless it has previously sent an ephemeral public key (an "e" token), either before or after the "psk" token." Have the responder send `e` before this point
+ --> tests/ui_dh/rule93_responder_payload.rs:7:17
+  |
+7 |         <- psk [64]
+  |                 ^^

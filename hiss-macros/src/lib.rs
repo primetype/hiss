@@ -70,6 +70,32 @@ use syn::parse_macro_input;
 ///   pattern violating Noise §7.3 (a DH over a key not yet transmitted,
 ///   a re-sent key, a never-keyed cipher) fails to build.
 ///
+/// The macro itself checks, in marker and suite mode, with the error at
+/// the offending token, the message order and two rules about
+/// *encryption*:
+///
+/// * **Noise §7.1**: "The first actual handshake message is sent from the
+///   initiator to the responder. The next message is sent from the
+///   responder, the next from the initiator, and so on in alternating
+///   fashion." A pattern is written in canonical form: its first message
+///   is `->`.
+/// * **Noise §7.3 rule 4**: "After performing a DH between a remote
+///   public key (either static or ephemeral) and the local static key,
+///   the local party must not call ENCRYPT() unless it has also
+///   performed a DH between its local ephemeral key and the remote public
+///   key."
+/// * **Noise §9.3**, for a pattern with a `psk`: "A party may not send any
+///   encrypted data after it processes a "psk" token unless it has
+///   previously sent an ephemeral public key (an "e" token), either before
+///   or after the "psk" token."
+///
+/// A party calls `ENCRYPT()` for an `s` it sends under a keyed cipher, for
+/// the tail of every message it sends under a keyed cipher (an empty
+/// payload still has a tag), and for its transport messages. A one-way
+/// pattern (a single message) completes into a send-only `TransportSend`
+/// for the sender and a receive-only `TransportRecv` for the recipient,
+/// which never sends (Noise §7.4).
+///
 /// The generated states perform **no I/O**: `write_message_N` returns
 /// the finished message as a `[u8; P::MSGn_SIZE]`, and `read_message_N`
 /// borrows the incoming `&[u8; P::MSGn_SIZE]` for the duration of the
@@ -80,9 +106,12 @@ use syn::parse_macro_input;
 /// and the reader returns the recovered `[u8; N]` by value alongside
 /// the next state; `MSGn_SIZE` grows by exactly `N`. Whether the
 /// payload is encrypted is **positional** — it depends on whether the
-/// cipher is keyed when that message's tail closes — and the generated
-/// method docs state the concrete property ("encrypted to …" vs
-/// "travels in the clear") per message.
+/// cipher is keyed when that message's tail closes, and by what — and the
+/// generated method docs state the concrete property per message:
+/// encrypted under a secret, in the clear, or (in a pattern with a `psk`,
+/// after an `e` but before any DH, KEM secret or the PSK itself) under a
+/// key computed from public values only, which is cleartext in all but
+/// form.
 ///
 /// PSKs are plain `&Psk` parameters. When a *received* message reveals
 /// the peer's static (`s`) before its `psk` token — IKpsk1's signature
@@ -98,10 +127,73 @@ use syn::parse_macro_input;
 /// fires as soon as the static is decrypted, **before** the message's
 /// remaining DH tokens are computed: on the final message a role
 /// receives (XX's, X's, or IX's last) that is the last moment before
-/// the handshake completes into a `Transport`; on an earlier message
+/// the handshake completes (into a `Transport`, or X's receive-only
+/// `TransportRecv`); on an earlier message
 /// (IK's first) it rejects an unwanted peer before spending further
 /// provider work. (A read with a PSK lookup keeps that form instead:
 /// the lookup closure is already the identity hook.)
+///
+/// # PQNoise (KEM) patterns
+///
+/// Two further tokens write a PQNoise pattern, whose key agreement is a
+/// key-encapsulation mechanism (ML-KEM) instead of Diffie–Hellman:
+/// `ekem` encapsulates to the recipient's ephemeral and `skem` to the
+/// recipient's static. A pattern uses DH tokens or KEM tokens, never
+/// both, and a KEM pattern's suite names a KEM (`MlKem768`,
+/// `MlKem1024`) where a DH pattern names a curve. Its wire name, which
+/// must be `pq` followed by an uppercase letter, is given after `as`,
+/// since a type named `pqIK` would fail the usual naming lints. hiss
+/// defines that namespace, so a KEM pattern under the wire name of one it
+/// ships (`pqIK`, `pqXX`, …) must have that pattern's tokens. (Classical
+/// names are the Noise specification's and are not policed: a custom DH
+/// pattern under a standard name with other tokens compiles and misnames
+/// itself on the wire.)
+///
+/// ```text
+/// noise! {
+///     pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Sha256> {
+///         <- s
+///         ...
+///         -> skem, e, s [32]
+///         <- ekem, skem
+///     }
+/// }
+/// ```
+///
+/// KEM patterns are checked against further rules at expansion — each
+/// `ekem`/`skem` has a target; each party sends its `e` and its `s` at
+/// most once; one `ekem` per ephemeral; every static is challenged by a
+/// later `skem`; a party never encrypts before mixing fresh key material
+/// of its own; tokens in the order `ekem`, `skem`, `e`/`s`; messages
+/// alternate; each message at most 65535 bytes — with an error pointing
+/// at the offending token where there is one. The generated API
+/// differs where authentication is deferred: a role whose handshake ends
+/// before its peer has proven its static key completes into a
+/// `PendingTransport`, which a `confirm` of the peer's first record turns
+/// into a `Transport`; a peer key or payload that is only claimed comes
+/// wrapped in `Claimed`, released by `Transport::vouch`; and the
+/// one-way `pqN` yields a send-only and a receive-only transport. The
+/// token processing, rules and per-pattern properties are specified in
+/// `docs/pqnoise.md`, shipped with the `hiss` crate.
+///
+/// # Limitations
+///
+/// * The generated code names the runtime crate `::hiss`. A dependency
+///   renamed in `Cargo.toml` (`h = { package = "hiss", … }`) does not
+///   expand; keep the name `hiss`.
+/// * The generated methods' parameters are named `message`, `payload`,
+///   `provider`, `prologue`, `static_key`, `remote_static` and `psk` — the
+///   names their docs use. A parameter name is a pattern, and a pattern
+///   naming a constant in scope refers to that constant: a lowercase
+///   `const`, `static` or unit struct of one of those names, visible at
+///   the invocation site, makes the expansion fail to compile. Rename it
+///   or invoke `noise!` in a module that does not import it. The
+///   generated bodies' own locals are `__hiss_`-prefixed and every
+///   prelude item is named by absolute path, so shadowing those is
+///   harmless.
+/// * A token appears at most once per message, `psk` included: two PSK
+///   modifiers that land on the same message (Noise allows a `psk` token
+///   "one or more times" in a pattern) are not expressible.
 ///
 /// # Example
 ///
@@ -122,10 +214,13 @@ use syn::parse_macro_input;
 /// `# Usage` section, per role, written against that pattern's messages
 /// — and likewise a doctest that compiles, provided the suite is
 /// written as `hiss::noise`'s own type names (`X25519`, `X448`, `P256`,
-/// `P384`, `P521`, `ChaChaPoly`, `AesGcm`, `Blake2b`, `Blake2s`, `Sha256`,
-/// `Sha512`) or
-/// as paths starting `hiss::`. Any other spelling still gets the
-/// walkthrough, as an uncompiled sketch.
+/// `P384`, `P521`, `MlKem768`, `MlKem1024`, `ChaChaPoly`, `AesGcm`,
+/// `Blake2b`, `Blake2s`, `Sha256`, `Sha512`) or as paths starting
+/// `hiss::`. Any other spelling still gets the walkthrough, as an
+/// uncompiled sketch. A KEM pattern's walkthrough shows its deferred
+/// authentication: `claimed_static()` for a peer key not yet proven,
+/// `Claimed` keys in identity hooks and PSK lookups, `confirm` on a
+/// pending side, `vouch` for `Claimed` payloads, and the one-way halves.
 ///
 /// [`hiss::noise!`]: https://docs.rs/hiss/latest/hiss/macro.noise.html
 #[proc_macro]

@@ -156,6 +156,7 @@
 pub(crate) mod buffers;
 pub mod cipher;
 pub mod cipher_state;
+pub mod claimed;
 pub mod curve;
 pub mod datagram;
 pub mod error;
@@ -176,26 +177,41 @@ pub mod well_formed;
 
 pub use self::cipher::{AesGcm, AesGcmKey, ChaChaPoly, ChaChaPolyKey, Cipher};
 pub use self::cipher_state::CipherState;
-pub use self::curve::{Curve, DhCurve, P256, P384, P521, X448, X25519};
+pub use self::claimed::Claimed;
+pub use self::curve::{
+    Curve, DhCurve, KemCurve, MlKem768, MlKem1024, P256, P384, P521, X448, X25519,
+};
 pub use self::datagram::{DatagramRecv, DatagramSend};
 pub use self::error::HandshakeError;
 // Protocol re-exported from this module (defined below on Noise).
 pub use self::hash::{Blake2b, Blake2s, Hash, Sha256, Sha512};
 // Pattern markers stay namespaced under `noise::pattern::{N, K, …}`; only the
-// `Pattern` trait is re-exported at the root. There are deliberately no
+// `Pattern` and `PatternFamily` traits are re-exported at the root. There are deliberately no
 // suite-bound protocol aliases here: `N`, `XX`, … are Noise *patterns*, not
 // whole `Noise<P, Cu, Ci, H>` protocols, so callers spell the protocol out (or
 // alias it locally) rather than rely on a root name that conflates the two.
-pub use self::pattern::Pattern;
+pub use self::pattern::{Pattern, PatternFamily};
 pub use self::role::{Initiator, Responder, Role};
 pub use self::session_id::SessionId;
 pub use self::symmetric_state::SymmetricState;
 pub use self::tokens::*;
-pub use self::transport::{Transport, TransportRecv, TransportSend};
+pub use self::transport::{
+    ConfirmError, PendingTransport, Transport, TransportRecv, TransportSend,
+};
 pub use self::well_formed::WellFormed;
 
 use std::fmt;
 use std::marker::PhantomData;
+
+use crate::curve::CurveFamily;
+
+/// A pattern's key-agreement family, [`Dh`](crate::curve::Dh) or
+/// [`Kem`](crate::curve::Kem): shorthand for
+/// `<P as PatternFamily>::Family`. [`Protocol::Curve`] must implement
+/// [`CurveFamily<FamilyOf<Self::Pattern>>`](CurveFamily); see
+/// [`PatternFamily`] for implementing `Protocol` over a generic pattern with
+/// a fixed curve.
+pub type FamilyOf<P> = <P as PatternFamily>::Family;
 
 /// A fully parameterised Noise protocol descriptor.
 ///
@@ -223,7 +239,14 @@ impl<P, Cu, Ci, H> Noise<P, Cu, Ci, H> {
 impl<P: Pattern, Cu: DhCurve, Ci: Cipher, H: Hash> Noise<P, Cu, Ci, H> {
     /// DH output length in bytes.
     pub const DHLEN: usize = Cu::DHLEN;
+}
 
+impl<P: Pattern, Cu: KemCurve, Ci: Cipher, H: Hash> Noise<P, Cu, Ci, H> {
+    /// KEM ciphertext size in bytes.
+    pub const CIPHERTEXT_SIZE: usize = Cu::CIPHERTEXT_SIZE;
+}
+
+impl<P: Pattern, Cu: Curve, Ci: Cipher, H: Hash> Noise<P, Cu, Ci, H> {
     /// Serialised public key size in bytes.
     pub const PUBLIC_KEY_SIZE: usize = Cu::PUBLIC_KEY_SIZE;
 
@@ -257,15 +280,24 @@ impl<P, Cu, Ci, H> Default for Noise<P, Cu, Ci, H> {
 pub trait Protocol {
     /// The handshake pattern (e.g. [`IKpsk1`](pattern::IKpsk1)).
     type Pattern: Pattern;
-    /// The DH curve (e.g. [`P256`]).
-    type Curve: DhCurve;
+    /// The curve (e.g. [`P256`], or [`MlKem768`]), of the pattern's family:
+    /// a [`DhCurve`] for a pattern built from DH tokens, a
+    /// [`KemCurve`] for a PQNoise pattern built from
+    /// `ekem`/`skem` (see [`CurveFamily`] and [`FamilyOf`]).
+    type Curve: Curve + CurveFamily<FamilyOf<Self::Pattern>>;
     /// The AEAD cipher — [`ChaChaPoly`] or [`AesGcm`].
     type Cipher: Cipher;
     /// The hash function (e.g. [`Blake2b`]).
     type Hash: Hash;
 }
 
-impl<P: WellFormed, Cu: DhCurve, Ci: Cipher, H: Hash> Protocol for Noise<P, Cu, Ci, H> {
+impl<P, Cu, Ci, H> Protocol for Noise<P, Cu, Ci, H>
+where
+    P: WellFormed,
+    Cu: Curve + CurveFamily<FamilyOf<P>>,
+    Ci: Cipher,
+    H: Hash,
+{
     type Pattern = P;
     type Curve = Cu;
     type Cipher = Ci;
@@ -428,7 +460,9 @@ mod tests {
 
         // Encrypt the PSK as a transport payload.
         let mut sealed = [0u8; 64]; // 32 + 16 tag
-        let sealed_len = transport.send(psk_to_seal.as_bytes(), &mut sealed).unwrap();
+        let sealed_len = transport
+            .encrypt(psk_to_seal.as_bytes(), &mut sealed)
+            .unwrap();
 
         // ── Open (responder side) ─────────────────────────────────
         let mut transport = N::responder(
@@ -442,7 +476,7 @@ mod tests {
 
         let mut opened = [0u8; 32];
         let opened_len = transport
-            .receive(&sealed[..sealed_len], &mut opened)
+            .decrypt(&sealed[..sealed_len], &mut opened)
             .unwrap();
 
         assert_eq!(opened_len, 32);
@@ -568,7 +602,7 @@ mod tests {
         assert_eq!(K::MSG1_SIZE, 81);
 
         let mut sealed = [0u8; 64]; // 32 + 16 tag
-        let sealed_len = transport.send(&payload, &mut sealed).unwrap();
+        let sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
         // ── Open (Bob) ──────────────────────────────────────────
         // Same two pre-messages, mirrored: the peer's public first.
@@ -584,7 +618,7 @@ mod tests {
 
         let mut opened = [0u8; 32];
         let opened_len = transport
-            .receive(&sealed[..sealed_len], &mut opened)
+            .decrypt(&sealed[..sealed_len], &mut opened)
             .unwrap();
 
         assert_eq!(opened_len, 32);
@@ -621,7 +655,7 @@ mod tests {
         assert_eq!(Kpsk0::MSG1_SIZE, 81);
 
         let mut sealed = [0u8; 64];
-        let sealed_len = transport.send(&payload, &mut sealed).unwrap();
+        let sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
         // ── Open (Bob) ──────────────────────────────────────────
         let mut transport = Kpsk0::responder(
@@ -636,7 +670,7 @@ mod tests {
 
         let mut opened = [0u8; 32];
         let opened_len = transport
-            .receive(&sealed[..sealed_len], &mut opened)
+            .decrypt(&sealed[..sealed_len], &mut opened)
             .unwrap();
 
         assert_eq!(opened_len, 32);
@@ -670,7 +704,7 @@ mod tests {
         .unwrap();
 
         let mut sealed = [0u8; 64];
-        let _sealed_len = transport.send(&payload, &mut sealed).unwrap();
+        let _sealed_len = transport.encrypt(&payload, &mut sealed).unwrap();
 
         // Open with wrong PSK — the wrong PSK produces different derived
         // keys, so the payload tag closing the message fails to verify.
@@ -2043,7 +2077,26 @@ mod tests {
             None,
             None,
             None,
+            super::claimed::HandshakeId::NONE,
         )
+    }
+
+    /// A transport without a handshake id (every classical one) vouches for
+    /// nothing — not even a claim that also carries none, which no public
+    /// path produces but a hand-driven sequence could.
+    #[test]
+    fn a_transport_without_a_handshake_id_vouches_for_nothing() {
+        use super::claimed::{Claimed, HandshakeId};
+        let transport = fixed_epoch_transport();
+        for claim in [
+            Claimed::new(7u8, HandshakeId::NONE),
+            Claimed::new(7u8, HandshakeId::fresh()),
+        ] {
+            assert!(matches!(
+                transport.vouch(claim),
+                Err(HandshakeError::UnrelatedClaim)
+            ));
+        }
     }
 
     /// The Noise §11.3 REKEY known-answer test. Pins the next key derived
@@ -2413,8 +2466,8 @@ mod tests {
         // Transport works with matching prologue.
         let mut ct = [0u8; 64];
         let mut pt = [0u8; 64];
-        let ct_len = i_transport.send(b"hello", &mut ct).unwrap();
-        let pt_len = r_transport.receive(&ct[..ct_len], &mut pt).unwrap();
+        let ct_len = i_transport.encrypt(b"hello", &mut ct).unwrap();
+        let pt_len = r_transport.decrypt(&ct[..ct_len], &mut pt).unwrap();
         assert_eq!(&pt[..pt_len], b"hello");
     }
 

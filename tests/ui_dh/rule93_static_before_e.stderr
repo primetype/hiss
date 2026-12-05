@@ -1,0 +1,5 @@
+error: msg 1 (`->`): the initiator encrypts its static key `s` after the `psk` (msg 1) without having sent an ephemeral key `e`: its keys then depend only on the PSK and on values it did not choose, so they repeat whenever those do (a replayed responder message, another handshake under the same PSK), reusing key and nonce. Noise §9.3: "A party may not send any encrypted data after it processes a "psk" token unless it has previously sent an ephemeral public key (an "e" token), either before or after the "psk" token." Have the initiator send `e` before this point
+ --> tests/ui_dh/rule93_static_before_e.rs:6:17
+  |
+6 |         -> psk, s, e
+  |                 ^

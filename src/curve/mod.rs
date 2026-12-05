@@ -46,9 +46,17 @@
 //! # ML-KEM
 //!
 //! [`mlkem`] holds ML-KEM-768 and ML-KEM-1024 (FIPS 203) as key-encapsulation
-//! mechanisms ([`KemCurve`]), software-only. They are groundwork: no Noise
-//! handshake can use them yet, because a [`Protocol`](crate::noise::Protocol)'s
-//! curve must be a [`DhCurve`].
+//! mechanisms ([`KemCurve`]), software-only. They are the curves of PQNoise
+//! suites: a `noise!` pattern written with the KEM tokens `ekem` and `skem`
+//! runs over them (see `docs/pqnoise.md`).
+//!
+//! # Curve families
+//!
+//! A [`Protocol`](crate::noise::Protocol) ties its pattern to its curve
+//! through [`CurveFamily`]: a pattern built from DH tokens needs a
+//! [`DhCurve`], one built from KEM tokens a [`KemCurve`]. Every `DhCurve` and
+//! every `KemCurve` belongs to its family automatically; a curve
+//! implementation has nothing to add.
 
 pub mod ed25519;
 pub mod mlkem;
@@ -168,6 +176,43 @@ pub trait KemCurve: Curve + kem_sealed::Sealed {
     /// accepted, because a KEM with implicit rejection must decapsulate it.
     fn ciphertext_from_bytes(bytes: &[u8]) -> Result<Self::Ciphertext, Self::Error>;
 }
+
+// ── Curve families ──────────────────────────────────────────────
+
+/// The Diffie–Hellman family: patterns built from `ee`/`es`/`se`/`ss`, over
+/// a [`DhCurve`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Dh;
+
+/// The key-encapsulation family: PQNoise patterns built from `ekem`/`skem`,
+/// over a [`KemCurve`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Kem;
+
+/// Seals [`CurveFamily`]: membership follows from [`DhCurve`] or
+/// [`KemCurve`] and cannot be claimed separately.
+mod family_sealed {
+    pub trait Sealed<F> {}
+    impl<C: super::DhCurve> Sealed<super::Dh> for C {}
+    impl<C: super::KemCurve> Sealed<super::Kem> for C {}
+}
+
+/// Membership of a curve in a key-agreement family — [`Dh`] or [`Kem`].
+///
+/// Implemented for every [`DhCurve`] (family [`Dh`]) and every
+/// [`KemCurve`] (family [`Kem`]) by blanket impls, and sealed: a curve
+/// implementation never writes it. A [`Protocol`](crate::noise::Protocol)
+/// requires its curve to belong to its pattern's family, so a DH pattern
+/// over an ML-KEM marker, or a KEM pattern over a DH curve, does not
+/// compile.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a curve of this pattern's family",
+    label = "a DH pattern needs a `DhCurve`, a PQNoise (KEM) pattern a `KemCurve`",
+    note = "patterns built from `ee`/`es`/`se`/`ss` run over a DH curve (X25519, X448, P256, P384, P521); patterns built from `ekem`/`skem` over ML-KEM (MlKem768, MlKem1024)"
+)]
+pub trait CurveFamily<F>: family_sealed::Sealed<F> {}
+impl<C: DhCurve> CurveFamily<Dh> for C {}
+impl<C: KemCurve> CurveFamily<Kem> for C {}
 
 /// A [`Curve`] that supports digital signatures.
 ///

@@ -1,0 +1,5 @@
+error: the responder sends its static key `s` again at msg 2, after a pre-message: a party sends each of its keys at most once per handshake, pre-messages included (Noise §7.3 rule 2)
+ --> tests/ui_pq/rule3_static_premessage_and_sent.rs:8:18
+  |
+8 |         <- ekem, s
+  |                  ^

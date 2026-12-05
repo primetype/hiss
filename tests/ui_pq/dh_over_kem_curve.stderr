@@ -1,0 +1,13 @@
+error: `MlKem768` is a key-encapsulation mechanism, not a DH curve: a pattern built from `ee`/`es`/`se`/`ss` needs a DH curve (X25519, X448, P256, P384, P521); a PQNoise pattern over `MlKem768` is written with `ekem`/`skem`
+ --> tests/ui_pq/dh_over_kem_curve.rs:5:12
+  |
+5 |     pub NN<MlKem768, ChaChaPoly, Sha256> {
+  |            ^^^^^^^^
+
+warning: unused imports: `ChaChaPoly`, `MlKem768`, and `Sha256`
+ --> tests/ui_pq/dh_over_kem_curve.rs:2:19
+  |
+2 | use hiss::noise::{ChaChaPoly, MlKem768, Sha256};
+  |                   ^^^^^^^^^^  ^^^^^^^^  ^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

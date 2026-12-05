@@ -29,3 +29,37 @@ fn ui() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui/*.rs");
 }
+
+/// PQNoise: the macro's KEM rules (`tests/ui_pq/*.rs`, each a diagnostic
+/// raised by `noise!` or a trait bound it emits) and the typestate of the
+/// KEM handshake's results (`PendingTransport`, `Claimed`, the one-way
+/// halves of `pqN`). Unlike the parse errors above, the API-misuse cases
+/// pin rustc's own E0599/E0308/E0277 text, which can churn across
+/// compiler releases; regenerate with `TRYBUILD=overwrite` and review the
+/// diff. Every failing case has a compiling twin under
+/// `tests/ui_pq_pass/`, so a case cannot pass by failing for an unrelated
+/// reason.
+#[test]
+fn ui_pq() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui_pq/*.rs");
+    t.pass("tests/ui_pq_pass/*.rs");
+}
+
+/// Classical (DH) patterns: the Noise rules `noise!` enforces on top of the
+/// `WellFormed` fold — §7.1's message order (the first message from the
+/// initiator, then strict alternation), §7.3 rule 4 and, for `psk`
+/// patterns, §9.3 — and the one-way typestate (Noise §7.4: the recipient of
+/// `N`, `K`, `X` and `Kpsk0` holds a receive-only `TransportRecv`), including
+/// the `#[doc(hidden)]` splitters refusing, at compile time, a handshake
+/// driven by hand into the wrong transport. The rule diagnostics are
+/// `noise!`'s own; the typestate cases pin rustc's E0599/E0308 text and the
+/// splitter cases its E0080 text (regenerate with `TRYBUILD=overwrite`).
+/// Every failing case has a compiling twin under `tests/ui_dh_pass/`, named
+/// in a comment there.
+#[test]
+fn ui_dh() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui_dh/*.rs");
+    t.pass("tests/ui_dh_pass/*.rs");
+}

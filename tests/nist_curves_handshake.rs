@@ -260,9 +260,9 @@ macro_rules! curve_suite {
                     .read_message_1(&msg1)
                     .unwrap();
                 let mut ct = [0u8; 32];
-                let n = i_t.send(b"lock", &mut ct).unwrap();
+                let n = i_t.encrypt(b"lock", &mut ct).unwrap();
                 let mut pt = [0u8; 32];
-                r_t.receive(&ct[..n], &mut pt).unwrap();
+                r_t.decrypt(&ct[..n], &mut pt).unwrap();
                 assert_eq!((sid_hex(i_t.session_id()), hex::encode(&ct[..n])), ($n_lock.0.to_string(), $n_lock.1.to_string()), "N");
 
                 // IK: two messages.

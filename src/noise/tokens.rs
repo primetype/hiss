@@ -19,6 +19,19 @@
 //! bytes but transition the symmetric state to *keyed*. This
 //! transition is monotonic — once keyed, it stays keyed.
 //!
+//! The two key-encapsulation tokens of a PQNoise pattern carry a KEM
+//! ciphertext and key the state:
+//!
+//! - **`Ekem`** — always `CIPHERTEXT_SIZE` (the ciphertext to the peer's
+//!   ephemeral travels in the clear).
+//! - **`Skem`** — `CIPHERTEXT_SIZE` if unkeyed, or
+//!   `CIPHERTEXT_SIZE + TAG_SIZE` if keyed.
+//!
+//! The DH tokens are implemented only over a
+//! [`DhCurve`] and the KEM tokens only over a
+//! [`KemCurve`], so a token list cannot be sized
+//! against a curve of the other family.
+//!
 //! The trait tracks both keyed and unkeyed branches simultaneously,
 //! using const-`if` to propagate the keyed state through the
 //! Cons-list. This avoids unstable `generic_const_exprs`.
@@ -26,7 +39,7 @@
 use std::marker::PhantomData;
 
 use super::cipher::Cipher;
-use crate::curve::Curve;
+use crate::curve::{Curve, Dh, DhCurve, Kem, KemCurve};
 
 // ── Handshake tokens ────────────────────────────────────────────
 
@@ -50,6 +63,22 @@ pub struct Ss;
 
 /// Inject a pre-shared key into the handshake state.
 pub struct Psk;
+
+/// Encapsulate to the peer's **ephemeral** KEM key (PQNoise `ekem`).
+///
+/// The sender encapsulates to the peer's ephemeral public key and sends the
+/// ciphertext in the clear; both sides `MixHash` the ciphertext, then
+/// `MixKey` the shared secret. The receiver decapsulates with its own
+/// ephemeral, which is then destroyed. See `docs/pqnoise.md`.
+pub struct Ekem;
+
+/// Encapsulate to the peer's **static** KEM key (PQNoise `skem`).
+///
+/// The sender encapsulates to the peer's static public key, sends the
+/// ciphertext with `EncryptAndHash` (in the clear, plus `MixHash`, while the
+/// cipher is unkeyed), then `MixKeyAndHash`es the shared secret. The
+/// receiver decapsulates with its static key. See `docs/pqnoise.md`.
+pub struct Skem;
 
 // ── Type-level list ─────────────────────────────────────────────
 
@@ -103,6 +132,12 @@ impl TokenFlag for Ss {
 impl TokenFlag for Psk {
     const IS_PSK: bool = true;
 }
+impl TokenFlag for Ekem {
+    const IS_PSK: bool = false;
+}
+impl TokenFlag for Skem {
+    const IS_PSK: bool = false;
+}
 
 /// Fold over a single message's token list: `true` if any token is [`Psk`].
 #[doc(hidden)]
@@ -137,6 +172,146 @@ impl<Dir, Toks: TokensContainPsk, Rest: ContainsPsk> ContainsPsk
     for Cons<Message<Dir, Toks>, Rest>
 {
     const VALUE: bool = <Toks as TokensContainPsk>::VALUE || <Rest as ContainsPsk>::VALUE;
+}
+
+// ── Token family (compile-time) ─────────────────────────────────
+
+/// The family of a token that belongs to neither key-agreement family:
+/// `e`, `s` and `psk` appear in DH and KEM patterns alike.
+#[doc(hidden)]
+pub struct AnyFamily;
+
+/// Per-token family: [`Dh`] for the DH tokens, [`Kem`] for the KEM tokens,
+/// [`AnyFamily`] for `e`, `s` and `psk`.
+#[doc(hidden)]
+pub trait TokenFamily {
+    /// The token's family marker.
+    type Family;
+}
+impl TokenFamily for E {
+    type Family = AnyFamily;
+}
+impl TokenFamily for S {
+    type Family = AnyFamily;
+}
+impl TokenFamily for Psk {
+    type Family = AnyFamily;
+}
+impl TokenFamily for Ee {
+    type Family = Dh;
+}
+impl TokenFamily for Es {
+    type Family = Dh;
+}
+impl TokenFamily for Se {
+    type Family = Dh;
+}
+impl TokenFamily for Ss {
+    type Family = Dh;
+}
+impl TokenFamily for Ekem {
+    type Family = Kem;
+}
+impl TokenFamily for Skem {
+    type Family = Kem;
+}
+
+/// The join of two token families. [`Dh`] and [`Kem`] have **no** join: a
+/// pattern mixing DH and KEM tokens has no family, so it implements neither
+/// [`Pattern`](super::Pattern) nor anything built on it.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "this Noise pattern mixes Diffie–Hellman tokens (`ee`/`es`/`se`/`ss`) with key-encapsulation tokens (`ekem`/`skem`)",
+    label = "a pattern is either a DH pattern or a KEM (PQNoise) pattern"
+)]
+pub trait JoinFamily<Other> {
+    /// The family of both together.
+    type Joined;
+}
+impl<F> JoinFamily<F> for AnyFamily {
+    type Joined = F;
+}
+impl JoinFamily<AnyFamily> for Dh {
+    type Joined = Dh;
+}
+impl JoinFamily<Dh> for Dh {
+    type Joined = Dh;
+}
+impl JoinFamily<AnyFamily> for Kem {
+    type Joined = Kem;
+}
+impl JoinFamily<Kem> for Kem {
+    type Joined = Kem;
+}
+
+/// Resolve a joined family to the curve family a pattern needs: a pattern
+/// with no DH and no KEM token (only `e`, `s`, `psk`) is a DH pattern, as it
+/// always has been.
+#[doc(hidden)]
+pub trait ResolveFamily {
+    /// [`Dh`] or [`Kem`].
+    type Resolved;
+}
+impl ResolveFamily for AnyFamily {
+    type Resolved = Dh;
+}
+impl ResolveFamily for Dh {
+    type Resolved = Dh;
+}
+impl ResolveFamily for Kem {
+    type Resolved = Kem;
+}
+
+/// Fold over a single message's token list: the join of its tokens'
+/// families.
+#[doc(hidden)]
+pub trait TokensFamily {
+    /// The joined family of the token list.
+    type Family;
+}
+impl TokensFamily for Nil {
+    type Family = AnyFamily;
+}
+impl<Tok, Rest> TokensFamily for Cons<Tok, Rest>
+where
+    Tok: TokenFamily,
+    Rest: TokensFamily,
+    <Tok as TokenFamily>::Family: JoinFamily<<Rest as TokensFamily>::Family>,
+{
+    type Family =
+        <<Tok as TokenFamily>::Family as JoinFamily<<Rest as TokensFamily>::Family>>::Joined;
+}
+
+/// Fold over a pattern's message list: the family its tokens resolve to —
+/// [`Dh`] or [`Kem`]. A message list that mixes the two has no family.
+///
+/// A bound on [`Pattern::Messages`](super::Pattern::Messages), and through
+/// it the tie between a pattern and the curve of a
+/// [`Protocol`](super::Protocol): a DH pattern needs a
+/// [`DhCurve`](crate::curve::DhCurve), a KEM pattern a
+/// [`KemCurve`](crate::curve::KemCurve).
+#[doc(hidden)]
+pub trait MessagesFamily {
+    /// The joined family of every message (before resolution).
+    type Joined: ResolveFamily;
+    /// [`Dh`] or [`Kem`].
+    type Family;
+}
+impl MessagesFamily for Nil {
+    type Joined = AnyFamily;
+    type Family = Dh;
+}
+impl<Dir, Toks, Rest> MessagesFamily for Cons<Message<Dir, Toks>, Rest>
+where
+    Toks: TokensFamily,
+    Rest: MessagesFamily,
+    <Toks as TokensFamily>::Family: JoinFamily<<Rest as MessagesFamily>::Joined>,
+    <<Toks as TokensFamily>::Family as JoinFamily<<Rest as MessagesFamily>::Joined>>::Joined:
+        ResolveFamily,
+{
+    type Joined =
+        <<Toks as TokensFamily>::Family as JoinFamily<<Rest as MessagesFamily>::Joined>>::Joined;
+    type Family = <Self::Joined as ResolveFamily>::Resolved;
 }
 
 // ── Wire size computation ─────────────────────────────────────────
@@ -194,30 +369,49 @@ impl<Cu: Curve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for S
 // ── DH tokens (Ee, Es, Se, Ss) ────────────────────────────────────
 // Zero wire bytes. All call mix_key, transitioning to keyed.
 
-impl<Cu: Curve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Ee {
+impl<Cu: DhCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Ee {
     const SIZE_UNKEYED: usize = 0;
     const SIZE_KEYED: usize = 0;
     const KEYED_AFTER_UNKEYED: bool = true;
     const KEYED_AFTER_KEYED: bool = true;
 }
 
-impl<Cu: Curve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Es {
+impl<Cu: DhCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Es {
     const SIZE_UNKEYED: usize = 0;
     const SIZE_KEYED: usize = 0;
     const KEYED_AFTER_UNKEYED: bool = true;
     const KEYED_AFTER_KEYED: bool = true;
 }
 
-impl<Cu: Curve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Se {
+impl<Cu: DhCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Se {
     const SIZE_UNKEYED: usize = 0;
     const SIZE_KEYED: usize = 0;
     const KEYED_AFTER_UNKEYED: bool = true;
     const KEYED_AFTER_KEYED: bool = true;
 }
 
-impl<Cu: Curve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Ss {
+impl<Cu: DhCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Ss {
     const SIZE_UNKEYED: usize = 0;
     const SIZE_KEYED: usize = 0;
+    const KEYED_AFTER_UNKEYED: bool = true;
+    const KEYED_AFTER_KEYED: bool = true;
+}
+
+// ── Ekem / Skem ────────────────────────────────────────────────────
+// Only over a KemCurve: the ciphertext's bytes. `ekem` is always in the
+// clear; `skem` is encrypted (ciphertext + tag) once keyed. Both key the
+// state.
+
+impl<Cu: KemCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Ekem {
+    const SIZE_UNKEYED: usize = Cu::CIPHERTEXT_SIZE;
+    const SIZE_KEYED: usize = Cu::CIPHERTEXT_SIZE;
+    const KEYED_AFTER_UNKEYED: bool = true;
+    const KEYED_AFTER_KEYED: bool = true;
+}
+
+impl<Cu: KemCurve, Ci: Cipher, const HAS_PSK: bool> WireSize<Cu, Ci, HAS_PSK> for Skem {
+    const SIZE_UNKEYED: usize = Cu::CIPHERTEXT_SIZE;
+    const SIZE_KEYED: usize = Cu::CIPHERTEXT_SIZE + Ci::TAG_SIZE;
     const KEYED_AFTER_UNKEYED: bool = true;
     const KEYED_AFTER_KEYED: bool = true;
 }
@@ -266,6 +460,22 @@ where
     };
 
     const KEYED_AFTER_KEYED: bool = T::KEYED_AFTER_KEYED;
+}
+
+/// Zero, for a DH token over a [`DhCurve`]: the term
+/// [`noise_message_size!`](crate::noise_message_size) adds for `Ee`, `Es`,
+/// `Se` and `Ss`, so that naming one over a non-DH curve does not compile.
+#[doc(hidden)]
+pub const fn __dh_token_size<Cu: DhCurve>() -> usize {
+    0
+}
+
+/// A [`KemCurve`]'s ciphertext size: the term
+/// [`noise_message_size!`](crate::noise_message_size) adds for `Ekem` and
+/// `Skem`, so that naming one over a non-KEM curve does not compile.
+#[doc(hidden)]
+pub const fn __kem_ciphertext_size<Cu: KemCurve>() -> usize {
+    Cu::CIPHERTEXT_SIZE
 }
 
 // ── Compile-time message size macro ────────────────────────────────
@@ -399,33 +609,71 @@ macro_rules! noise_message_size {
         )
     };
 
-    // DH tokens (Es, Ee, Se, Ss) — zero bytes, always keys the state.
+    // DH tokens (Es, Ee, Se, Ss) — zero bytes, always keys the state. The
+    // zero is spelled `__dh_token_size::<$Cu>()` so that a DH token over a
+    // curve that is not a `DhCurve` (an ML-KEM marker) fails to compile
+    // instead of producing a size for a message that cannot exist.
     (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: $keyed:tt,
         remaining: [Es $(, $rest:tt)*], size: $size:expr,
     ) => {
         $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
-            has_psk: $psk, keyed: true, remaining: [$($rest),*], size: $size,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__dh_token_size::<$Cu>(),
         )
     };
     (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: $keyed:tt,
         remaining: [Ee $(, $rest:tt)*], size: $size:expr,
     ) => {
         $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
-            has_psk: $psk, keyed: true, remaining: [$($rest),*], size: $size,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__dh_token_size::<$Cu>(),
         )
     };
     (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: $keyed:tt,
         remaining: [Se $(, $rest:tt)*], size: $size:expr,
     ) => {
         $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
-            has_psk: $psk, keyed: true, remaining: [$($rest),*], size: $size,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__dh_token_size::<$Cu>(),
         )
     };
     (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: $keyed:tt,
         remaining: [Ss $(, $rest:tt)*], size: $size:expr,
     ) => {
         $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
-            has_psk: $psk, keyed: true, remaining: [$($rest),*], size: $size,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__dh_token_size::<$Cu>(),
+        )
+    };
+
+    // Ekem — size: CIPHERTEXT_SIZE (always in the clear). Keys the state.
+    // Only over a `KemCurve`.
+    (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: $keyed:tt,
+        remaining: [Ekem $(, $rest:tt)*], size: $size:expr,
+    ) => {
+        $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__kem_ciphertext_size::<$Cu>(),
+        )
+    };
+
+    // Skem — size: CIPHERTEXT_SIZE + TAG_SIZE if keyed, else
+    //     CIPHERTEXT_SIZE. Keys the state. Only over a `KemCurve`.
+    (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: true,
+        remaining: [Skem $(, $rest:tt)*], size: $size:expr,
+    ) => {
+        $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__kem_ciphertext_size::<$Cu>()
+                        + <$Ci as $crate::noise::cipher::Cipher>::TAG_SIZE,
+        )
+    };
+    (@accum curve: $Cu:ty, cipher: $Ci:ty, has_psk: $psk:tt, keyed: false,
+        remaining: [Skem $(, $rest:tt)*], size: $size:expr,
+    ) => {
+        $crate::noise_message_size!(@accum curve: $Cu, cipher: $Ci,
+            has_psk: $psk, keyed: true, remaining: [$($rest),*],
+            size: $size + $crate::noise::tokens::__kem_ciphertext_size::<$Cu>(),
         )
     };
 

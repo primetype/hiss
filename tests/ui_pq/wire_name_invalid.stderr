@@ -1,0 +1,5 @@
+error: a pattern's wire name must be non-empty ASCII letters and digits, e.g. `as "pqIK"`: it becomes part of the Noise protocol name
+ --> tests/ui_pq/wire_name_invalid.rs:2:17
+  |
+2 |     pub PqIK as "pq-IK" {
+  |                 ^^^^^^^

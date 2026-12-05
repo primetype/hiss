@@ -24,6 +24,16 @@
 //!   a negative assertion but by the simple absence of a transition. Each DH
 //!   token also marks the cipher keyed.
 //! * `psk` moves no key but marks the cipher keyed.
+//! * the KEM tokens of a PQNoise pattern are **sender-dependent**: `ekem`
+//!   requires the *receiver's* ephemeral, `skem` the *receiver's* static,
+//!   to be available; each marks the cipher keyed.
+//!
+//! The fold checks **structure only**. For a PQNoise (KEM) pattern it does
+//! not imply hiss's security rules for KEM patterns — at most one `ekem`
+//! per ephemeral, every static eventually targeted by an `skem`, and a
+//! party never encrypting before it has mixed fresh material of its own
+//! (`docs/pqnoise.md`). Those are checked by `noise!` at expansion and, for
+//! the run-time ones, by the handshake engine as it runs.
 //!
 //! Pre-messages run first from the all-`False` start state, then the
 //! handshake messages continue from the resulting state — the *same* fold,
@@ -44,7 +54,8 @@ use std::marker::PhantomData;
 use super::pattern::Pattern;
 use super::role::{Initiator, Responder};
 use super::tokens::{
-    Cons, ContainsPsk, E, Ee, Es, Message, Nil, Psk, S, Se, Ss, ToInitiator, ToResponder,
+    Cons, ContainsPsk, E, Ee, Ekem, Es, Message, Nil, Psk, S, Se, Skem, Ss, ToInitiator,
+    ToResponder,
 };
 
 // ── Type-level booleans and availability state ───────────────────
@@ -145,6 +156,24 @@ impl<Sndr, IE, RE, IS, RS, CK> Step<Sndr, State<IE, RE, IS, RS, CK>> for Psk {
     type Out = State<IE, RE, IS, RS, True>;
 }
 
+// KEM tokens — sender-DEPENDENT, unlike the DH tokens: the sender
+// encapsulates to the *receiver's* key, which must already be known; the
+// sender's own keys are not involved. Both key the cipher.
+// `ekem` from the initiator needs RE; from the responder, IE.
+impl<IE, IS, RS, CK> Step<Initiator, State<IE, True, IS, RS, CK>> for Ekem {
+    type Out = State<IE, True, IS, RS, True>;
+}
+impl<RE, IS, RS, CK> Step<Responder, State<True, RE, IS, RS, CK>> for Ekem {
+    type Out = State<True, RE, IS, RS, True>;
+}
+// `skem` from the initiator needs RS; from the responder, IS.
+impl<IE, RE, IS, CK> Step<Initiator, State<IE, RE, IS, True, CK>> for Skem {
+    type Out = State<IE, RE, IS, True, True>;
+}
+impl<IE, RE, RS, CK> Step<Responder, State<IE, RE, True, RS, CK>> for Skem {
+    type Out = State<IE, RE, True, RS, True>;
+}
+
 // ── The fold: tokens within a message, messages within a pattern ─
 
 /// Fold the tokens of a single message, threading the availability state.
@@ -208,6 +237,12 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// A [`Pattern`] whose token sequence is valid (Noise spec §7.3): every DH
 /// token consumes keys already transmitted, and no party sends the same
 /// ephemeral or static twice.
+///
+/// Over the DH tokens or the KEM tokens (`ekem` needs the receiver's
+/// ephemeral, `skem` the receiver's static). For a KEM pattern this means
+/// *structurally* well-formed only: it does not imply the security rules
+/// `noise!` checks for KEM patterns at expansion and the engine checks at run
+/// time (see the [module docs](self)).
 ///
 /// Implemented automatically for every [`Pattern`] that passes the
 /// compile-time fold described in the [module docs](self) — so a malformed

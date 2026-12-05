@@ -16,7 +16,7 @@
 //! handshake defined under your own name only completes against peers
 //! speaking exactly that protocol.
 
-use super::tokens::ContainsPsk;
+use super::tokens::{ContainsPsk, MessagesFamily};
 
 /// A Noise handshake pattern.
 ///
@@ -46,8 +46,97 @@ pub trait Pattern {
     ///
     /// The `ContainsPsk` bound lets the crate derive the PSK modifier from
     /// the token list (`DerivedHasPsk`) rather than a hand-written constant
-    /// that could drift out of sync with the tokens.
-    type Messages: ContainsPsk;
+    /// that could drift out of sync with the tokens. The `MessagesFamily`
+    /// bound derives the pattern's family the same way — DH or KEM, from
+    /// its tokens — and rejects a list that mixes the two.
+    type Messages: ContainsPsk + MessagesFamily;
+}
+
+/// A [`Pattern`]'s key-agreement family — [`Dh`](crate::curve::Dh) or
+/// [`Kem`](crate::curve::Kem) — derived from its tokens. Most code names it
+/// through the alias [`FamilyOf<P>`](super::FamilyOf).
+///
+/// What [`Protocol`](super::Protocol) ties its curve to through
+/// [`CurveFamily`](crate::curve::CurveFamily): `Protocol::Curve` must
+/// implement `CurveFamily<FamilyOf<Self::Pattern>>`. A blanket impl over
+/// every pattern, so the value is not overridable and the trait is not
+/// meant to be implemented by hand.
+///
+/// Name it when implementing `Protocol` generically over the pattern with a
+/// fixed curve: the compiler cannot see that `X25519` suits *every*
+/// `P: WellFormed` (a KEM pattern needs a KEM curve), so state it as a
+/// bound and the impl holds exactly for the patterns of the curve's family.
+///
+/// ```
+/// use hiss::curve::CurveFamily;
+/// use hiss::noise::{ChaChaPoly, FamilyOf, Protocol, Sha256, WellFormed, X25519};
+/// use std::marker::PhantomData;
+///
+/// /// An application's protocol: any classical pattern, one fixed suite.
+/// pub struct App<P>(PhantomData<P>);
+///
+/// impl<P: WellFormed> Protocol for App<P>
+/// where
+///     X25519: CurveFamily<FamilyOf<P>>,
+/// {
+///     type Pattern = P;
+///     type Curve = X25519;
+///     type Cipher = ChaChaPoly;
+///     type Hash = Sha256;
+/// }
+///
+/// fn is_protocol<P: Protocol>() {}
+/// is_protocol::<App<hiss::noise::pattern::XX>>();
+/// ```
+///
+/// Naming the family on the pattern instead works the same way:
+/// `impl<P: WellFormed + PatternFamily<Family = Dh>> Protocol for App<P>`
+/// (with `hiss::curve::Dh`).
+///
+/// ```
+/// use hiss::curve::Dh;
+/// use hiss::noise::{ChaChaPoly, PatternFamily, Protocol, Sha256, WellFormed, X25519};
+/// use std::marker::PhantomData;
+///
+/// pub struct App<P>(PhantomData<P>);
+///
+/// impl<P: WellFormed + PatternFamily<Family = Dh>> Protocol for App<P> {
+///     type Pattern = P;
+///     type Curve = X25519;
+///     type Cipher = ChaChaPoly;
+///     type Hash = Sha256;
+/// }
+///
+/// fn is_protocol<P: Protocol>() {}
+/// is_protocol::<App<hiss::noise::pattern::IK>>();
+/// ```
+///
+/// Either bound keeps the impl to the curve's family: a KEM pattern under
+/// the same wrapper is not a `Protocol`.
+///
+/// ```compile_fail
+/// # use hiss::curve::CurveFamily;
+/// # use hiss::noise::{ChaChaPoly, FamilyOf, Protocol, Sha256, WellFormed, X25519};
+/// # use std::marker::PhantomData;
+/// # pub struct App<P>(PhantomData<P>);
+/// # impl<P: WellFormed> Protocol for App<P>
+/// # where
+/// #     X25519: CurveFamily<FamilyOf<P>>,
+/// # {
+/// #     type Pattern = P;
+/// #     type Curve = X25519;
+/// #     type Cipher = ChaChaPoly;
+/// #     type Hash = Sha256;
+/// # }
+/// # fn is_protocol<P: Protocol>() {}
+/// is_protocol::<App<hiss::noise::pattern::pq::PqXX>>(); // X25519 is not a KEM curve
+/// ```
+pub trait PatternFamily {
+    /// [`Dh`](crate::curve::Dh) or [`Kem`](crate::curve::Kem).
+    type Family;
+}
+impl<P: Pattern> PatternFamily for P {
+    type Family = <P::Messages as MessagesFamily>::Family;
 }
 
 hiss_macros::noise! {
@@ -60,6 +149,11 @@ hiss_macros::noise! {
     /// per-write ephemeral protects a captured message against later
     /// compromise of the sender's keys, but the recipient's static
     /// private key still decrypts it.
+    ///
+    /// The sender completes into a send-only
+    /// [`TransportSend`](super::TransportSend) and the recipient into a
+    /// receive-only [`TransportRecv`](super::TransportRecv): a one-way
+    /// recipient must never send (Noise §7.4).
     pub N {
         <- s
         ...
@@ -77,6 +171,11 @@ hiss_macros::noise! {
     /// **sender-side only**: the fresh per-write ephemeral protects a
     /// captured message against later compromise of the sender's keys,
     /// but the recipient's static private key still decrypts it.
+    ///
+    /// The sender completes into a send-only
+    /// [`TransportSend`](super::TransportSend) and the recipient into a
+    /// receive-only [`TransportRecv`](super::TransportRecv): a one-way
+    /// recipient must never send (Noise §7.4).
     pub K {
         -> s
         <- s
@@ -94,6 +193,11 @@ hiss_macros::noise! {
     /// per-write ephemeral protects a captured message against later
     /// compromise of the sender's keys, but the recipient's static
     /// private key **and** the PSK together still decrypt it.
+    ///
+    /// The sender completes into a send-only
+    /// [`TransportSend`](super::TransportSend) and the recipient into a
+    /// receive-only [`TransportRecv`](super::TransportRecv): a one-way
+    /// recipient must never send (Noise §7.4).
     pub Kpsk0 {
         -> s
         <- s
@@ -256,6 +360,11 @@ hiss_macros::noise! {
     /// **sender-side only**: the fresh per-write ephemeral protects a
     /// captured message against later compromise of the sender's keys,
     /// but the recipient's static private key still decrypts it.
+    ///
+    /// The sender completes into a send-only
+    /// [`TransportSend`](super::TransportSend) and the recipient into a
+    /// receive-only [`TransportRecv`](super::TransportRecv): a one-way
+    /// recipient must never send (Noise §7.4).
     pub X {
         <- s
         ...
@@ -400,5 +509,252 @@ hiss_macros::noise! {
     pub IN {
         -> e, s
         <- e, ee, se
+    }
+}
+
+pub mod pq {
+    //! PQNoise patterns: the post-quantum counterparts of the interactive
+    //! Noise patterns, built from key encapsulation instead of
+    //! Diffie–Hellman.
+    //!
+    //! Each marker here is the KEM translation of the classical pattern of
+    //! the same name, as defined by Angel et al., *Post Quantum Noise*
+    //! (CCS 2022), with the token processing of the authors' reference
+    //! implementation and its descendants — written down, with every
+    //! deviation from the paper, in hiss's `docs/pqnoise.md`. Combine one
+    //! with an ML-KEM parameter set
+    //! ([`MlKem768`](crate::noise::MlKem768) or
+    //! [`MlKem1024`](crate::noise::MlKem1024)) — used for both the
+    //! ephemeral and the static keys — through
+    //! [`Noise<P, Cu, Ci, H>`](super::super::Noise), or define a
+    //! suite-pinned state machine with [`noise!`](crate::noise!).
+    //!
+    //! The wire names carry the `pq` prefix (`Noise_pqXX_MLKEM768_…`), a
+    //! convention shared with other implementations, not a standard: PQNoise
+    //! has no standardised wire format and no standard test vectors.
+    //! [`PqIKpsk1`] is a hiss **extension**, not defined in the paper.
+    //!
+    //! **Authentication is deferred.** A KEM authenticates only the party
+    //! that decapsulates, and only once it sends under the result. In eleven
+    //! of the thirteen interactive patterns here (ten of the paper's twelve,
+    //! and [`PqIKpsk1`]) one side completes before its peer has proven its
+    //! static key; a `noise!`-generated state machine
+    //! returns that side a [`PendingTransport`](crate::noise::PendingTransport)
+    //! and marks what it has read from the peer as
+    //! [`Claimed`](crate::noise::Claimed). Each marker's docs say which side
+    //! that is.
+    //!
+    //! There is no counterpart of the one-way `K`, `X` or `Kpsk0`: a KEM
+    //! cannot authenticate a sender that sends only one message.
+    //!
+    //! Without randomness hardening (not implemented), a predictable random
+    //! number generator on **either** side costs authentication as well as
+    //! confidentiality: the coins of every encapsulation determine its
+    //! shared secret.
+
+    hiss_macros::noise! {
+        /// `pqN` — one-way: the sender knows the recipient's static key; no
+        /// sender authentication. The counterpart of `N`.
+        ///
+        /// The sender completes into a send-only transport, the recipient
+        /// into a receive-only one: a one-way recipient must never send.
+        pub PqN as "pqN" {
+            <- s
+            ...
+            -> skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqNN` — no static keys: confidentiality against a passive
+        /// attacker, no authentication. The counterpart of `NN`.
+        pub PqNN as "pqNN" {
+            -> e
+            <- ekem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqNK` — the initiator knows the responder's static key; the
+        /// responder is proven by message 2. The initiator is anonymous.
+        /// The counterpart of `NK`.
+        pub PqNK as "pqNK" {
+            <- s
+            ...
+            -> skem, e
+            <- ekem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqNX` — the responder transmits its static key; the initiator is
+        /// anonymous. Three messages, where `NX` has two.
+        ///
+        /// **The initiator is the pending side**: it completes before the
+        /// responder has proven its static key, which the responder's first
+        /// transport record does. The message-2 payload is a claim.
+        pub PqNX as "pqNX" {
+            -> e
+            <- ekem, s
+            -> skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqKN` — the responder knows the initiator's static key; the
+        /// responder is anonymous. The counterpart of `KN`.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-1 payload is
+        /// a claim.
+        pub PqKN as "pqKN" {
+            -> s
+            ...
+            -> e
+            <- ekem, skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqKK` — both static keys known in advance. The responder is proven
+        /// by message 2. The counterpart of `KK`.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-1 payload is
+        /// a claim (classical `KK` authenticates it, KCI-vulnerably, by `ss`).
+        pub PqKK as "pqKK" {
+            -> s
+            <- s
+            ...
+            -> skem, e
+            <- ekem, skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqKX` — the responder knows the initiator's static key and
+        /// transmits its own. Three messages, where `KX` has two.
+        ///
+        /// **The initiator is the pending side**: the responder's static key
+        /// is proven by its first transport record. The message-1 and
+        /// message-2 payloads are claims.
+        pub PqKX as "pqKX" {
+            -> s
+            ...
+            -> e
+            <- ekem, skem, s
+            -> skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqXN` — the initiator transmits its static key to an anonymous
+        /// responder. Four messages, where `XN` has three.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-3 payload is
+        /// a claim.
+        pub PqXN as "pqXN" {
+            -> e
+            <- ekem
+            -> s
+            <- skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqXK` — the initiator knows the responder's static key and
+        /// transmits its own. Four messages, where `XK` has three.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-3 payload is
+        /// a claim.
+        pub PqXK as "pqXK" {
+            <- s
+            ...
+            -> skem, e
+            <- ekem
+            -> s
+            <- skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqXX` — both sides transmit their static keys. Four messages,
+        /// where `XX` has three.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-2 and
+        /// message-3 payloads are claims, and the initiator's static key
+        /// travels to a responder not yet proven.
+        pub PqXX as "pqXX" {
+            -> e
+            <- ekem, s
+            -> skem, s
+            <- skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqIN` — the initiator transmits its static key **in the clear**
+        /// in message 1; the responder is anonymous. The counterpart of `IN`.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-1 payload is
+        /// a claim.
+        pub PqIN as "pqIN" {
+            -> e, s
+            <- ekem, skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqIK` — the initiator knows the responder's static key and
+        /// transmits its own, encrypted, in message 1. The responder is
+        /// proven by message 2. The counterpart of `IK`.
+        ///
+        /// **The responder is the pending side**: the initiator's static key
+        /// is proven by its first transport record. The message-1 payload is
+        /// a claim and is replayable (classical `IK` authenticates it,
+        /// KCI-vulnerably, by `ss`).
+        pub PqIK as "pqIK" {
+            <- s
+            ...
+            -> skem, e, s
+            <- ekem, skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqIX` — the initiator transmits its static key **in the clear**,
+        /// the responder its own encrypted. Three messages, where `IX` has
+        /// two.
+        ///
+        /// **The initiator is the pending side**: the responder's static key
+        /// is proven by its first transport record. The message-1 and
+        /// message-2 payloads are claims.
+        pub PqIX as "pqIX" {
+            -> e, s
+            <- ekem, skem, s
+            -> skem
+        }
+    }
+
+    hiss_macros::noise! {
+        /// `pqIKpsk1` — `pqIK` with a pre-shared key mixed at the end of
+        /// message 1. **A hiss extension: not defined in the PQNoise paper**,
+        /// and without a security proof; the same pattern and name are
+        /// implemented by other PQNoise implementations.
+        ///
+        /// A per-peer PSK gives the message-1 payload symmetric
+        /// authentication; the initiator's static key is still proven only
+        /// by its first transport record (**the responder is the pending
+        /// side**), and the key that encrypts it is not PSK-protected.
+        pub PqIKpsk1 as "pqIKpsk1" {
+            <- s
+            ...
+            -> skem, e, s, psk
+            <- ekem, skem
+        }
     }
 }

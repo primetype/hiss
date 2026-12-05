@@ -1,0 +1,11 @@
+error[E0599]: no method named `send` found for struct `TransportRecv<Proto>` in the current scope
+  --> tests/ui_dh/one_way_recipient_cannot_send.rs:10:16
+   |
+10 |     let _ = rx.send(b"reply", &mut [0u8; 32]);
+   |                ^^^^ method not found in `TransportRecv<N>`
+
+error[E0599]: no method named `receive` found for struct `TransportSend<Proto>` in the current scope
+  --> tests/ui_dh/one_way_recipient_cannot_send.rs:14:16
+   |
+14 |     let _ = tx.receive(&[0u8; 16], &mut []);
+   |                ^^^^^^^ method not found in `TransportSend<N>`

@@ -34,7 +34,7 @@ use super::error::HandshakeError;
 use super::handshake::HandshakeInner;
 use super::hash::Hash;
 use super::role::Role;
-use super::transport::Transport;
+use super::transport::{Transport, TransportRecv, TransportSend};
 use crate::curve::Curve;
 // `DhCurve`/`DhProviderAsync` are used only by the async DH free functions
 // below, which are gated to the Apple seal helpers.
@@ -131,12 +131,50 @@ where
     let local_e = inner.e_pub;
     let remote_e = inner.re;
     let remote_s = inner.rs;
+    let handshake = inner.handshake;
     let (c1, c2) = inner.symmetric.split();
     if R::IS_INITIATOR {
-        Transport::new(c1, c2, session_id, local_e, remote_e, remote_s)
+        Transport::new(c1, c2, session_id, local_e, remote_e, remote_s, handshake)
     } else {
-        Transport::new(c2, c1, session_id, local_e, remote_e, remote_s)
+        Transport::new(c2, c1, session_id, local_e, remote_e, remote_s, handshake)
     }
+}
+
+/// Split a completed **one-way** handshake into the sender's send-only
+/// transport: role `R`'s sending cipher, and no receive direction.
+pub(crate) fn to_send_only<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> TransportSend<Proto>
+where
+    Proto: Protocol,
+    R: Role,
+    CP: CryptoKeyProvider<Proto::Curve>,
+{
+    let session_id = inner.symmetric.handshake_hash().to_vec().into();
+    let local_e = inner.e_pub;
+    let remote_s = inner.rs;
+    let (c1, c2) = inner.symmetric.split();
+    let send = if R::IS_INITIATOR { c1 } else { c2 };
+    TransportSend::one_way(send, session_id, local_e, remote_s)
+}
+
+/// Split a completed **one-way** handshake into the recipient's
+/// receive-only transport: role `R`'s receiving cipher, and no send
+/// direction — a one-way recipient must never send (Noise §7.4).
+pub(crate) fn to_recv_only<Proto, R, CP>(
+    inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
+) -> TransportRecv<Proto>
+where
+    Proto: Protocol,
+    R: Role,
+    CP: CryptoKeyProvider<Proto::Curve>,
+{
+    let session_id = inner.symmetric.handshake_hash().to_vec().into();
+    let remote_e = inner.re;
+    let remote_s = inner.rs;
+    let (c1, c2) = inner.symmetric.split();
+    let recv = if R::IS_INITIATOR { c2 } else { c1 };
+    TransportRecv::one_way(recv, session_id, remote_e, remote_s)
 }
 
 // ═══════════════════════════════════════════════════════════════

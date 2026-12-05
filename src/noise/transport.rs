@@ -1,8 +1,11 @@
 //! Post-handshake transport — a pair of directional [`CipherState`]s.
 
+use std::fmt;
+
 use super::Protocol;
 use super::cipher::Cipher;
-use super::cipher_state::CipherState;
+use super::cipher_state::{CipherState, MAX_MESSAGE_LEN};
+use super::claimed::{Claimed, HandshakeId};
 use super::error::HandshakeError;
 use super::session_id::SessionId;
 use crate::curve::Curve;
@@ -68,10 +71,14 @@ use crate::curve::Curve;
 /// implicit and never transmitted, so any "resync" value would be
 /// attacker-supplied.
 ///
-/// Ephemeral keys are `Option` because one-way patterns (N, K, Kpsk0)
-/// produce only one ephemeral: the sender has `local_ephemeral` but no
-/// `remote_ephemeral`, and vice versa for the receiver. Interactive
-/// patterns (IK, XK) always produce both.
+/// Ephemeral keys are `Option` because not every handshake gives a side
+/// both: in a PQNoise (KEM) handshake only the initiator sends an ephemeral
+/// (the responder encapsulates to it with `ekem` instead of sending its
+/// own), so the initiator has `local_ephemeral` but no `remote_ephemeral`,
+/// and the responder the reverse. Classical interactive patterns (IK, XK, …)
+/// always produce both. One-way patterns (N, K, Kpsk0, X, pqN) complete
+/// into a [`TransportSend`] for the sender and a [`TransportRecv`] for the
+/// recipient, never into a `Transport`.
 pub struct Transport<Proto: Protocol> {
     send: CipherState<Proto::Cipher>,
     recv: CipherState<Proto::Cipher>,
@@ -83,6 +90,9 @@ pub struct Transport<Proto: Protocol> {
     /// The remote party's static public key, if the handshake
     /// established one (via a pre-message or an `s` token).
     remote_static: Option<<Proto::Curve as Curve>::PublicKey>,
+    /// The handshake this transport completed, for [`vouch`](Self::vouch);
+    /// [`HandshakeId::NONE`] where nothing can be vouched for.
+    handshake: HandshakeId,
 }
 
 impl<Proto: Protocol> Transport<Proto> {
@@ -93,6 +103,7 @@ impl<Proto: Protocol> Transport<Proto> {
         local_ephemeral: Option<<Proto::Curve as Curve>::PublicKey>,
         remote_ephemeral: Option<<Proto::Curve as Curve>::PublicKey>,
         remote_static: Option<<Proto::Curve as Curve>::PublicKey>,
+        handshake: HandshakeId,
     ) -> Self {
         Self {
             send,
@@ -101,6 +112,35 @@ impl<Proto: Protocol> Transport<Proto> {
             local_ephemeral,
             remote_ephemeral,
             remote_static,
+            handshake,
+        }
+    }
+
+    /// Release a [`Claimed`] value that this transport's own handshake
+    /// produced, now that the peer is authenticated.
+    ///
+    /// In a PQNoise (KEM) handshake, the peer's static key and the handshake
+    /// payloads read while that key was known but not yet confirmed are
+    /// returned as [`Claimed`]. A `Transport` exists only once the peer's
+    /// static key is confirmed — directly, when this role's last handshake
+    /// message confirmed it, or through
+    /// [`PendingTransport::confirm`] — so the claims of **its** handshake
+    /// are now facts, and `vouch` hands them over. Why that is sound is
+    /// argued in `docs/pqnoise.md` (§ "Why `vouch` is sound (derived)").
+    ///
+    /// # Errors
+    ///
+    /// [`HandshakeError::UnrelatedClaim`] if `claimed` came from a different
+    /// handshake, or this transport cannot vouch for anything: a classical
+    /// (DH) handshake's transport (no `Claimed` value comes from one), or
+    /// one taken with [`PendingTransport::into_unverified`]. The value is
+    /// dropped.
+    pub fn vouch<T>(&self, claimed: Claimed<T>) -> Result<T, HandshakeError> {
+        let (value, handshake) = claimed.into_parts();
+        if self.handshake != HandshakeId::NONE && handshake == self.handshake {
+            Ok(value)
+        } else {
+            Err(HandshakeError::UnrelatedClaim)
         }
     }
 
@@ -169,23 +209,43 @@ impl<Proto: Protocol> Transport<Proto> {
 
     /// Our ephemeral public key for this session, if we generated one.
     ///
-    /// Always `Some` for interactive patterns (IK, XK). `None` for the
-    /// receiver side of one-way patterns (N, K, Kpsk0).
+    /// Always `Some` for classical interactive patterns (IK, XK, …). In a
+    /// PQNoise handshake, `Some` for the initiator and `None` for the
+    /// responder, which sends no ephemeral.
     pub fn local_ephemeral(&self) -> Option<&<Proto::Curve as Curve>::PublicKey> {
         self.local_ephemeral.as_ref()
     }
 
     /// The remote party's ephemeral public key, if they sent one.
     ///
-    /// Always `Some` for interactive patterns (IK, XK). `None` for the
-    /// sender side of one-way patterns (N, K, Kpsk0).
+    /// Always `Some` for classical interactive patterns (IK, XK, …). In a
+    /// PQNoise handshake, `Some` for the responder and `None` for the
+    /// initiator, whose peer sends no ephemeral.
     pub fn remote_ephemeral(&self) -> Option<&<Proto::Curve as Curve>::PublicKey> {
         self.remote_ephemeral.as_ref()
     }
 
-    /// The remote party's static public key — the peer's verified-by-DH
-    /// identity — if the handshake established one (via a pre-message or
-    /// an `s` token).
+    /// The remote party's static public key, if the handshake established
+    /// one (via a pre-message or an `s` token).
+    ///
+    /// What stands behind it depends on where this transport came from:
+    ///
+    /// - a DH handshake: the key the handshake received or was configured
+    ///   with. Whether completing proved that the peer holds its private
+    ///   half depends on the pattern and the side (Noise §7.7): the
+    ///   initiator of NK, NX, KK, KX, XK, XX, IK, IKpsk1 and IX, and the
+    ///   responder of XN, XK and XX, complete with it proven; a KN, IN, KX
+    ///   or IX responder completes with it unproven, and a KK, IK or IKpsk1
+    ///   responder with only message 1's `ss` behind it (vulnerable to
+    ///   key-compromise impersonation), until the initiator's first
+    ///   transport message arrives — see `SECURITY.md`, "Mutual
+    ///   authentication is conditional";
+    /// - a KEM handshake that completed into a `Transport`, or
+    ///   [`PendingTransport::confirm`]: a key whose private half the peer
+    ///   has proven it holds, by decapsulating;
+    /// - [`PendingTransport::into_unverified`]: the key the peer
+    ///   **claimed**, never proven — after a forged handshake it can be
+    ///   anyone's key.
     ///
     /// `None` only for patterns whose peer is anonymous (e.g. `NN`, or
     /// the responder's view of `N`/`NK`).
@@ -236,7 +296,9 @@ impl<Proto: Protocol> Transport<Proto> {
     }
 }
 
-/// The send half of a split [`Transport`].
+/// A send-only transport: the send half of a split [`Transport`], or the
+/// whole transport of a one-way pattern's **sender** (N, K, Kpsk0, X, pqN),
+/// which has no receive direction.
 ///
 /// Owns the outbound [`CipherState`] and both ephemeral public keys.
 pub struct TransportSend<Proto: Protocol> {
@@ -248,6 +310,23 @@ pub struct TransportSend<Proto: Protocol> {
 }
 
 impl<Proto: Protocol> TransportSend<Proto> {
+    /// The send-only transport of a one-way pattern's sender: the
+    /// sending direction's cipher, and no receive direction at all.
+    pub(crate) fn one_way(
+        cipher: CipherState<Proto::Cipher>,
+        session_id: SessionId,
+        local_ephemeral: Option<<Proto::Curve as Curve>::PublicKey>,
+        remote_static: Option<<Proto::Curve as Curve>::PublicKey>,
+    ) -> Self {
+        Self {
+            cipher,
+            session_id,
+            local_ephemeral,
+            remote_ephemeral: None,
+            remote_static,
+        }
+    }
+
     /// The number of bytes added to each plaintext by encryption.
     pub const OVERHEAD: usize = <Proto::Cipher as Cipher>::TAG_SIZE;
 
@@ -285,12 +364,21 @@ impl<Proto: Protocol> TransportSend<Proto> {
 
     /// The remote party's static public key, if the handshake
     /// established one.
+    ///
+    /// For a half split from a [`Transport`] it carries exactly what
+    /// [`Transport::remote_static`] carried: in particular, after
+    /// [`PendingTransport::into_unverified`] it is the key the peer
+    /// **claimed**, never proven. For the sender of a one-way pattern (N,
+    /// K, Kpsk0, X, pqN) this is the key it encrypted to: configured, never
+    /// confirmed — a one-way pattern cannot prove the recipient holds it.
     pub fn remote_static(&self) -> Option<&<Proto::Curve as Curve>::PublicKey> {
         self.remote_static.as_ref()
     }
 }
 
-/// The receive half of a split [`Transport`].
+/// A receive-only transport: the receive half of a split [`Transport`], or
+/// the whole transport of a one-way pattern's **recipient** (N, K, Kpsk0, X,
+/// pqN), which must never send (Noise §7.4) and so holds no send cipher.
 ///
 /// Owns the inbound [`CipherState`] and both ephemeral public keys.
 pub struct TransportRecv<Proto: Protocol> {
@@ -302,6 +390,24 @@ pub struct TransportRecv<Proto: Protocol> {
 }
 
 impl<Proto: Protocol> TransportRecv<Proto> {
+    /// The receive-only transport of a one-way pattern's recipient: the
+    /// receiving direction's cipher, and no sending direction at all — a
+    /// one-way recipient must never send (Noise §7.4).
+    pub(crate) fn one_way(
+        cipher: CipherState<Proto::Cipher>,
+        session_id: SessionId,
+        remote_ephemeral: Option<<Proto::Curve as Curve>::PublicKey>,
+        remote_static: Option<<Proto::Curve as Curve>::PublicKey>,
+    ) -> Self {
+        Self {
+            cipher,
+            session_id,
+            local_ephemeral: None,
+            remote_ephemeral,
+            remote_static,
+        }
+    }
+
     /// The number of bytes added to each plaintext by encryption.
     pub const OVERHEAD: usize = <Proto::Cipher as Cipher>::TAG_SIZE;
 
@@ -346,7 +452,233 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 
     /// The remote party's static public key, if the handshake
     /// established one.
+    ///
+    /// For a half split from a [`Transport`] it carries exactly what
+    /// [`Transport::remote_static`] carried: in particular, after
+    /// [`PendingTransport::into_unverified`] it is the key the peer
+    /// **claimed**, never proven. For the recipient of a one-way pattern
+    /// with a sender static (K, Kpsk0, X) it is the sender's key as `ss`
+    /// verified it: the message could only come from that key's holder or
+    /// from someone holding the recipient's own static private key (and,
+    /// for Kpsk0, the PSK), and nothing stops it being replayed (Noise
+    /// §7.7, payload security property 1).
     pub fn remote_static(&self) -> Option<&<Proto::Curve as Curve>::PublicKey> {
         self.remote_static.as_ref()
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Deferred authentication: the pending transport
+// ═══════════════════════════════════════════════════════════════
+
+/// A completed PQNoise handshake whose peer has **not yet proven** its
+/// static key.
+///
+/// In a KEM handshake a static key is proven only when its owner sends
+/// something under a key that depends on a secret encapsulated to it. In 11
+/// of the 13 interactive PQNoise patterns hiss ships (10 of the paper's 12,
+/// and pqIKpsk1) one side's last handshake step is the `skem` to its peer's
+/// static key, so that side completes before the proof can arrive: the
+/// proof is the peer's **first transport record**.
+/// `noise!` returns this type to that side (the responder of pqKN, pqKK,
+/// pqXN, pqXK, pqXX, pqIN, pqIK and pqIKpsk1; the initiator of pqNX, pqKX
+/// and pqIX — see `docs/pqnoise.md`).
+///
+/// It can [`send`](Self::send): what it sends is readable only by the
+/// holder of the claimed key's private half, but has only **weak forward
+/// secrecy** until confirmation — an active attacker who forged the peer's
+/// side of the handshake and later steals the claimed static key can read
+/// it. It exposes the peer only as [`claimed_static`](Self::claimed_static),
+/// and nothing else of a `Transport`: no receive (the first record goes to
+/// [`confirm`](Self::confirm)), no `split`, no datagram conversion, no
+/// rekey, no session id.
+///
+/// [`confirm`](Self::confirm) decrypts the peer's first transport record —
+/// a record that only the true holder of the claimed key could have
+/// produced — and turns this into a full [`Transport`], whose
+/// [`remote_static`](Transport::remote_static) is then proven and whose
+/// [`vouch`](Transport::vouch) releases the handshake's [`Claimed`]
+/// payloads. [`into_unverified`](Self::into_unverified) is the visibly
+/// unchecked way out.
+///
+/// If the application protocol has this side speak first, the peer must
+/// still send one record before this side can trust it (an empty one is
+/// enough).
+#[must_use = "a pending transport authenticates its peer only through `confirm()`"]
+pub struct PendingTransport<Proto: Protocol> {
+    transport: Transport<Proto>,
+}
+
+impl<Proto: Protocol> PendingTransport<Proto> {
+    /// Wrap a completed transport whose peer static is still a claim.
+    /// `transport.remote_static` must be `Some`.
+    pub(crate) fn new(transport: Transport<Proto>) -> Self {
+        Self { transport }
+    }
+
+    /// The number of bytes added to each plaintext by encryption.
+    pub const OVERHEAD: usize = <Proto::Cipher as Cipher>::TAG_SIZE;
+
+    /// Encrypt a transport record to the peer, writing ciphertext + tag into
+    /// `output` (at least `plaintext.len() + OVERHEAD` bytes). Returns the
+    /// number of bytes written.
+    ///
+    /// Readable only by the holder of the [claimed](Self::claimed_static)
+    /// static key. **Weak forward secrecy until [`confirm`](Self::confirm)
+    /// succeeds**: if the peer's side of the handshake was forged, an
+    /// attacker who later obtains the claimed static private key can read
+    /// what is sent now.
+    pub fn send(&mut self, plaintext: &[u8], output: &mut [u8]) -> Result<usize, HandshakeError> {
+        self.transport.send(plaintext, output)
+    }
+
+    /// The peer's static public key — **claimed**, not proven, until
+    /// [`confirm`](Self::confirm) succeeds.
+    pub fn claimed_static(&self) -> Claimed<&<Proto::Curve as Curve>::PublicKey> {
+        let key = self
+            .transport
+            .remote_static
+            .as_ref()
+            .expect("a pending transport always has a claimed peer static");
+        Claimed::new(key, self.transport.handshake)
+    }
+
+    /// Decrypt the peer's **first** transport record into `output`, proving
+    /// the peer's static key, and complete into a confirmed [`Transport`].
+    ///
+    /// On success returns the plaintext length and the `Transport`; its
+    /// [`remote_static`](Transport::remote_static) is the key that was
+    /// claimed, now proven, and its [`vouch`](Transport::vouch) releases this
+    /// handshake's [`Claimed`] values.
+    ///
+    /// # Errors
+    ///
+    /// * [`ConfirmError::Retry`] — `output` is shorter than the record's
+    ///   plaintext (`record.len() - OVERHEAD`). Checked before any
+    ///   decryption: the record may be valid, so the pending transport is
+    ///   handed back untouched to retry with a large enough buffer.
+    /// * [`ConfirmError::Failed`] — anything that touches the record's
+    ///   authenticity: a record shorter than a tag, longer than the Noise
+    ///   maximum, or that fails to decrypt
+    ///   ([`DecryptionFailed`](HandshakeError::DecryptionFailed)). The peer
+    ///   is unproven and the pending transport is gone: tear the session
+    ///   down.
+    pub fn confirm(
+        mut self,
+        record: &[u8],
+        output: &mut [u8],
+    ) -> Result<(usize, Transport<Proto>), ConfirmError<Proto>> {
+        let tag = <Proto::Cipher as Cipher>::TAG_SIZE;
+        if record.len() > MAX_MESSAGE_LEN {
+            return Err(ConfirmError::Failed(HandshakeError::MessageTooLong {
+                len: record.len(),
+            }));
+        }
+        if record.len() < tag {
+            return Err(ConfirmError::Failed(HandshakeError::DecryptionFailed));
+        }
+        let needed = record.len() - tag;
+        if output.len() < needed {
+            return Err(ConfirmError::Retry {
+                error: HandshakeError::OutputBufferTooSmall {
+                    needed,
+                    actual: output.len(),
+                },
+                pending: self,
+            });
+        }
+        match self.transport.receive(record, output) {
+            Ok(n) => Ok((n, self.transport)),
+            Err(error) => Err(ConfirmError::Failed(error)),
+        }
+    }
+
+    /// Give up on confirmation and take the transport **unverified**: its
+    /// [`remote_static`](Transport::remote_static) returns the claimed key
+    /// as if it were proven, which it is not.
+    ///
+    /// The visibly unchecked path, for an application that authenticates the
+    /// peer by other means. The returned transport cannot
+    /// [`vouch`](Transport::vouch) for anything: release this handshake's
+    /// [`Claimed`] values with [`Claimed::into_unverified`] instead.
+    pub fn into_unverified(self) -> Transport<Proto> {
+        let mut transport = self.transport;
+        transport.handshake = HandshakeId::NONE;
+        transport
+    }
+}
+
+impl<Proto: Protocol> fmt::Debug for PendingTransport<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingTransport")
+            .field("peer", &"claimed, not yet confirmed")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why [`PendingTransport::confirm`] did not complete.
+#[non_exhaustive]
+pub enum ConfirmError<Proto: Protocol> {
+    /// A local, pre-decryption error — the output buffer is too small. The
+    /// record was not touched: retry with `pending` and a large enough
+    /// buffer.
+    #[non_exhaustive]
+    Retry {
+        /// The pending transport, unchanged.
+        pending: PendingTransport<Proto>,
+        /// What was wrong ([`HandshakeError::OutputBufferTooSmall`]).
+        error: HandshakeError,
+    },
+    /// The record did not confirm the peer. The pending transport is gone;
+    /// tear the session down.
+    Failed(HandshakeError),
+}
+
+impl<Proto: Protocol> ConfirmError<Proto> {
+    /// The underlying error, whichever kind this is.
+    pub fn error(&self) -> &HandshakeError {
+        match self {
+            Self::Retry { error, .. } | Self::Failed(error) => error,
+        }
+    }
+}
+
+impl<Proto: Protocol> fmt::Debug for ConfirmError<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Retry { pending, error } => f
+                .debug_struct("Retry")
+                .field("pending", pending)
+                .field("error", error)
+                .finish(),
+            Self::Failed(error) => f.debug_tuple("Failed").field(error).finish(),
+        }
+    }
+}
+
+impl<Proto: Protocol> fmt::Display for ConfirmError<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Retry { error, .. } => {
+                write!(f, "confirmation not attempted, retry: {error}")
+            }
+            Self::Failed(error) => write!(f, "peer not confirmed: {error}"),
+        }
+    }
+}
+
+impl<Proto: Protocol> std::error::Error for ConfirmError<Proto> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.error())
+    }
+}
+
+impl<Proto: Protocol> From<ConfirmError<Proto>> for HandshakeError {
+    /// The underlying error; a [`Retry`](ConfirmError::Retry)'s pending
+    /// transport is dropped.
+    fn from(e: ConfirmError<Proto>) -> Self {
+        match e {
+            ConfirmError::Retry { error, .. } | ConfirmError::Failed(error) => error,
+        }
     }
 }

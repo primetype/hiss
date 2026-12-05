@@ -1,0 +1,5 @@
+error: pattern mixes DH token `ee` with KEM token `ekem`: a pattern is either a Diffie–Hellman pattern (`ee`, `es`, `se`, `ss`) or a PQNoise pattern (`ekem`, `skem`), never both
+ --> tests/ui_pq/mixed_families.rs:5:18
+  |
+5 |         <- ekem, ee
+  |                  ^^

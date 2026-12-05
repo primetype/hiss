@@ -1,6 +1,6 @@
 [workspace]
 members = ["hiss-macros"]
-# The one-page site and the snow interop suite are each their own
+# The one-page site and the snow/clatter interop suite are each their own
 # independent crate/workspace.
 exclude = ["site", "hiss-interop"]
 
@@ -23,9 +23,9 @@ homepage = "https://primetype.co.uk/hiss/"
 documentation = "https://docs.rs/hiss"
 keywords = ["noise", "handshake", "secure-enclave", "x25519", "keychain"]
 categories = ["cryptography", "network-programming"]
-# `site/` (the one-page site) and `hiss-interop/` (the `snow` comparison
-# suite) are separate, non-published crates that depend on this one by path
-# (`site` only as a dev-dependency of its fixture-pinning test);
+# `site/` (the one-page site) and `hiss-interop/` (the `snow` and `clatter`
+# comparison suite) are separate, non-published crates that depend on this
+# one by path (`site` only as a dev-dependency of its fixture-pinning test);
 # `hiss-macros` is published separately. Keep all three out of the packaged
 # crate. The second row is repo infrastructure that means nothing outside
 # the repository; tests/ (vectors included) ships on purpose, so the KAT and

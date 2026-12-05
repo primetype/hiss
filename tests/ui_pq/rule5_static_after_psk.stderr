@@ -1,0 +1,5 @@
+error: msg 2 (`<-`): the responder encrypts its static key `s` under keys carrying none of its own fresh material (no `ekem`/`skem` it encapsulated, no `ekem` to its own `e`, no `e` of its own mixed by the psk): the initiator alone determines that key, so a replayed message would reuse key and nonce. Mix fresh material of its own before `s`: an `ekem` or `skem` it encapsulates, an `ekem` to its own `e`, or, in a pattern with a `psk`, its own `e`.
+ --> tests/ui_pq/rule5_static_after_psk.rs:7:12
+  |
+7 |         <- s, e
+  |            ^

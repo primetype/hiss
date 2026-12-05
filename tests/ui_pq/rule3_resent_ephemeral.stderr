@@ -1,0 +1,5 @@
+error: the initiator sends its ephemeral key `e` again at msg 3, after msg 1: a party sends each of its keys at most once per handshake, pre-messages included (Noise §7.3 rule 2)
+ --> tests/ui_pq/rule3_resent_ephemeral.rs:7:12
+  |
+7 |         -> e
+  |            ^

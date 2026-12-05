@@ -452,8 +452,8 @@ fn transport_round_trip(c: &mut Criterion) {
     let mut g = c.benchmark_group("transport_1KiB");
     g.bench_function(BenchmarkId::new("hiss", "ChaChaPoly"), |b| {
         b.iter(|| {
-            let n = hc_send.send(&PLAINTEXT, &mut ct).unwrap();
-            let m = hc_recv.receive(&ct[..n], &mut pt).unwrap();
+            let n = hc_send.encrypt(&PLAINTEXT, &mut ct).unwrap();
+            let m = hc_recv.decrypt(&ct[..n], &mut pt).unwrap();
             black_box(m)
         });
     });
@@ -466,8 +466,8 @@ fn transport_round_trip(c: &mut Criterion) {
     });
     g.bench_function(BenchmarkId::new("hiss", "AESGCM"), |b| {
         b.iter(|| {
-            let n = ha_send.send(&PLAINTEXT, &mut ct).unwrap();
-            let m = ha_recv.receive(&ct[..n], &mut pt).unwrap();
+            let n = ha_send.encrypt(&PLAINTEXT, &mut ct).unwrap();
+            let m = ha_recv.decrypt(&ct[..n], &mut pt).unwrap();
             black_box(m)
         });
     });
@@ -493,13 +493,13 @@ fn transport_encrypt(c: &mut Criterion) {
 
     let mut g = c.benchmark_group("transport_1KiB_encrypt");
     g.bench_function(BenchmarkId::new("hiss", "ChaChaPoly"), |b| {
-        b.iter(|| black_box(hc_send.send(&PLAINTEXT, &mut ct).unwrap()));
+        b.iter(|| black_box(hc_send.encrypt(&PLAINTEXT, &mut ct).unwrap()));
     });
     g.bench_function(BenchmarkId::new("snow", "ChaChaPoly"), |b| {
         b.iter(|| black_box(sc_send.write_message(&PLAINTEXT, &mut ct).unwrap()));
     });
     g.bench_function(BenchmarkId::new("hiss", "AESGCM"), |b| {
-        b.iter(|| black_box(ha_send.send(&PLAINTEXT, &mut ct).unwrap()));
+        b.iter(|| black_box(ha_send.encrypt(&PLAINTEXT, &mut ct).unwrap()));
     });
     g.bench_function(BenchmarkId::new("snow", "AESGCM"), |b| {
         b.iter(|| black_box(sa_send.write_message(&PLAINTEXT, &mut ct).unwrap()));
@@ -527,13 +527,13 @@ fn transport_decrypt(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut ct = vec![0u8; CT_LEN];
-                let n = hc_send.send(&PLAINTEXT, &mut ct).unwrap();
+                let n = hc_send.encrypt(&PLAINTEXT, &mut ct).unwrap();
                 ct.truncate(n);
                 ct
             },
             |ct| {
                 let mut pt = [0u8; 1024];
-                black_box(hc_recv.receive(&ct, &mut pt).unwrap())
+                black_box(hc_recv.decrypt(&ct, &mut pt).unwrap())
             },
             BatchSize::SmallInput,
         );
@@ -557,13 +557,13 @@ fn transport_decrypt(c: &mut Criterion) {
         b.iter_batched(
             || {
                 let mut ct = vec![0u8; CT_LEN];
-                let n = ha_send.send(&PLAINTEXT, &mut ct).unwrap();
+                let n = ha_send.encrypt(&PLAINTEXT, &mut ct).unwrap();
                 ct.truncate(n);
                 ct
             },
             |ct| {
                 let mut pt = [0u8; 1024];
-                black_box(ha_recv.receive(&ct, &mut pt).unwrap())
+                black_box(ha_recv.decrypt(&ct, &mut pt).unwrap())
             },
             BatchSize::SmallInput,
         );

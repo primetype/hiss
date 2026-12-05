@@ -1,0 +1,5 @@
+error: a KEM pattern's wire name must start with `pq` (PQNoise names are `Noise_pq<PATTERN>_…`), found `NN`; give it explicitly, e.g. `NN as "pqNN"`
+ --> tests/ui_pq/kem_missing_pq_prefix.rs:3:9
+  |
+3 |     pub NN {
+  |         ^^

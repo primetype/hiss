@@ -1,0 +1,35 @@
+error[E0599]: no method named `remote_static` found for struct `PendingTransport<Proto>` in the current scope
+ --> tests/ui_pq/pending_transport_surface.rs:9:21
+  |
+9 |     let _ = pending.remote_static();
+  |                     ^^^^^^^^^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`
+
+error[E0599]: no method named `receive` found for struct `PendingTransport<Proto>` in the current scope
+  --> tests/ui_pq/pending_transport_surface.rs:10:21
+   |
+10 |     let _ = pending.receive(&[], &mut []);
+   |                     ^^^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`
+
+error[E0599]: no method named `rekey` found for struct `PendingTransport<Proto>` in the current scope
+  --> tests/ui_pq/pending_transport_surface.rs:11:21
+   |
+11 |     let _ = pending.rekey();
+   |                     ^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`
+
+error[E0599]: no method named `session_id` found for struct `PendingTransport<Proto>` in the current scope
+  --> tests/ui_pq/pending_transport_surface.rs:12:21
+   |
+12 |     let _ = pending.session_id();
+   |                     ^^^^^^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`
+
+error[E0599]: no method named `into_datagram` found for struct `PendingTransport<Proto>` in the current scope
+  --> tests/ui_pq/pending_transport_surface.rs:13:21
+   |
+13 |     let _ = pending.into_datagram();
+   |                     ^^^^^^^^^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`
+
+error[E0599]: no method named `split` found for struct `PendingTransport<Proto>` in the current scope
+  --> tests/ui_pq/pending_transport_surface.rs:17:21
+   |
+17 |     let _ = pending.split();
+   |                     ^^^^^ method not found in `PendingTransport<Noise<PqIK, MlKem768, ChaChaPoly, Sha256>>`

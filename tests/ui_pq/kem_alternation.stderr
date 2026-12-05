@@ -1,0 +1,5 @@
+error: msg 2 (`->`): PQNoise handshake messages alternate, starting with the initiator (`->`, `<-`, `->`, …); this message must be `<-`
+ --> tests/ui_pq/kem_alternation.rs:7:12
+  |
+7 |         -> e
+  |            ^

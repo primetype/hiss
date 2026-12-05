@@ -1,0 +1,23 @@
+error[E0599]: no method named `encrypt` found for struct `TransportRecv<Proto>` in the current scope
+ --> tests/ui_pq/one_way_recipient_cannot_send.rs:8:16
+  |
+8 |     let _ = rx.encrypt(b"reply", &mut [0u8; 32]);
+  |                ^^^^^^^
+  |
+help: there is a method `decrypt` with a similar name
+  |
+8 -     let _ = rx.encrypt(b"reply", &mut [0u8; 32]);
+8 +     let _ = rx.decrypt(b"reply", &mut [0u8; 32]);
+  |
+
+error[E0599]: no method named `decrypt` found for struct `TransportSend<Proto>` in the current scope
+  --> tests/ui_pq/one_way_recipient_cannot_send.rs:12:16
+   |
+12 |     let _ = tx.decrypt(&[0u8; 16], &mut []);
+   |                ^^^^^^^
+   |
+help: there is a method `encrypt` with a similar name
+   |
+12 -     let _ = tx.decrypt(&[0u8; 16], &mut []);
+12 +     let _ = tx.encrypt(&[0u8; 16], &mut []);
+   |

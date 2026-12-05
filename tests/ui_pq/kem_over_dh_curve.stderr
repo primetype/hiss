@@ -1,0 +1,13 @@
+error: `X25519` is a DH curve, not a key-encapsulation mechanism: a PQNoise pattern (`ekem`/`skem`) needs a KEM (MlKem768, MlKem1024)
+ --> tests/ui_pq/kem_over_dh_curve.rs:5:24
+  |
+5 |     pub PqNN as "pqNN"<X25519, ChaChaPoly, Sha256> {
+  |                        ^^^^^^
+
+warning: unused imports: `ChaChaPoly`, `Sha256`, and `X25519`
+ --> tests/ui_pq/kem_over_dh_curve.rs:2:19
+  |
+2 | use hiss::noise::{ChaChaPoly, Sha256, X25519};
+  |                   ^^^^^^^^^^  ^^^^^^  ^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

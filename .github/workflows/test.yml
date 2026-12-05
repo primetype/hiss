@@ -53,3 +53,10 @@ jobs:
           key: ${{ matrix.features.flags }}
       - name: "cargo test (${{ matrix.features.label }})"
         run: cargo test ${{ matrix.features.flags }}
+      # The macro crate's unit tests pin what the generated docs say a read
+      # proves and how a payload is keyed (Noise §7.7); `cargo test` at the
+      # root does not run a workspace member's tests. Feature flags are the
+      # root crate's, so one leg per OS is enough.
+      - name: "cargo test -p hiss-macros"
+        if: ${{ matrix.features.flags == '' }}
+        run: cargo test -p hiss-macros

@@ -12,6 +12,7 @@
 
 use super::Protocol;
 use super::cipher::Cipher;
+use super::claimed::HandshakeId;
 use super::hash::Hash;
 use super::pattern::Pattern;
 use super::symmetric_state::SymmetricState;
@@ -57,8 +58,33 @@ where
     /// behaviour — it additionally calls `mix_key` on the ephemeral
     /// public key).
     pub(crate) has_psk: bool,
-    /// The crypto provider (key generation, DH, signing).
+    /// The crypto provider (key generation, DH or KEM, signing).
     pub(crate) provider: CP,
+    /// KEM (PQNoise) handshakes only: whether this party has mixed fresh
+    /// material of its own into the chaining key — a secret it encapsulated
+    /// (`ekem`/`skem` sent), a secret it decapsulated with its own ephemeral
+    /// (`ekem` received), or its own ephemeral public key in a PSK pattern.
+    /// The KEM support functions refuse to encrypt while the cipher is keyed
+    /// and this is `false` (see `docs/pqnoise.md`). Never read on the DH
+    /// paths.
+    pub(crate) own_fresh: bool,
+    /// KEM handshakes only: whether this party has sent an `skem` to the
+    /// peer's static key — the key in `rs` now: assigning `rs` clears this
+    /// and `peer_confirmed`. Never read on the DH paths.
+    pub(crate) skem_sent: bool,
+    /// KEM handshakes only: whether the peer's static key is confirmed — the
+    /// peer has sent a message, whose tag verified, after this party's
+    /// `skem` to it (the run-time mirror of `noise!`'s confirmation fold).
+    /// [`support::into_transport_kem`](super::support::into_transport_kem)
+    /// refuses to mint a [`Transport`](super::Transport) — which can
+    /// [`vouch`](super::Transport::vouch) — for a role with an unconfirmed
+    /// peer static. Never read on the DH paths.
+    pub(crate) peer_confirmed: bool,
+    /// The handshake's identity for [`Claimed`](super::Claimed) values and
+    /// [`Transport::vouch`](super::Transport::vouch): fresh for a KEM
+    /// handshake, [`HandshakeId::NONE`] for a DH one (which produces no
+    /// claimed values).
+    pub(crate) handshake: HandshakeId,
 }
 
 impl<Cu, Ci, H, CP> HandshakeInner<Cu, Ci, H, CP>
@@ -101,6 +127,10 @@ where
             rs: None,
             has_psk: <Proto::Pattern as DerivedHasPsk>::HAS_PSK,
             provider,
+            own_fresh: false,
+            skem_sent: false,
+            peer_confirmed: false,
+            handshake: HandshakeId::NONE,
         }
     }
 }

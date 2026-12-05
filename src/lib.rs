@@ -252,13 +252,38 @@
 //! [`KK`](noise::pattern::KK), [`KX`](noise::pattern::KX), and
 //! [`IN`](noise::pattern::IN). One caveat is worth carrying up here:
 //! [`IN`](noise::pattern::IN) transmits the **initiator's static key in the
-//! clear**, in msg1 before any DH — the only pattern that ships here where a
-//! passive observer learns the initiator's identity outright. In Noise's own
+//! clear**, in msg1 before any DH, so a passive observer learns the
+//! initiator's identity outright; [`IX`](noise::pattern::IX) does the same,
+//! and so do the PQNoise pqIN and pqIX. In Noise's own
 //! naming [`X25519`](noise::X25519) and [`X448`](noise::X448)
 //! are `25519` and `448`; Ed25519 is reserved for identity and signing
 //! rather than the handshake — it does not implement
 //! [`DhCurve`](curve::DhCurve) at all, so naming it as a suite's curve is
 //! a compile error rather than a protocol name no registry knows.
+//!
+//! The four one-way patterns (N, K, Kpsk0, X) complete into one-way
+//! transports: the sender gets a send-only
+//! [`TransportSend`](noise::TransportSend), the recipient a receive-only
+//! [`TransportRecv`](noise::TransportRecv) — a one-way recipient must never
+//! send (Noise §7.4). For patterns you write yourself, `noise!` also
+//! enforces Noise §7.1's message order (the initiator first, then
+//! alternating), §7.3 rule 4 and, with a `psk`, §9.3 (see [`noise!`]).
+//!
+//! Fourteen **PQNoise** patterns, whose key agreement is ML-KEM
+//! ([`MlKem768`](noise::MlKem768), [`MlKem1024`](noise::MlKem1024)) instead
+//! of Diffie–Hellman, are markers in [`noise::pattern::pq`]: the thirteen
+//! the PQNoise paper defines (pqN, pqNN, pqNK, pqNX, pqKN, pqKK, pqKX,
+//! pqXN, pqXK, pqXX, pqIN, pqIK, pqIX) and `pqIKpsk1`, an extension the paper
+//! does not define.
+//! There is no PQNoise K, X or Kpsk0. Authentication in PQNoise is
+//! deferred: in most patterns one side finishes before its peer has proven
+//! its static key, and gets a [`PendingTransport`](noise::PendingTransport)
+//! to [`confirm`](noise::PendingTransport::confirm) instead of a
+//! `Transport`; payloads from a peer not yet proven come as
+//! [`Claimed`](noise::Claimed). There is no standard for PQNoise and no
+//! standard test vectors; the wire format hiss implements, its own validity
+//! rules and what is unproven are in `docs/pqnoise.md`, shipped with the
+//! crate.
 //!
 //! # Providers
 //!
@@ -287,16 +312,20 @@
 //!   [`CryptoKeyProviderAsync`](provider::CryptoKeyProviderAsync).
 //! * [`DhProvider<C: DhCurve>`](provider::DhProvider) (and
 //!   [`DhProviderAsync`](provider::DhProviderAsync)) add the ECDH the
-//!   handshake actually consumes.
+//!   classical handshake actually consumes.
+//! * [`KemProvider<C: KemCurve>`](provider::KemProvider) (`encapsulate`,
+//!   `decapsulate`) is what a PQNoise handshake's `ekem`/`skem` tokens
+//!   call instead; there is no async mirror yet.
 //! * [`SigningProvider`](provider::SigningProvider) (and
 //!   [`SigningProviderAsync`](provider::SigningProviderAsync)) cover
 //!   identity signing, which lives *around* the channel rather than
 //!   inside the Noise handshake.
 //!
-//! Noise key-agrees **only via raw Diffie–Hellman**, so a backend can
-//! carry the channel only if it will hand back the shared secret. One
-//! that can sign but never expose a DH result fits the identity layer
-//! instead.
+//! A classical handshake key-agrees **only via raw Diffie–Hellman**, so a
+//! backend can carry the channel only if it will hand back the shared
+//! secret. One that can sign but never expose a DH result fits the
+//! identity layer instead. A PQNoise handshake has the same requirement of
+//! its KEM: `decapsulate` must hand back the shared secret.
 //!
 //! # Security posture
 //!
@@ -339,8 +368,8 @@
 //!   NIST P-256 (secp256r1), P-384, P-521, X25519 and X448, signing on
 //!   P-256 (ECDSA) and Ed25519, plus the [`Curve`](curve::Curve) trait
 //!   tying them to the type-level protocol. It also holds ML-KEM-768 and
-//!   ML-KEM-1024 ([`curve::mlkem`]), a key-encapsulation layer that no
-//!   handshake uses yet.
+//!   ML-KEM-1024 ([`curve::mlkem`]), the key-encapsulation mechanisms of
+//!   PQNoise suites ([`noise::pattern::pq`]).
 //!
 //! * **[`provider`]** — the backends that *perform* a curve's
 //!   operations: [`EphemeralOnly`](provider::EphemeralOnly) (pure
