@@ -272,7 +272,9 @@ holds the previous one.
      `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`;
      `cargo check --all-targets --target x86_64-unknown-linux-musl`;
    - from the repository root:
-     `cargo deny --manifest-path hiss-apple/Cargo.toml check --config deny.toml`;
+     `cargo deny --manifest-path hiss-apple/Cargo.toml check` (no `--config`:
+     cargo-deny finds the root `deny.toml` by searching upward from the
+     manifest, and where that flag goes differs between its versions);
    - `HISS_APPLE_REQUIRE_ENCLAVE=1 cargo test` in `hiss-apple/` on a Mac with
      a Secure Enclave, from a Terminal in the logged-in session (not over
      ssh) — no CI runner can run it;
