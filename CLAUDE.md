@@ -65,23 +65,30 @@ So what the gate adds, concretely:
    fourth, `X`), a payload and a static keyed only from public values on a
    read no DH has yet proven (`INpsk2`), and a static first proven by a later
    handshake message of its writer (`I1N`). Six PQNoise: a pending responder
-   that `confirm`s and `vouch`es a `Claimed` msg-1 payload (pqIK);
+   that `confirm`s and `vouch`es a `Claimed` msg-1 payload, with the staged
+   `read_message_1_intro` → `complete()` walkthrough (pqIK);
    `claimed_static()` after an `s` read mid-handshake, with `Claimed` payloads
    on msgs 2 and 3 (pqXX); a pending initiator (pqNX); pre-known statics on
    both sides shown as `claimed_static()` right after construction (pqKK); the
    one-way `TransportSend` / `TransportRecv` (pqN); and a PSK lookup over a
-   `Claimed` identity (pqIKpsk1). Nothing else compiles them: doctests do not
+   `Claimed` identity, with the staged walkthrough that takes the PSK at
+   `complete()` (pqIKpsk1). Nothing else compiles them: doctests do not
    run for binaries, and hiss's own `noise!` invocations are marker-mode,
    which emits no walkthrough. Each arm's rendered walkthroughs are also
    grepped, inside the example blocks only, for the lines it exists for (a
-   `vouch`, a `confirm`, the identity hook's call on XX, IK and pqIK, a
-   one-way half bound by type), and the reading role's method docs for the
-   generated sentences on what a read proves and how a payload or static is
-   keyed — for the cases these arms reach (proven at once; `ss` alone, with
-   and without a PSK, until the first transport message or never, including
-   what a staged mid-state's `claimed_static` says stands behind the key;
-   unproven until the first transport message or a later handshake message),
-   not for every sentence the generator can write: the rest are pinned by
+   `vouch`, a `confirm`, the identity hook's call on XX, IK and pqIK, the
+   staged intro/complete pair on pqIK and pqIKpsk1 with its comment on what
+   completing shows, a one-way half bound by type), and the reading role's
+   method docs for the generated sentences on what a read proves and how a
+   payload or static is keyed — for the cases these arms reach (proven at
+   once; `ss` alone, with and without a PSK, until the first transport
+   message or never, including what a staged mid-state's `claimed_static`
+   says stands behind the key; unproven until the first transport message or
+   a later handshake message; that a KEM staged read pays its `skem`
+   decapsulation in the intro, and what its `complete()` does and does not
+   show, with and without a PSK; and, on pqXX, where a pending and a
+   completing reader each release a `Claimed` payload), not for every
+   sentence the generator can write: the rest are pinned by
    `cargo test -p hiss-macros` in the Tests row. Sabotage one arm so that it
    stops compiling or drops one of those lines, and every other gate stays
    green while this one goes red — which is the point. The arms also spell
