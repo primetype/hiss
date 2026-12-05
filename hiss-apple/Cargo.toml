@@ -15,11 +15,6 @@ homepage = "https://primetype.co.uk/hiss/"
 documentation = "https://docs.rs/hiss-apple"
 keywords = ["noise", "secure-enclave", "ml-kem", "post-quantum", "cryptokit"]
 categories = ["cryptography", "os::macos-apis"]
-# Versioned separately from hiss (CLAUDE.md, "Releasing"). Until the commit
-# that prepares its first release, two guards keep it off crates.io: this line,
-# which `cargo publish` refuses, and the `hiss` dependency below, which has a
-# path and no version requirement, which `cargo package` refuses.
-publish = false
 # An allowlist, because the build script compiles a non-Rust source tree: what
 # ships is exactly the crate, its Swift shim, and the tests and examples (the
 # C caller in ci/ included) that its own checks run, so they can be run from
@@ -46,14 +41,13 @@ default-target = "aarch64-apple-darwin"
 targets = ["aarch64-apple-ios", "x86_64-unknown-linux-gnu"]
 
 [dependencies]
-# By path and with no version requirement: see `publish` above. The commit
-# that prepares the first release adds a requirement next to the path, whose
-# lower bound is the newest hiss on crates.io at the time of that release, the
-# one its packaged build is verified against (CLAUDE.md, "Releasing"); the
-# published manifest keeps the requirement and drops the path. Cargo checks
-# the path's version against it, so it must always admit the version in
-# ../Cargo.toml.
-hiss = { path = "..", default-features = false }
+# The lower bound is the newest hiss on crates.io when this crate was last
+# released, the one its packaged build was verified against; the published
+# manifest keeps the requirement and drops the path. Cargo checks the
+# path's version against it, so it must always admit the version in
+# ../Cargo.toml: a hiss release that leaves it raises the upper bound first
+# (CLAUDE.md, "Releasing").
+hiss = { version = ">=0.5.0, <0.6", path = "..", default-features = false }
 thiserror = "2"          # same requirement as hiss; already in its graph
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
