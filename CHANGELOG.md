@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`SharedKem`: one static ML-KEM key shared between handshakes.**
+  `hiss::provider::SharedKem<P>` wraps any `KemProvider` (such as
+  `EphemeralOnly`), for ML-KEM-768 and ML-KEM-1024, and delegates every
+  operation to it. A `SharedKemStatic` holds the static key once; each
+  handshake gets a `SharedKemKey` handle to it from `handle()`, where it
+  would otherwise take a `duplicate()`. Ephemerals stay owned by their
+  handshake. Under the same randomness the messages and session ids are
+  those of the inner provider. The static is wiped once, when its last
+  holder (owner or handle) is dropped; a retired key stays in memory until
+  every unfinished handshake that holds it completes or is dropped; the
+  handle is deliberately not `Clone`, whatever the key type. KEM-only: it
+  implements no Diffie–Hellman or signing trait. Additive: no existing
+  item, bound or behaviour changes, and `hiss-macros` is unchanged.
+  `SECURITY.md`'s "Secret handling and zeroization" now says how long a
+  reused static key stays in memory.
+
 ## [0.5.2] - 2026-12-06
 
 Documentation: `SECURITY.md` and the type-level examples lead with the

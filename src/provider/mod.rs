@@ -28,6 +28,9 @@
 //! ones its curve and environment support — a DH-only curve has no signing
 //! impl at all.
 //!
+//! [`SharedKem`] wraps any [`KemProvider`] so that PQNoise handshakes share
+//! one static key through a handle, instead of each holding a copy of it.
+//!
 //! # Security posture
 //!
 //! A cryptographic property belongs to whatever actually computes it, so a
@@ -98,6 +101,9 @@ pub mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[cfg_attr(docsrs, doc(cfg(any(target_os = "macos", target_os = "ios"))))]
 pub use apple::{AppleSecureEnclave, SeedError};
+
+mod shared;
+pub use shared::{SharedKem, SharedKemKey, SharedKemStatic};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl SecretKey for crate::provider::apple::P256r1PrivateKey {

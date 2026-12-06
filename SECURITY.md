@@ -800,7 +800,10 @@ best-effort compiler fence:
   key generation, `m` for encapsulation), wiped as soon as the operation returns or
   unwinds; the key pair, ciphertext and shared secret `cryptoxide` returns, wiped in
   place once copied; the shared secrets (as `SharedSecret`); and the values of the
-  pairwise consistency test
+  pairwise consistency test. A static key reused across handshakes stays in memory until
+  every unfinished handshake that holds it completes or is dropped, whatever the caller
+  does with its own copy: each `duplicate` is wiped when its handshake drops it, and a key
+  shared through `provider::SharedKem` is wiped once, when its last holder is dropped
 
 **The live AES-GCM key schedule is wiped by `hiss`, not left to `cryptoxide`.** Since
 0.4.0 the `Cipher` trait holds an expanded key for the life of a session, so for

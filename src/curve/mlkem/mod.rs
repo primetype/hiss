@@ -518,6 +518,7 @@ macro_rules! mlkem_set {
         /// the handle. A handshake then drops only its handle, and the key is
         /// wiped when the last handle is dropped, which an unfinished
         /// handshake postpones.
+        /// `hiss` ships one: [`SharedKem`](crate::provider::SharedKem).
         ///
         /// Decapsulation goes through
         /// [`KemProvider::decapsulate`](crate::provider::KemProvider::decapsulate).
