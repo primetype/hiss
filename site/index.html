@@ -46,7 +46,7 @@
     <noscript>
       <div class="mx-auto max-w-2xl px-5 py-16">
         <p class="mb-4 text-[11.5px] uppercase tracking-[0.16em] text-silver-dim">
-          post-quantum noise handshakes · ML-KEM (FIPS 203) · rust · sans-io · no async runtime
+          post-quantum noise · rust · sans-io
         </p>
         <h1 class="text-3xl font-semibold leading-tight text-silver-bright">
           Encrypted, authenticated channels between two peers you control.
@@ -62,13 +62,11 @@
           their planned transition to post quantum cryptography (PQC)”.
           <a class="text-cyan" href="https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security">read the statement ↗</a>
         </p>
-        <p class="mt-4 flex flex-wrap gap-2">
+        <p class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
           <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
-            unaudited · pre-1.0 — use at your own risk
+            unaudited, pre-1.0 — use at your own risk
           </span>
-          <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
-            post-quantum: pure ML-KEM, no hybrid mode
-          </span>
+          <span class="text-xs text-silver-faint">Pure ML-KEM, no hybrid mode.</span>
         </p>
         <pre class="mt-6 overflow-x-auto rounded-sm border border-line-soft bg-panel p-4 text-xs leading-6 text-silver-dim"><code><span class="text-cyan">hiss::noise!</span> {
     pub PqXX as "pqXX"&lt;MlKem768, ChaChaPoly, Blake2b&gt; {
@@ -84,7 +82,7 @@
         <p class="mt-6 text-xs text-silver-dim">
           <a class="text-cyan" href="https://docs.rs/hiss">docs.rs</a>
           ·
-          <a class="text-cyan" href="https://crates.io/crates/hiss">crates.io</a>
+          <a class="text-cyan" href="https://crates.io/crates/hiss">the latest release on crates.io</a>
           ·
           <a class="text-cyan" href="https://github.com/primetype/hiss">github</a>
           ·

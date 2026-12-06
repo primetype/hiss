@@ -15,21 +15,26 @@ The page leads with hiss's **post-quantum handshakes** (PQNoise over
 ML-KEM). The splash opens the **"find your handshake" wizard**: three
 questions resolve to a recommended PQNoise pattern — pqNN, pqNK, pqNX, pqXN,
 pqXX or pqIK — with selectable alternates (pqXK and pqIX among them). The
-wizard offers PQNoise patterns only. Each result card opens with the
-pattern's name, a one-sentence summary (who ends up authenticated, what must
-be arranged in advance) and its cost in messages and bytes, then three
-labelled groups, all from `docs/pqnoise.md`: **what you get** (positive facts
-only: who is proven when, which keys travel encrypted), **before you rely on
-it** (the pattern's own cautions, one sentence each, in warn orange: which
-data has no or only weak forward secrecy, what is sent in the clear, which
-payloads are unproven when read), and **in your code** (how hiss surfaces it:
-the `read_message_N_with` hooks, the side that finishes pending in a
-`PendingTransport` and must `confirm`, the `Claimed` payloads `vouch`
-releases; omitted for pqNN and pqNK). Below them: its `noise!` declaration over
-`MlKem768, ChaChaPoly, Blake2b`, a replayed frozen trace, the suite, and one
-warn-orange line for the caveat every pattern shares (pure ML-KEM, no hybrid
-mode, PQNoise not yet a standard, unaudited, a predictable RNG costs
-authentication too). The trace shows every message's
+wizard offers PQNoise patterns only. Each result card shows a little and
+discloses the rest. Always visible: the pattern's name, a one-sentence
+summary (who ends up authenticated, what must be arranged in advance), its
+cost in messages and bytes, **what you get** (at most three positive facts:
+who is proven when, which keys travel encrypted) and **before you rely on
+it** (at most three short cautions in warn orange, the ones that matter most
+when choosing), all from `docs/pqnoise.md`. Two closed `<details>`
+disclosures hold the rest: **more to know before you rely on it** (the
+remaining cautions, and the full sentence behind every shortened one: which
+data has no or only weak forward secrecy and against which attacker, what is
+sent in the clear, whether message 1 may reveal which peer you are
+contacting; then, on every card, that a predictable RNG breaks both secrecy
+and authentication, and that hiss is unaudited and pre-1.0), and **in your
+code, and the real bytes on the wire** (the `read_message_N_with` hooks, the side that
+finishes pending in a `PendingTransport` and must `confirm`, the `Claimed`
+payloads `vouch` releases, the `noise!` declaration over
+`MlKem768, ChaChaPoly, Blake2b`, the suite, and the frozen trace, which
+replays each time the disclosure opens). One warn-orange line closes every
+card: pure ML-KEM, no hybrid mode, PQNoise a published design, not yet a
+standard. The trace shows every message's
 size, the bytes each token takes (`+16` = encrypted, with its tag) and its
 first 8 and last 4 bytes, each side completing into a channel or pending
 until its peer's first record confirms it, then a sealed ping/pong.
@@ -44,13 +49,20 @@ not be, and the pending side is read off the types each role completes into.
 `tests/claims.rs` checks the result cards' claims about pending sides and
 `Claimed` payloads against the generated types; the card's texts themselves
 are hand-written (`src/fixtures.rs`, `INFO`), and a unit test there requires
-every reachable pattern to have a summary, one to four "what you get"
-bullets and one to four cautions, with no semicolons. The shipped WASM has
+every reachable pattern to have a summary, one to three "what you get"
+bullets and one to three shown cautions of at most 24 words, with no
+semicolons, a full sentence behind every shortened weak-forward-secrecy
+caution, and the which-peer caution on pqNK, pqIK and pqXK. The shipped WASM has
 no hiss dependency; hiss is a dev-dependency of these tests only, which CI runs before every deploy. The
 pqNX result carries `noise!`'s validity-rule-4 diagnostic, read at build
 time from the file hiss's `ui_pq` trybuild test pins
 (`tests/ui_pq/rule4_unconfirmable_static.stderr`). The classical Noise
-patterns get one sentence in the footer, linking to the README. The page has
+patterns get one sentence in the footer, linking to the README. The footer
+names the hiss version the page was built with: `build.rs` reads the root
+`Cargo.toml`'s `[package] version` at build time (no runtime request, no
+hiss dependency in the WASM), fails the build if it cannot, and a unit test
+checks it against the manifest; the deploy workflow watches `Cargo.toml`, so
+a release commit redeploys the page. The page has
 a `noscript` fallback (showing pqXX's declaration, pinned by the same
 test to the one hiss compiled) and modal focus management (`inert` on
 the page while the dialog is open).

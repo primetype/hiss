@@ -25,6 +25,9 @@ on:
     paths:
       - "site/**"
       - "src/**"
+      # site/build.rs reads the hiss version from the root manifest: a
+      # release commit redeploys the page with the new version.
+      - "Cargo.toml"
       - "hiss-macros/**"
       - "tests/ui_pq/**"
       - ".github/workflows/site-pages.yml"

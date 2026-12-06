@@ -75,12 +75,18 @@ pub struct Diag {
     pub caption: &'static str,
 }
 
-/// Per-pattern editorial metadata, rendered as the result card's groups
+/// Per-pattern editorial metadata, rendered as the result card
 /// (hand-written; the *claims* here follow docs/pqnoise.md's pattern,
 /// forward-secrecy and token tables, and `tests/claims.rs` checks the
 /// pending side, the `Claimed` payloads, the `read_message_N_with` hooks and
 /// which statics travel in the clear against the generated types; every
 /// *number* rendered next to them comes from the pinned fixture).
+///
+/// The card shows a little and discloses the rest: the summary, the cost,
+/// what you get and the cautions that matter most are always visible; the
+/// full-length cautions sit behind "More to know before you rely on it", and
+/// the API notes, declaration and trace behind "In your code, and the
+/// real bytes on the wire".
 ///
 /// In every string, "you" are the side opening the connection and "the
 /// peer" the side answering. Text between backticks renders as code.
@@ -89,15 +95,19 @@ pub struct Info {
     /// One plain sentence under the pattern's name: who ends up
     /// authenticated, and what must be arranged in advance.
     pub summary: &'static str,
-    /// "What you get": positive facts only. The pattern's cost — messages
-    /// and bytes — is added from the fixture.
+    /// "What you get": positive facts only, at most three. The pattern's
+    /// cost — messages and bytes — is added from the fixture.
     pub gets: &'static [&'static str],
-    /// "Before you rely on it": the pattern's own cautions, one sentence
-    /// each, in the reserved warning colour. The caveat every pattern shares
-    /// sits once at the foot of the card instead.
+    /// "Before you rely on it", always shown: at most three short cautions,
+    /// the ones that matter most when choosing, in the reserved warning
+    /// colour.
     pub cautions: &'static [&'static str],
-    /// "In your code": how hiss surfaces the pattern. Empty when there is
-    /// nothing special, and then the group is omitted.
+    /// "More to know before you rely on it", behind a disclosure: the
+    /// remaining cautions and the full sentence behind every shortened one.
+    /// [`EVERY_CARD`] is appended to it on every card.
+    pub more: &'static [&'static str],
+    /// "In your code": how hiss surfaces the pattern, behind the second
+    /// disclosure with the declaration and the trace.
     pub code: &'static [&'static str],
     pub alternates: &'static [Alt],
     pub diag: Option<Diag>,
@@ -107,12 +117,30 @@ pub struct Info {
 /// exact file hiss's `ui_pq` trybuild test pins.
 const RULE4_DIAG: &str = include_str!("../../tests/ui_pq/rule4_unconfirmable_static.stderr");
 
+/// The cautions every pattern shares, closing every card's "More to know"
+/// (docs/pqnoise.md, "No randomness hardening"; README, "Security").
+pub const EVERY_CARD: &[&str] = &[
+    "A predictable random-number generator on either side breaks both secrecy and \
+     authentication.",
+    "Unaudited and pre-1.0: use hiss at your own risk.",
+];
+
 const MSG1_CLEAR: &str =
     "Message 1 is not encrypted: put nothing in its payload that needs to stay secret.";
 const REPLAY_MSG1: &str = "Your message-1 payload can be replayed: anyone who records message 1 \
      can send it to the peer again.";
 const NO_FS_MSG1: &str = "If the peer's private key is ever stolen, anyone who recorded message \
      1 can read its payload (no forward secrecy).";
+/// pqNK, pqIK, pqXK: message 1 opens with a clear `skem` ciphertext made
+/// for the peer's static (docs/pqnoise.md, token table and "Identity
+/// hiding").
+const WHICH_PEER: &str =
+    "Message 1 may reveal which peer you are contacting: this has not been analysed.";
+const WHICH_PEER_MORE: &str = "The peer's public key itself is not sent, but message 1 carries, \
+     in the clear, a ciphertext made for that key.";
+const WHICH_PEER_FULL: &str = "Message 1 may reveal which peer you are contacting: the peer's \
+     public key itself is not sent, but message 1 carries, in the clear, a ciphertext made for \
+     that key, and whether that reveals the peer has not been analysed.";
 const SELF_ANON: &str = "You stay anonymous: no long-term key of yours is sent.";
 const PEER_PROVEN_MSG2: &str =
     "The peer proves, with its reply in message 2, that it holds the key you already have.";
@@ -130,6 +158,8 @@ const YOU_PENDING: &str = "Your handshake ends pending: it is done, but the peer
 const PEER_MSG4_WEAK_FS: &str = "If an active attacker impersonates you in messages 1 and 3 \
      and later steals your private key, it can read the peer's message 4 and anything the peer \
      sends before your first message after the handshake (weak forward secrecy).";
+const PEER_MSG4_WEAK_FS_SHORT: &str = "What the peer sends from message 4 until your first \
+     message after the handshake has only weak forward secrecy.";
 /// The initiator's weak forward secrecy where it encapsulates to the
 /// peer's static: pqNX and pqIX (message 2 forged in the peer's name).
 const YOUR_MSG3_WEAK_FS: &str = "If an active attacker impersonates the peer in message 2 and \
@@ -150,23 +180,23 @@ pub static INFO: &[Info] = &[
         summary: "An encrypted channel with whoever answers: no one is authenticated, and \
                   nothing is arranged in advance.",
         gets: &[
-            "Encryption against a passive eavesdropper: someone who records the traffic but \
-             does not tamper with it.",
+            "Encryption against a passive eavesdropper, who records the traffic but does not \
+             tamper with it.",
             "No keys to ship, store or exchange beforehand.",
             "Both sides hold a ready channel as soon as the handshake ends.",
         ],
         cautions: &[
-            "It authenticates no one, so it protects only against a passive eavesdropper: \
-             an attacker who intercepts the connection can answer in the peer's place.",
-            "Use it only with authentication added on top, or pick pqXX (the next tab), \
-             which also needs nothing arranged in advance.",
+            "It authenticates no one, so it stops only a passive eavesdropper: an attacker who \
+             intercepts the connection can answer in the peer's place.",
+            "Use it only with authentication added on top, or pick pqXX (the next tab), which \
+             also needs nothing arranged in advance.",
             MSG1_CLEAR,
         ],
+        more: &[],
         code: &[],
         alternates: &[Alt {
             name: "pqXX",
-            note: "both sides are authenticated, still with nothing arranged in advance. Four \
-                   messages.",
+            note: "both sides are authenticated, still with nothing arranged in advance.",
         }],
         diag: None,
     },
@@ -177,27 +207,23 @@ pub static INFO: &[Info] = &[
         gets: &[
             "The peer proves its key with its reply, message 2.",
             SELF_ANON,
-            "Both sides hold a ready channel as soon as the handshake ends: neither waits for \
-             proof.",
             "Data can go out in message 1, already encrypted to the peer's key.",
         ],
-        cautions: &[
-            REPLAY_MSG1,
-            NO_FS_MSG1,
-            "It has not been analysed whether message 1 hides which peer you are contacting: \
-             the peer's key itself is not sent, but a ciphertext made for that key is sent in \
-             the clear.",
+        cautions: &[REPLAY_MSG1, NO_FS_MSG1, WHICH_PEER],
+        more: &[WHICH_PEER_MORE],
+        code: &[
+            "Neither side ends pending: both hold a ready `Transport` as soon as the \
+                 handshake ends.",
         ],
-        code: &[],
         alternates: &[
             Alt {
                 name: "pqNX",
-                note: "the peer's key arrives during the handshake instead. Three messages, \
-                       and the peer proves its key only after the handshake.",
+                note: "the peer's key arrives during the handshake instead, and the peer proves \
+                       it only after the handshake.",
             },
             Alt {
                 name: "pqXX",
-                note: "you are authenticated too. Four messages.",
+                note: "you are authenticated too.",
             },
         ],
         diag: None,
@@ -207,17 +233,19 @@ pub static INFO: &[Info] = &[
         summary: "The peer is authenticated by a public key it sends during the handshake for \
              your code to check, and you stay anonymous.",
         gets: &[
-            "The peer is authenticated without you holding its key beforehand.",
-            "The peer proves its key with its first message after the handshake.",
+            "The peer is authenticated without you holding its key beforehand, and proves it \
+             with its first message after the handshake.",
             PEER_KEY_MSG2,
             SELF_ANON,
         ],
         cautions: &[
             "Nothing checks the peer's key for you: your code must compare it with something \
              you trust.",
-            YOUR_MSG3_WEAK_FS,
+            "Your message 3, and what you send until the peer proves its key, has only weak \
+             forward secrecy.",
             MSG1_CLEAR,
         ],
+        more: &[YOUR_MSG3_WEAK_FS],
         code: &[
             "`read_message_2_with` hands your code the peer's key, to check before the \
              handshake goes on.",
@@ -228,12 +256,12 @@ pub static INFO: &[Info] = &[
         alternates: &[
             Alt {
                 name: "pqNK",
-                note: "ship the peer's key in advance instead. Two messages, and the peer is \
-                       proven during the handshake.",
+                note: "ship the peer's key in advance instead, and the peer is proven during \
+                       the handshake.",
             },
             Alt {
                 name: "pqXX",
-                note: "you are authenticated too. Four messages.",
+                note: "you are authenticated too.",
             },
         ],
         diag: Some(Diag {
@@ -249,18 +277,19 @@ pub static INFO: &[Info] = &[
         summary: "You are authenticated to the peer, the peer stays anonymous, and nothing is \
                   arranged in advance.",
         gets: &[
-            "The peer receives your public key and can accept or reject it.",
-            YOU_PROVE_AFTER,
+            "The peer receives your public key to accept or reject, and you prove it is yours \
+             with your first message after the handshake.",
             "Your public key travels encrypted in message 3, hidden from anyone who only \
              watches the traffic.",
             "No keys to ship or exchange beforehand.",
         ],
         cautions: &[
-            "The peer is never authenticated: be sure that is really what you want.",
-            "Whoever answers learns your public key, because the peer is never authenticated.",
-            PEER_MSG4_WEAK_FS,
+            "The peer is never authenticated, so whoever answers learns your public key. Be \
+             sure that is really what you want.",
+            PEER_MSG4_WEAK_FS_SHORT,
             MSG1_CLEAR,
         ],
+        more: &[PEER_MSG4_WEAK_FS],
         code: &[
             "`read_message_3_with` hands the peer's code your key, to accept or reject.",
             PEER_PENDING,
@@ -270,8 +299,7 @@ pub static INFO: &[Info] = &[
         ],
         alternates: &[Alt {
             name: "pqXX",
-            note: "the peer is authenticated too, which is almost always what you want. Four \
-                 messages, like pqXN.",
+            note: "the peer is authenticated too, which is almost always what you want.",
         }],
         diag: None,
     },
@@ -286,13 +314,18 @@ pub static INFO: &[Info] = &[
              traffic.",
         ],
         cautions: &[
-            "Your public key goes out in message 3, before the peer has proven its own: if \
-             your code accepted an impostor's key in message 2, the impostor learns yours.",
+            "If your code accepts an impostor's key in message 2, the impostor learns your \
+             public key from message 3.",
+            "Your message 3, and what the peer sends from message 4 until your first message \
+             after the handshake, have only weak forward secrecy.",
+            MSG1_CLEAR,
+        ],
+        more: &[
+            "Your public key goes out in message 3, before the peer has proven its own.",
             "If an active attacker impersonates the peer in message 2 and later steals the \
              peer's private key, it can read your message 3, your public key included (weak \
              forward secrecy).",
             PEER_MSG4_WEAK_FS,
-            MSG1_CLEAR,
         ],
         code: &[
             "`read_message_2_with` and `read_message_3_with` hand each side the other's key, \
@@ -304,12 +337,11 @@ pub static INFO: &[Info] = &[
         alternates: &[
             Alt {
                 name: "pqIX",
-                note: "three messages instead of four, but your public key is sent in the \
-                       clear, and the peer proves its key only after the handshake.",
+                note: "the peer proves its key only after the handshake.",
             },
             Alt {
                 name: "pqIK",
-                note: "two messages, if you can ship the peer's key in advance.",
+                note: "the peer's key is shipped in advance, so the handshake is shorter.",
             },
         ],
         diag: None,
@@ -324,13 +356,20 @@ pub static INFO: &[Info] = &[
             "Data can go out in message 1, already encrypted to the peer's key.",
         ],
         cautions: &[
-            "Until your first message after the handshake proves your key, the peer cannot \
-             tell your message-1 payload from a forgery or a replay, so it must not act on it.",
+            "Until your first message after the handshake, the peer must not act on your \
+             message-1 payload: it could be forged or replayed.",
             "If the peer's private key is ever stolen, anyone who recorded message 1 can read \
-             both its payload and your public key (no forward secrecy).",
+             its payload and your public key (no forward secrecy).",
+            "What the peer sends until your first message after the handshake, message 2 \
+             included, has only weak forward secrecy.",
+        ],
+        more: &[
+            "Until your first message after the handshake proves your key, the peer cannot \
+             tell your message-1 payload from a forgery or a replay.",
             "If an active attacker impersonates you in message 1 and later steals your private \
              key, it can read the peer's message 2 and anything the peer sends before your \
              first message after the handshake (weak forward secrecy).",
+            WHICH_PEER_FULL,
         ],
         code: &[
             "`read_message_1_with` hands the peer's code your key, to accept or reject.",
@@ -342,13 +381,13 @@ pub static INFO: &[Info] = &[
         alternates: &[
             Alt {
                 name: "pqXK",
-                note: "your key goes out in message 3, after the peer has proven its own. \
-                       Four messages.",
+                note: "your key goes out encrypted in message 3, after the peer has proven its \
+                       own.",
             },
             Alt {
                 name: "pqXX",
                 note: "the peer's key arrives during the handshake, so nothing is arranged in \
-                     advance. Four messages.",
+                     advance.",
             },
         ],
         diag: None,
@@ -357,13 +396,9 @@ pub static INFO: &[Info] = &[
         name: "pqXK",
         summary: "Both sides are authenticated: you already hold the peer's public key, and \
                   you send your own only once the peer has proven its key.",
-        gets: &[
-            PEER_PROVEN_MSG2,
-            "Your public key travels encrypted in message 3, after the peer has proven its \
-             own.",
-            YOU_PROVE_AFTER,
-        ],
-        cautions: &[REPLAY_MSG1, NO_FS_MSG1, PEER_MSG4_WEAK_FS],
+        gets: &[PEER_PROVEN_MSG2, YOU_PROVE_AFTER],
+        cautions: &[REPLAY_MSG1, NO_FS_MSG1, PEER_MSG4_WEAK_FS_SHORT],
+        more: &[PEER_MSG4_WEAK_FS, WHICH_PEER_FULL],
         code: &[
             "`read_message_3_with` hands the peer's code your key, to accept or reject.",
             PEER_PENDING,
@@ -376,19 +411,19 @@ pub static INFO: &[Info] = &[
     },
     Info {
         name: "pqIX",
-        summary: "Both sides are authenticated with nothing arranged in advance, and you send \
-                  your public key first, in message 1.",
+        summary: "Both sides are authenticated with nothing arranged in advance: each side's \
+                  code checks the other's key, and yours is sent first, in message 1.",
         gets: &[
             "You prove your key with message 3, the last handshake message.",
             "The peer proves its key with its first message after the handshake.",
             PEER_KEY_MSG2,
         ],
         cautions: &[
-            "Your public key is sent in the clear, in message 1: anyone watching sees it.",
-            MSG1_CLEAR,
-            PEER_MSG2_WEAK_FS,
-            YOUR_MSG3_WEAK_FS,
+            "Message 1 is not encrypted: anyone watching sees your public key and its payload.",
+            "The peer's message 2, and what you send from message 3 until the peer proves its \
+             key, have only weak forward secrecy.",
         ],
+        more: &[PEER_MSG2_WEAK_FS, YOUR_MSG3_WEAK_FS],
         code: &[
             "`read_message_1_with` and `read_message_2_with` hand each side the other's key, \
              to accept or reject.",
@@ -480,12 +515,12 @@ mod tests {
             let i = info(n);
             assert!(!i.summary.is_empty(), "{n}: a summary");
             assert!(
-                (1..=4).contains(&i.gets.len()),
-                "{n}: one to four \"what you get\" bullets"
+                (1..=3).contains(&i.gets.len()),
+                "{n}: one to three \"what you get\" bullets"
             );
             assert!(
-                (1..=4).contains(&i.cautions.len()),
-                "{n}: one to four cautions"
+                (1..=3).contains(&i.cautions.len()),
+                "{n}: one to three cautions shown"
             );
         }
         assert_eq!(FIXTURES.len(), INFO.len());
@@ -517,7 +552,68 @@ mod tests {
         std::iter::once(i.summary)
             .chain(i.gets.iter().copied())
             .chain(i.cautions.iter().copied())
+            .chain(i.more.iter().copied())
             .chain(i.code.iter().copied())
+            .chain(EVERY_CARD.iter().copied())
+    }
+
+    /// The always-visible cautions stay short enough to read at a glance;
+    /// the full sentences live behind the card's first disclosure.
+    #[test]
+    fn shown_cautions_are_short() {
+        for i in INFO {
+            for t in i.cautions {
+                let words = t.split_whitespace().count();
+                assert!(words <= 24, "{}: {words} words: {t}", i.name);
+            }
+        }
+    }
+
+    /// A card that shows a weak-forward-secrecy caution in short form also
+    /// states, behind its disclosure, every attack that it names: one full
+    /// sentence per row of docs/pqnoise.md's forward-secrecy table that the
+    /// pattern fills (pqXX and pqIX have two, one per side).
+    #[test]
+    fn shortened_cautions_keep_their_full_sentence() {
+        for i in INFO {
+            let short = i
+                .cautions
+                .iter()
+                .any(|t| t.contains("weak forward secrecy") && !t.contains("attacker"));
+            let full = i
+                .more
+                .iter()
+                .filter(|t| t.contains("active attacker") && t.contains("weak forward secrecy"))
+                .count();
+            let want = match i.name {
+                "pqXX" | "pqIX" => 2,
+                "pqNX" | "pqXN" | "pqIK" | "pqXK" => 1,
+                _ => 0,
+            };
+            assert_eq!(
+                full, want,
+                "{}: full weak-forward-secrecy sentences",
+                i.name
+            );
+            assert_eq!(short, want > 0, "{}: a short weak-FS caution shown", i.name);
+        }
+    }
+
+    /// pqNK, pqIK and pqXK open message 1 with an `skem` ciphertext sent in
+    /// the clear: each card says whether that hides the peer is unanalysed.
+    #[test]
+    fn which_peer_caution_on_clear_skem_patterns() {
+        for n in ["pqNK", "pqIK", "pqXK"] {
+            let i = info(n);
+            assert!(
+                i.cautions
+                    .iter()
+                    .chain(i.more)
+                    .any(|t| t.contains("which peer you are contacting")
+                        && t.contains("not been analysed")),
+                "{n}: the identity-hiding caution"
+            );
+        }
     }
 
     #[test]

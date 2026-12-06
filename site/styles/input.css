@@ -83,4 +83,29 @@
       transparent
     );
   }
+
+  /* the result card's disclosures: a quiet chevron instead of the native
+     marker, turned when open; keyboard focus stays visible */
+  .disclose {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    list-style: none;
+  }
+  .disclose::-webkit-details-marker {
+    display: none;
+  }
+  .disclose::before {
+    content: "▸";
+    display: inline-block;
+    color: var(--color-silver-faint);
+    transition: transform 0.15s;
+  }
+  details[open] > .disclose::before {
+    transform: rotate(90deg);
+  }
+  .disclose:focus-visible {
+    outline: 1px solid var(--color-cyan);
+    outline-offset: 2px;
+  }
 }
