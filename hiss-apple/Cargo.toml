@@ -1,7 +1,7 @@
 [package]
 name = "hiss-apple"
 # Set by `cargo release` (CLAUDE.md, "Releasing"): the last released version,
-# as in hiss, or 0.0.0 before the first release.
+# as in hiss.
 version = "0.1.0"
 edition = "2024"
 # Lockstep with hiss's rust-version, its `msrv` job, and the `+1.97` step in apple.yml.

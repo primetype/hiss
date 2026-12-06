@@ -187,8 +187,9 @@ what pins hiss to the macro version that matches it.
 **`hiss-apple` goes last**, because it is built against the `hiss` on
 crates.io: `cargo package` resolves its `hiss` requirement from the registry
 and fails while no matching `hiss` is published, and `cargo publish` verifies
-the package against that release. It has its own version numbers (first
-release 0.1.0) and its own `hiss-apple/CHANGELOG.md`. Release it when it
+the package against that release. It has its own version numbers (0.1.0,
+released 2026-12-05, was the first) and its own `hiss-apple/CHANGELOG.md`.
+Release it when it
 changed, and whenever a `hiss` release leaves its `hiss` requirement — any
 0.x minor, which is breaking for `hiss-apple` too, since its public API is
 built on `hiss` types; it then takes a minor release of its own. A `hiss`
@@ -229,8 +230,7 @@ against the `hiss` already on crates.io.
    this widening (rule 1). That run still builds against the path `hiss` at
    its previous version, so it does not reach the new upper bound; the Apple
    workflow run that step 4's push triggers does, and a mistyped bound shows
-   up there. (While `hiss-apple` has never been released its `hiss`
-   dependency is path-only, and none of this applies.)
+   up there.
 3. `cargo release <level> -p hiss-macros`, read the plan, then add
    `--execute`. The default `dependent-version = "upgrade"` rewrites hiss's
    `hiss-macros = { version = "…" }` line in the same release commit, so
@@ -242,27 +242,14 @@ against the `hiss` already on crates.io.
    them (neither is built `--locked`), and that refresh goes in with the
    next ordinary commit.
 
-`hiss-apple`, once the `hiss` it needs is on crates.io. On its first
-release, confirm first that the name `hiss-apple` is free on crates.io, or
-already yours — the dry run in step 8 does not show it, and `--execute`
-would make the release commit locally before `cargo publish` fails. Below,
-`x.y.z` is the version step 8 will set; until step 8 the manifest still
-holds the previous one.
+`hiss-apple`, once the `hiss` it needs is on crates.io. Below, `x.y.z` is
+the version step 8 will set; until step 8 the manifest still holds the
+previous one.
 
 6. Prepare it, by hand, in one commit:
    - `hiss-apple/Cargo.toml`: the `hiss` line's lower bound becomes the
      newest `hiss` on crates.io, its upper bound the next 0.x minor:
      `hiss = { version = ">=0.5.0, <0.6", path = "..", default-features = false }`.
-   - First release only: delete `publish = false` and the comment block
-     above it, and replace the comment block above the `hiss` line with:
-     ```toml
-     # The lower bound is the newest hiss on crates.io when this crate was last
-     # released, the one its packaged build was verified against; the published
-     # manifest keeps the requirement and drops the path. Cargo checks the
-     # path's version against it, so it must always admit the version in
-     # ../Cargo.toml: a hiss release that leaves it raises the upper bound first
-     # (CLAUDE.md, "Releasing").
-     ```
    - `hiss-apple/CHANGELOG.md`: retitle `[Unreleased]` as
      `## [x.y.z] - YYYY-MM-DD`, add under it a line with this release's
      `hiss` requirement (``Requires `hiss` `>=0.5.0, <0.6`.``), and leave a
@@ -297,7 +284,7 @@ holds the previous one.
      against the `hiss` on crates.io, verified by a build — then unpack the
      `.crate` it just wrote, `target/package/hiss-apple-<version in the
      manifest>.crate` (the previous version, since step 8 makes the bump:
-     `hiss-apple-0.0.0.crate` on the first release), into a scratch
+     `hiss-apple-0.1.0.crate` for the release after 0.1.0), into a scratch
      directory outside the repository (inside it, cargo would find the
      repository's own manifests above the unpacked one), and run there
      `HISS_APPLE_REQUIRE_ENCLAVE=1 cargo test`, `DOCS_RS=1 cargo test`,
@@ -310,9 +297,8 @@ holds the previous one.
    just wrote (`cargo publish`'s verification build reuses it; if anything
    re-resolved since, redo step 7 from `rm -f Cargo.lock`): `git pull
    --ff-only` — if it brings in commits, the gated commit is no longer the
-   head: back to step 7 — then `cargo release <level|version> -vv` (first
-   release: `cargo release 0.1.0 -vv`), read the plan, then run the same
-   command with `--execute`. Without `-vv` the plan shows only its
+   head: back to step 7 — then `cargo release <level|version> -vv`, read
+   the plan, then run the same command with `--execute`. Without `-vv` the plan shows only its
    `Upgrading`, `Publishing` and `Pushing` lines; `-vv` adds the manifest
    diff and the git commands. The plan must show:
    - one `Upgrading hiss-apple from <previous> to x.y.z`, and no other
@@ -326,7 +312,7 @@ holds the previous one.
    - `Pushing hiss-apple-vx.y.z, main to origin`;
    - no `main is behind origin/main` warning.
 
-   If there is no `Publishing` line, `publish = false` is still in the
-   manifest.
+   If there is no `Publishing` line, something has put `publish = false`
+   back in the manifest.
 
    `hiss-apple/Cargo.lock` is untracked and is not committed.
