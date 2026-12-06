@@ -64,8 +64,28 @@ section() {
   ' "$2"
 }
 
+# GitHub renders a release body the way it renders a comment: every newline
+# inside a paragraph is a line break. The changelogs are wrapped at 78
+# columns, so each paragraph and each list item is joined onto one line
+# here. Headings, table rows, block quotes and fenced code are left alone.
+unwrap() {
+  awk '
+    function flush() { if (have) { print buf; have = 0; buf = "" } }
+    /^[ \t]*(```|~~~)/ { flush(); print; fence = !fence; next }
+    fence { print; next }
+    /^[ \t]*$/ { flush(); print ""; next }
+    /^#/ || /^\|/ || /^>/ { flush(); print; next }
+    /^[ \t]*([-*+]|[0-9]+[.)])[ \t]/ { flush(); buf = $0; have = 1; next }
+    {
+      if (have) { sub(/^[ \t]+/, ""); buf = buf " " $0 }
+      else { buf = $0; have = 1 }
+    }
+    END { flush() }
+  '
+}
+
 if [[ -n "$changelog" && -f "$changelog" ]]; then
-  section "$version" "$changelog" >"$notes"
+  section "$version" "$changelog" | unwrap >"$notes"
 fi
 
 if [[ ! -s "$notes" ]]; then

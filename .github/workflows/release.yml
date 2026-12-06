@@ -17,10 +17,12 @@ name: Release
 
 on:
   push:
+    # Exactly the three shapes scripts/github-release.sh accepts: any other
+    # tag would only produce a failed run.
     tags:
-      - "v[0-9]*"
-      - "hiss-macros-v[0-9]*"
-      - "hiss-apple-v[0-9]*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "hiss-macros-v[0-9]+.[0-9]+.[0-9]+"
+      - "hiss-apple-v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -41,13 +43,16 @@ jobs:
   release:
     name: GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       # Full history: the script compares against every `v*` tag to decide
       # whether this release is the latest, and `fetch-depth: 0` is what
-      # brings the tags in.
+      # brings the tags in. The script reaches GitHub through `gh` and
+      # GH_TOKEN only, so the token is not left in the checkout's git config.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       # The tag reaches the script through the environment, never through
       # the shell text of this step.
       - name: create or update the release
