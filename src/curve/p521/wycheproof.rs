@@ -14,14 +14,16 @@
 //!
 //! Vectors are vendored under `tests/vectors/wycheproof/` (Apache-2.0; see
 //! that directory's `PROVENANCE.md`).
+//!
+//! They are in the repository only: the published crate leaves `tests/vectors/`
+//! out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 use super::{P521r1PrivateKey, P521r1PublicKey};
 use serde::Deserialize;
 
-const ECDH_VECTORS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/wycheproof/ecdh_secp521r1_ecpoint_test.json"
-));
+/// Under `tests/vectors/`, in the repository only: see [`crate::test_vectors`].
+const ECDH_VECTORS: &str = "wycheproof/ecdh_secp521r1_ecpoint_test.json";
 
 /// The `acceptable` vectors, each with the outcome this crate commits to:
 /// `true` = accepted and must match the published secret.
@@ -91,7 +93,10 @@ fn ecdh(private: &str, public: &str) -> Option<Vec<u8>> {
 
 #[test]
 fn wycheproof_ecdh_secp521r1() {
-    let file: EcdhFile = serde_json::from_str(ECDH_VECTORS).expect("valid wycheproof json");
+    let Some(json) = crate::test_vectors::read_to_string(ECDH_VECTORS) else {
+        return;
+    };
+    let file: EcdhFile = serde_json::from_str(&json).expect("valid wycheproof json");
 
     let mut total = 0usize;
     let mut acceptable_seen = 0usize;

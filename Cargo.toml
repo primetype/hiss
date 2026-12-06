@@ -30,11 +30,23 @@ categories = ["cryptography", "network-programming"]
 # companion, which depends on this one: Secure Enclave custody of static
 # ML-KEM keys) is a separate crate with its own version numbers. Keep all four
 # out of the packaged crate. The second row is repo infrastructure that means
-# nothing outside the repository; tests/ (vectors included) ships on purpose,
-# so the KAT and Wycheproof gates run against the exact published bytes.
+# nothing outside the repository.
+#
+# The third row is the test vectors (Wycheproof, NIST ACVP and CAVP, the Noise
+# and PQNoise known-answer corpora): they stay in the repository and are not
+# published. They made up most of a 5.4 MB .crate, and each new primitive's
+# corpus would bring it nearer crates.io's 10 MB cap on the compressed
+# package. The rest of tests/ ships, so the published crate still builds and
+# runs its test suite: each vector-driven test finds no vectors there, says so
+# on stderr and checks nothing (tests/common/vectors.rs decides that: a
+# Cargo.toml starting with the generated-file header cargo writes into every
+# package, which `cargo vendor` keeps, and no hiss-macros/). In the repository
+# a missing vector is a failure, never a skip, so the KAT and Wycheproof gates
+# run where the vectors are.
 exclude = [
     "/site", "/hiss-macros", "/hiss-interop", "/hiss-apple",
     "/.github", "/scripts", "/CLAUDE.md", "/TODO.md", "/deny.toml", "/.gitignore",
+    "/tests/vectors",
 ]
 
 # docs.rs builds with every feature and passes `--cfg docsrs`, so the
@@ -179,8 +191,9 @@ base64 = "0.23"
 criterion = { version = "0.8.2", features = ["html_reports"] }
 proptest = "1.6"
 rand = "0.10"
-# Wycheproof / Noise test-vector ingestion (test-only; never in the
-# published crate — see tests/vectors/).
+# Wycheproof / Noise test-vector ingestion (test-only; the vectors are in
+# the repository's tests/vectors/, not in the published crate, whose tests
+# still compile against these).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.50", features = ["macros", "rt", "rt-multi-thread", "net", "signal", "time", "sync", "io-util", "fs"] }

@@ -302,7 +302,7 @@ generator. Drawing in this order, with the same coins, hiss's messages
 are byte-identical to clatter 2.3.0's for the same protocol name (see
 § What is unstandardised or unproven for clatter's pqKN);
 `tests/pqnoise_kat.rs` pins this against vectors clatter generated
-(`tests/vectors/pqnoise/PROVENANCE.md`).
+(`tests/vectors/pqnoise/PROVENANCE.md`, in the repository).
 
 Every encapsulation discloses `m` to the peer who decapsulates, so the
 generator must be one whose outputs reveal nothing about its state or its
@@ -602,8 +602,9 @@ that record on this path, so it is the application that releases the
   PQNoise beyond the paper, and no standards-body test vectors. hiss's wire
   format is that of clatter 2.3.0; agreement with clatter shows
   interoperability with one implementation, not conformance to a standard.
-  That agreement is pinned on every `cargo test` by frozen vectors clatter
-  generated (`tests/pqnoise_kat.rs`) and checked live in `hiss-interop`.
+  That agreement is pinned on every `cargo test` in the repository by
+  frozen vectors clatter generated (`tests/pqnoise_kat.rs`; the vectors are
+  not part of the published crate) and checked live in `hiss-interop`.
   `pqN` is outside that agreement: clatter, the one implementation hiss is
   compared against, has no pqN, so hiss's pqN bytes have been compared with
   no other implementation; only a lock of hiss's own output holds them.

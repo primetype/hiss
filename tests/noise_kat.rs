@@ -21,6 +21,10 @@
 //! Provenance note: P-256 is not in the Noise spec and no third-party
 //! P-256 Noise vectors exist, so these are "agreement with snow", not
 //! agreement with a standards body.
+//!
+//! The vectors are in the repository only: the published crate leaves
+//! `tests/vectors/` out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 mod common;
 use common::{ScriptedRng, private_key, public_key};
@@ -67,15 +71,10 @@ const PSK_BYTES: [u8; 32] = [0x55; 32];
 const TRANSPORT_I2R: &[u8] = b"hiss KAT: initiator -> responder";
 const TRANSPORT_R2I: &[u8] = b"hiss KAT: responder -> initiator";
 
-const VECTORS_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/noise/p256_chachapoly_blake2b.json"
-);
+// Under `tests/vectors/`, in the repository only: see `tests/common/vectors.rs`.
+const VECTORS_PATH: &str = "noise/p256_chachapoly_blake2b.json";
 
-const SHA256_VECTORS_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/noise/p256_chachapoly_sha256.json"
-);
+const SHA256_VECTORS_PATH: &str = "noise/p256_chachapoly_sha256.json";
 
 // ── Vector schema ────────────────────────────────────────────────
 
@@ -117,14 +116,11 @@ struct TransportMessage {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-fn load_vectors() -> VectorFile {
-    let raw = std::fs::read_to_string(VECTORS_PATH).unwrap_or_else(|e| {
-        panic!(
-            "missing {VECTORS_PATH}: run `cargo test --test noise_kat \
-             generate_noise_kat_vectors -- --ignored` first ({e})"
-        )
-    });
-    serde_json::from_str(&raw).expect("valid noise KAT json")
+/// `None` only in a crate unpacked from a package, which does not hold the
+/// vectors (`tests/common/vectors.rs`).
+fn load_vectors() -> Option<VectorFile> {
+    let raw = common::vectors::read_to_string(VECTORS_PATH)?;
+    Some(serde_json::from_str(&raw).expect("valid noise KAT json"))
 }
 
 fn vector<'a>(file: &'a VectorFile, protocol_name: &str) -> &'a Vector {
@@ -161,7 +157,9 @@ fn assert_wire<const N: usize>(got: &[u8; N], want_hex: &str, label: &str) {
 
 #[test]
 fn noise_kat_n() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_N_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -189,7 +187,9 @@ fn noise_kat_n() {
 
 #[test]
 fn noise_kat_k() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_K_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -223,7 +223,9 @@ fn noise_kat_k() {
 
 #[test]
 fn noise_kat_kpsk0() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_Kpsk0_P256_ChaChaPoly_BLAKE2b");
 
     let psk = Psk::from_bytes(PSK_BYTES);
@@ -258,7 +260,9 @@ fn noise_kat_kpsk0() {
 
 #[test]
 fn noise_kat_ikpsk1() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_IKpsk1_P256_ChaChaPoly_BLAKE2b");
 
     let psk = Psk::from_bytes(PSK_BYTES);
@@ -300,7 +304,9 @@ fn noise_kat_ikpsk1() {
 
 #[test]
 fn noise_kat_ik() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_IK_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -339,7 +345,9 @@ fn noise_kat_ik() {
 
 #[test]
 fn noise_kat_nk() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_NK_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -378,7 +386,9 @@ fn noise_kat_nk() {
 
 #[test]
 fn noise_kat_ix() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_IX_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -423,7 +433,9 @@ fn noise_kat_ix() {
 
 #[test]
 fn noise_kat_xk() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_XK_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -465,7 +477,9 @@ fn noise_kat_xk() {
 
 #[test]
 fn noise_kat_nn() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_NN_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -501,7 +515,9 @@ fn noise_kat_nn() {
 
 #[test]
 fn noise_kat_xx() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_XX_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -547,7 +563,9 @@ fn noise_kat_xx() {
 
 #[test]
 fn noise_kat_x() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_X_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -575,7 +593,9 @@ fn noise_kat_x() {
 
 #[test]
 fn noise_kat_nx() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_NX_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -616,7 +636,9 @@ fn noise_kat_nx() {
 
 #[test]
 fn noise_kat_xn() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_XN_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -653,7 +675,9 @@ fn noise_kat_xn() {
 
 #[test]
 fn noise_kat_kn() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_KN_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -690,7 +714,9 @@ fn noise_kat_kn() {
 
 #[test]
 fn noise_kat_kk() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_KK_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -732,7 +758,9 @@ fn noise_kat_kk() {
 
 #[test]
 fn noise_kat_kx() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_KX_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -773,7 +801,9 @@ fn noise_kat_kx() {
 
 #[test]
 fn noise_kat_in() {
-    let file = load_vectors();
+    let Some(file) = load_vectors() else {
+        return;
+    };
     let v = vector(&file, "Noise_IN_P256_ChaChaPoly_BLAKE2b");
 
     let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -830,19 +860,16 @@ mod sha256 {
     hiss::noise! { pub IKpsk1<P256, ChaChaPoly, Sha256> { <- s ... -> e, es, s, ss, psk <- e, ee, se } }
     hiss::noise! { pub XX<P256, ChaChaPoly, Sha256>     { -> e <- e, ee, s, es -> s, se } }
 
-    fn load() -> VectorFile {
-        let raw = std::fs::read_to_string(SHA256_VECTORS_PATH).unwrap_or_else(|e| {
-            panic!(
-                "missing {SHA256_VECTORS_PATH}: run `cargo test --test noise_kat \
-                 generate_noise_kat_sha256_vectors -- --ignored` first ({e})"
-            )
-        });
-        serde_json::from_str(&raw).expect("valid noise KAT json")
+    fn load() -> Option<VectorFile> {
+        let raw = common::vectors::read_to_string(SHA256_VECTORS_PATH)?;
+        Some(serde_json::from_str(&raw).expect("valid noise KAT json"))
     }
 
     #[test]
     fn noise_kat_sha256_n() {
-        let file = load();
+        let Some(file) = load() else {
+            return;
+        };
         let v = vector(&file, "Noise_N_P256_ChaChaPoly_SHA256");
 
         let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
@@ -869,7 +896,9 @@ mod sha256 {
 
     #[test]
     fn noise_kat_sha256_ikpsk1() {
-        let file = load();
+        let Some(file) = load() else {
+            return;
+        };
         // 35 bytes: the one protocol name in this crate that exceeds its
         // HASHLEN, so the frozen bytes below are what pins the hashing
         // branch of `SymmetricState::initialize` against snow.
@@ -914,7 +943,9 @@ mod sha256 {
 
     #[test]
     fn noise_kat_sha256_xx() {
-        let file = load();
+        let Some(file) = load() else {
+            return;
+        };
         let v = vector(&file, "Noise_XX_P256_ChaChaPoly_SHA256");
 
         let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));

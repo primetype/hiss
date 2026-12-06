@@ -8,6 +8,10 @@
 //! `tests/vectors/cacophony/PROVENANCE.md` for the pins, the filter, and the
 //! licence chain.
 //!
+//! The vectors are in the repository only: the published crate leaves
+//! `tests/vectors/` out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
+//!
 //! This file is deliberately **separate** from `tests/noise_kat.rs`, which
 //! holds the frozen `P256` vectors. Those are agreement-with-`snow` by
 //! necessity — P-256 is not in the Noise specification and no third-party
@@ -102,10 +106,8 @@ use hiss::provider::EphemeralOnly;
 use hiss::psk::Psk;
 use serde::{Deserialize, Serialize};
 
-const VECTORS_PATH: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/cacophony/cacophony.json"
-);
+/// Under `tests/vectors/`, in the repository only: see `tests/common/vectors.rs`.
+const VECTORS: &str = "cacophony/cacophony.json";
 
 /// The payload byte-length of each of a vector's six messages.
 ///
@@ -168,14 +170,12 @@ struct Message {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-fn load() -> VectorFile {
-    let raw = std::fs::read_to_string(VECTORS_PATH).unwrap_or_else(|e| {
-        panic!(
-            "missing {VECTORS_PATH}: run `CACOPHONY_SRC=… cargo test --all-features \
-             --test noise_cacophony extract_cacophony_subset -- --ignored` first ({e})"
-        )
-    });
-    serde_json::from_str(&raw).expect("valid cacophony json")
+/// `None` only in a crate unpacked from a package, which does not hold the
+/// vectors (`tests/common/vectors.rs`). In the repository a missing corpus
+/// fails; `extract_cacophony_subset` below regenerates it.
+fn load() -> Option<VectorFile> {
+    let raw = common::vectors::read_to_string(VECTORS)?;
+    Some(serde_json::from_str(&raw).expect("valid cacophony json"))
 }
 
 fn vector<'a>(file: &'a VectorFile, protocol_name: &str) -> &'a Vector {
@@ -523,7 +523,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_n() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_N_", $suite));
 
                 // N's one message is also its last, so the writer yields its
@@ -540,7 +542,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_k() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_K_", $suite));
 
                 // Both statics are pre-messages, so both are constructor
@@ -562,7 +566,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_kpsk0() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_Kpsk0_", $suite));
 
                 // `psk` is a message token, so it is a writer argument; the
@@ -588,7 +594,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_ikpsk1() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IKpsk1_", $suite));
 
                 // msg1: -> e, es, s, ss, psk [16]
@@ -621,7 +629,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_ik() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IK_", $suite));
 
                 let (msg1, hs) = IK::initiator(init_provider(v), &prologue(v), remote_static(v))
@@ -643,7 +653,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_nk() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NK_", $suite));
 
                 // NK's initiator is anonymous: no static of its own.
@@ -666,7 +678,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_ix() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IX_", $suite));
 
                 // No pre-messages, so the constructor is infallible; the
@@ -698,7 +712,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_xk() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XK_", $suite));
 
                 let (msg1, hs) = XK::initiator(init_provider(v), &prologue(v), remote_static(v))
@@ -727,7 +743,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_nn() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NN_", $suite));
 
                 // `-> e [16]` closes before any DH, so msg1's payload rides
@@ -752,7 +770,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_xx() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XX_", $suite));
 
                 let (msg1, hs) = XX::initiator(init_provider(v), &prologue(v))
@@ -786,7 +806,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_x() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_X_", $suite));
 
                 // X is IK's msg1 with no reply: the initiator pre-knows the
@@ -805,7 +827,9 @@ macro_rules! cacophony_suite {
             /// the responder's static is ever revealed.
             #[test]
             fn cacophony_nx() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NX_", $suite));
 
                 let (msg1, hs) = NX::initiator(init_provider(v), &prologue(v))
@@ -836,7 +860,9 @@ macro_rules! cacophony_suite {
             /// ours, sent encrypted in msg3.
             #[test]
             fn cacophony_xn() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XN_", $suite));
 
                 let (msg1, hs) = XN::initiator(init_provider(v), &prologue(v))
@@ -867,7 +893,9 @@ macro_rules! cacophony_suite {
             /// the wire and nothing is revealed to us.
             #[test]
             fn cacophony_kn() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KN_", $suite));
 
                 // `-> s` is our own static: a constructor argument, and the
@@ -894,7 +922,9 @@ macro_rules! cacophony_suite {
             /// encrypted: the zero-RTT pattern.
             #[test]
             fn cacophony_kk() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KK_", $suite));
 
                 // Both pre-messages, in pattern order: `-> s` (ours) then
@@ -926,7 +956,9 @@ macro_rules! cacophony_suite {
             /// msg2.
             #[test]
             fn cacophony_kx() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KX_", $suite));
 
                 let (msg1, hs) = KX::initiator(init_provider(v), &prologue(v), init_static(v))
@@ -956,7 +988,9 @@ macro_rules! cacophony_suite {
             /// keys the cipher.
             #[test]
             fn cacophony_in() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IN_", $suite));
 
                 // No pre-messages, so the constructor is infallible and the
@@ -980,7 +1014,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_nnpsk0() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NNpsk0_", $suite));
 
                 // msg1: -> psk, e [16] — the psk keys the cipher before
@@ -1009,7 +1045,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_nnpsk2() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NNpsk2_", $suite));
 
                 let (msg1, hs) = NNpsk2::initiator(init_provider(v), &prologue(v))
@@ -1037,7 +1075,9 @@ macro_rules! cacophony_suite {
 
             #[test]
             fn cacophony_xxpsk3() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XXpsk3_", $suite));
 
                 let (msg1, hs) = XXpsk3::initiator(init_provider(v), &prologue(v))
@@ -1095,7 +1135,9 @@ macro_rules! cacophony_suite {
             /// outbound, and the final msg3 read reveals the initiator's.
             #[test]
             fn cacophony_xx_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XX_", $suite));
 
                 let hs = XX::responder(resp_provider(v), &prologue(v));
@@ -1142,7 +1184,9 @@ macro_rules! cacophony_suite {
             /// mid-handshake, and msg2 is ours to write.
             #[test]
             fn cacophony_ik_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IK_", $suite));
 
                 // `<- s` is the responder's own static, so it is a
@@ -1184,7 +1228,9 @@ macro_rules! cacophony_suite {
             /// that suspension leaves no trace in the transcript.
             #[test]
             fn cacophony_ik_responder_staged() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IK_", $suite));
 
                 let hs = IK::responder(resp_provider(v), &prologue(v), resp_static(v)).unwrap();
@@ -1220,7 +1266,9 @@ macro_rules! cacophony_suite {
             /// it protects, so the plain read takes the PSK as an argument.
             #[test]
             fn cacophony_ikpsk1_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IKpsk1_", $suite));
 
                 let hs = IKpsk1::responder(resp_provider(v), &prologue(v), resp_static(v)).unwrap();
@@ -1262,7 +1310,9 @@ macro_rules! cacophony_suite {
             /// implementation's point.
             #[test]
             fn cacophony_ikpsk1_responder_staged() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IKpsk1_", $suite));
 
                 let hs = IKpsk1::responder(resp_provider(v), &prologue(v), resp_static(v)).unwrap();
@@ -1299,7 +1349,9 @@ macro_rules! cacophony_suite {
             /// revealed — the initiator stays anonymous throughout.
             #[test]
             fn cacophony_nk_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NK_", $suite));
 
                 let hs = NK::responder(resp_provider(v), &prologue(v), resp_static(v)).unwrap();
@@ -1329,7 +1381,9 @@ macro_rules! cacophony_suite {
             /// constructor takes none and is infallible.
             #[test]
             fn cacophony_nn_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NN_", $suite));
 
                 let hs = NN::responder(resp_provider(v), &prologue(v));
@@ -1361,7 +1415,9 @@ macro_rules! cacophony_suite {
             /// the initiator's arrives in msg1's `s`, ours leaves in msg2's.
             #[test]
             fn cacophony_ix_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IX_", $suite));
 
                 // No pre-messages, so the constructor is infallible; our own
@@ -1399,7 +1455,9 @@ macro_rules! cacophony_suite {
             /// transport, and the initiator's static only arrives in msg3.
             #[test]
             fn cacophony_xk_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XK_", $suite));
 
                 let hs = XK::responder(resp_provider(v), &prologue(v), resp_static(v)).unwrap();
@@ -1450,7 +1508,9 @@ macro_rules! cacophony_suite {
             /// `N` from the other side: one message, anonymous sender.
             #[test]
             fn cacophony_n_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_N_", $suite));
 
                 let hs =
@@ -1475,7 +1535,9 @@ macro_rules! cacophony_suite {
             /// (theirs) then `<- s` (ours).
             #[test]
             fn cacophony_k_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_K_", $suite));
 
                 let hs = K::responder(
@@ -1503,7 +1565,9 @@ macro_rules! cacophony_suite {
             /// `read_message_1(&msg, &psk)` form.
             #[test]
             fn cacophony_kpsk0_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_Kpsk0_", $suite));
 
                 let hs = Kpsk0::responder(
@@ -1531,7 +1595,9 @@ macro_rules! cacophony_suite {
             /// to hand back beyond the payload.
             #[test]
             fn cacophony_x_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_X_", $suite));
 
                 let hs =
@@ -1558,7 +1624,9 @@ macro_rules! cacophony_suite {
             /// anonymous initiator gives us nothing to reveal.
             #[test]
             fn cacophony_nx_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NX_", $suite));
 
                 let hs = NX::responder(resp_provider(v), &prologue(v));
@@ -1590,7 +1658,9 @@ macro_rules! cacophony_suite {
             /// hold no static at all — msg3 reveals the initiator's.
             #[test]
             fn cacophony_xn_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XN_", $suite));
 
                 let hs = XN::responder(resp_provider(v), &prologue(v));
@@ -1635,7 +1705,9 @@ macro_rules! cacophony_suite {
             /// infallible even though it takes a pre-message argument.
             #[test]
             fn cacophony_kn_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KN_", $suite));
 
                 let hs = KN::responder(resp_provider(v), &prologue(v), resp_remote_static(v));
@@ -1665,7 +1737,9 @@ macro_rules! cacophony_suite {
             /// `KN` we do hold a local key and the constructor is fallible.
             #[test]
             fn cacophony_kk_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KK_", $suite));
 
                 // Pattern order again: `-> s` (theirs) then `<- s` (ours).
@@ -1704,7 +1778,9 @@ macro_rules! cacophony_suite {
             /// but our static goes out in msg2 as a writer argument.
             #[test]
             fn cacophony_kx_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_KX_", $suite));
 
                 let hs = KX::responder(resp_provider(v), &prologue(v), resp_remote_static(v));
@@ -1735,7 +1811,9 @@ macro_rules! cacophony_suite {
             /// rather than as an `Option` on a transport.
             #[test]
             fn cacophony_in_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_IN_", $suite));
 
                 let hs = IN::responder(resp_provider(v), &prologue(v));
@@ -1770,7 +1848,9 @@ macro_rules! cacophony_suite {
             /// first read.
             #[test]
             fn cacophony_nnpsk0_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NNpsk0_", $suite));
 
                 let hs = NNpsk0::responder(resp_provider(v), &prologue(v));
@@ -1800,7 +1880,9 @@ macro_rules! cacophony_suite {
             /// message we *write*, so it is a writer argument here.
             #[test]
             fn cacophony_nnpsk2_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_NNpsk2_", $suite));
 
                 let hs = NNpsk2::responder(resp_provider(v), &prologue(v));
@@ -1832,7 +1914,9 @@ macro_rules! cacophony_suite {
             /// static onto the transport.
             #[test]
             fn cacophony_xxpsk3_responder() {
-                let file = load();
+                let Some(file) = load() else {
+                    return;
+                };
                 let v = load_vector(&file, concat!("Noise_XXpsk3_", $suite));
 
                 let hs = XXpsk3::responder(resp_provider(v), &prologue(v));
@@ -2055,7 +2139,9 @@ fn every_vendored_suite_is_instantiated() {
 
     // The corpus is exactly the instantiated matrix: no vendored vector
     // without a replay, no replay without a vector.
-    let file = load();
+    let Some(file) = load() else {
+        return;
+    };
     assert_eq!(
         file.vectors.len(),
         PATTERNS.len() * SUITES.len(),
@@ -2135,6 +2221,6 @@ mod extract {
 
         let mut out = serde_json::to_string_pretty(&file).expect("serialize");
         out.push('\n');
-        std::fs::write(VECTORS_PATH, out).expect("write vendored corpus");
+        std::fs::write(common::vectors::path(VECTORS), out).expect("write vendored corpus");
     }
 }

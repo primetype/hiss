@@ -5,6 +5,8 @@
 use rand::{TryCryptoRng, TryRng};
 use std::convert::Infallible;
 
+pub mod vectors;
+
 /// A deterministic RNG that replays a fixed, pre-scripted byte stream.
 ///
 /// Drop it into [`hiss::provider::EphemeralOnly`] in place of a real

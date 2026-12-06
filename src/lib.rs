@@ -503,6 +503,13 @@ pub mod provider;
 pub mod psk;
 pub mod zeroize;
 
+// The unit tests that replay vendored vectors read them through the same
+// helper as the integration tests: the vectors are in the repository, not in
+// the published crate, and that helper alone decides what a missing one means.
+#[cfg(test)]
+#[path = "../tests/common/vectors.rs"]
+mod test_vectors;
+
 /// The [`rand_core`] version this crate compiled against, re-exported.
 ///
 /// `hiss` names `rand_core`'s traits in its *public* bounds —

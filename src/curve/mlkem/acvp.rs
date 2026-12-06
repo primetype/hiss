@@ -19,19 +19,24 @@
 //!   `from_seed(d ‖ z)` and must reproduce `ek` and `dk`; decapsulating `c`
 //!   must give `k`, for valid and modified ciphertexts alike (implicit
 //!   rejection).
+//!
+//! The vectors are in the repository only: the published crate leaves
+//! `tests/vectors/` out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 use super::tests::Recorder;
 use super::*;
 use crate::provider::{CryptoKeyProvider, EphemeralOnly, KemProvider};
 use serde::Deserialize;
 
-fn load(name: &str) -> File {
-    let path = format!(
-        "{}/tests/vectors/mlkem/acvp/{name}.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+/// `None` only in a crate unpacked from a package, which does not hold the
+/// vectors: see [`crate::test_vectors`].
+fn load(name: &str) -> Option<File> {
+    let rel = format!("mlkem/acvp/{name}.json");
+    let text = crate::test_vectors::read_to_string(&rel)?;
+    let parsed = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{}: {e}", crate::test_vectors::path(&rel).display()));
+    Some(parsed)
 }
 
 #[derive(Deserialize)]
@@ -164,8 +169,8 @@ run_set!(
     MlKem1024Ciphertext
 );
 
-fn run(name: &str) -> [Ran; 2] {
-    let f = load(name);
+fn run(name: &str) -> Option<[Ran; 2]> {
+    let f = load(name)?;
     assert_eq!(f.algorithm, "ML-KEM");
     let mut ran = [Ran::default(), Ran::default()];
     for g in &f.test_groups {
@@ -175,7 +180,7 @@ fn run(name: &str) -> [Ran; 2] {
             other => panic!("{name}: parameter set {other} should have been filtered out"),
         }
     }
-    ran
+    Some(ran)
 }
 
 #[test]
@@ -184,7 +189,10 @@ fn acvp_keygen() {
         keygen: 25,
         ..Ran::default()
     };
-    assert_eq!(run("ML-KEM-keyGen-FIPS203"), [want(), want()]);
+    let Some(ran) = run("ML-KEM-keyGen-FIPS203") else {
+        return;
+    };
+    assert_eq!(ran, [want(), want()]);
 }
 
 #[test]
@@ -195,7 +203,10 @@ fn acvp_encap_decap() {
         ek_fail: 5,
         ..Ran::default()
     };
-    assert_eq!(run("ML-KEM-encapDecap-FIPS203"), [want(), want()]);
+    let Some(ran) = run("ML-KEM-encapDecap-FIPS203") else {
+        return;
+    };
+    assert_eq!(ran, [want(), want()]);
 }
 
 #[test]
@@ -207,5 +218,8 @@ fn acvp_encap_decap_tr1() {
         decaps: 15,
         ..Ran::default()
     };
-    assert_eq!(run("ML-KEM-encapDecap-FIPS203-tr1"), [want(), want()]);
+    let Some(ran) = run("ML-KEM-encapDecap-FIPS203-tr1") else {
+        return;
+    };
+    assert_eq!(ran, [want(), want()]);
 }

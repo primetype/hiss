@@ -13,6 +13,10 @@
 //!
 //! Vectors are vendored under `tests/vectors/wycheproof/` (Apache-2.0; see
 //! that directory's `PROVENANCE.md`).
+//!
+//! They are in the repository only: the published crate leaves `tests/vectors/`
+//! out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 use super::{P256Signature, P256r1PrivateKey, P256r1PublicKey};
 use serde::Deserialize;
@@ -37,10 +41,8 @@ fn scalar32(hex_str: &str) -> Option<[u8; 32]> {
 
 // ── ECDSA ───────────────────────────────────────────────────────
 
-const ECDSA_VECTORS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/wycheproof/ecdsa_secp256r1_sha256_test.json"
-));
+/// Under `tests/vectors/`, in the repository only: see [`crate::test_vectors`].
+const ECDSA_VECTORS: &str = "wycheproof/ecdsa_secp256r1_sha256_test.json";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,7 +78,10 @@ struct EcdsaCase {
 
 #[test]
 fn wycheproof_ecdsa_secp256r1_sha256() {
-    let file: EcdsaFile = serde_json::from_str(ECDSA_VECTORS).expect("valid wycheproof json");
+    let Some(json) = crate::test_vectors::read_to_string(ECDSA_VECTORS) else {
+        return;
+    };
+    let file: EcdsaFile = serde_json::from_str(&json).expect("valid wycheproof json");
 
     let mut total = 0usize;
     let mut mismatches: Vec<String> = Vec::new();
@@ -126,10 +131,8 @@ fn wycheproof_ecdsa_secp256r1_sha256() {
 
 // ── ECDH ────────────────────────────────────────────────────────
 
-const ECDH_VECTORS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/wycheproof/ecdh_secp256r1_ecpoint_test.json"
-));
+/// Under `tests/vectors/`, in the repository only: see [`crate::test_vectors`].
+const ECDH_VECTORS: &str = "wycheproof/ecdh_secp256r1_ecpoint_test.json";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -171,7 +174,10 @@ fn ecdh(private: &str, public: &str) -> Option<[u8; 32]> {
 
 #[test]
 fn wycheproof_ecdh_secp256r1() {
-    let file: EcdhFile = serde_json::from_str(ECDH_VECTORS).expect("valid wycheproof json");
+    let Some(json) = crate::test_vectors::read_to_string(ECDH_VECTORS) else {
+        return;
+    };
+    let file: EcdhFile = serde_json::from_str(&json).expect("valid wycheproof json");
 
     let mut total = 0usize;
     let mut mismatches: Vec<String> = Vec::new();

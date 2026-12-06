@@ -233,8 +233,8 @@ against a third-party vector — but those are test declarations, not supported 
 they have no P-256 vectors, no negative tests and no entry in [SECURITY.md](SECURITY.md).
 Conformance of the classical patterns is anchored against
 [`snow`](https://crates.io/crates/snow) — by the frozen vectors snow generated, which
-every build replays, and by the live interop suite in `hiss-interop`, which runs
-occasionally. What is planned beyond
+every `cargo test` in the repository replays, and by the live interop suite in
+`hiss-interop`, which runs occasionally. What is planned beyond
 this — and what is deliberately not — is in [TODO.md](TODO.md).
 
 There is no default suite — every `noise!` declaration names its key agreement (an ML-KEM
@@ -606,7 +606,9 @@ feature that turns the library's API on or off: `noise!` needs none, because
 ## How this is tested
 
 No audit has happened. This is what stands in for one — every row but the first runs in
-CI on each commit, except the live clatter interop the PQNoise row mentions.
+CI on each commit, except the live clatter interop the PQNoise row mentions. The vector
+files these rows replay (known-answer, Wycheproof, CAVP) live in the repository, under
+`tests/vectors/`, and are not part of the published crate: run those tests from a clone.
 
 | Check | What it establishes |
 |-------|---------------------|

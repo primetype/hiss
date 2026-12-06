@@ -26,19 +26,24 @@
 //! an expanded decapsulation key as input
 //! (`mlkem_*_semi_expanded_decaps_test.json`) are not vendored: `hiss`
 //! imports no expanded key.
+//!
+//! The vectors are in the repository only: the published crate leaves
+//! `tests/vectors/` out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 use super::tests::Recorder;
 use super::*;
 use crate::provider::{CryptoKeyProvider, EphemeralOnly, KemProvider};
 use serde::Deserialize;
 
-fn load(name: &str) -> File {
-    let path = format!(
-        "{}/tests/vectors/mlkem/wycheproof/{name}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path}: {e}"))
+/// `None` only in a crate unpacked from a package, which does not hold the
+/// vectors: see [`crate::test_vectors`].
+fn load(name: &str) -> Option<File> {
+    let rel = format!("mlkem/wycheproof/{name}");
+    let text = crate::test_vectors::read_to_string(&rel)?;
+    let parsed = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{}: {e}", crate::test_vectors::path(&rel).display()));
+    Some(parsed)
 }
 
 #[derive(Deserialize)]
@@ -82,16 +87,17 @@ fn hx(s: &str) -> Vec<u8> {
     hex::decode(s).unwrap()
 }
 
-/// Every case of a file, checked against the declared count and parameter set.
-fn cases(name: &str, set: &str) -> Vec<Case> {
-    let f = load(name);
+/// Every case of a file, checked against the declared count and parameter
+/// set; `None` as for [`load`].
+fn cases(name: &str, set: &str) -> Option<Vec<Case>> {
+    let f = load(name)?;
     let mut out = Vec::new();
     for g in f.test_groups {
         assert_eq!(g.parameter_set, set, "{name}");
         out.extend(g.tests);
     }
     assert_eq!(out.len(), f.number_of_tests, "{name}: numberOfTests");
-    out
+    Some(out)
 }
 
 /// What a file's run decided, by class.
@@ -113,7 +119,11 @@ macro_rules! wycheproof_set {
             #[test]
             fn keygen_seed() {
                 let mut tally = Tally::default();
-                for t in cases(concat!("mlkem_", $file, "_keygen_seed_test.json"), $set) {
+                let Some(all) = cases(concat!("mlkem_", $file, "_keygen_seed_test.json"), $set)
+                else {
+                    return;
+                };
+                for t in all {
                     let tc = t.tc_id;
                     assert_eq!(t.result, "valid", "tc {tc}: undecided result");
                     let seed = hx(&t.seed);
@@ -141,7 +151,10 @@ macro_rules! wycheproof_set {
             #[test]
             fn encaps() {
                 let mut tally = Tally::default();
-                for t in cases(concat!("mlkem_", $file, "_encaps_test.json"), $set) {
+                let Some(all) = cases(concat!("mlkem_", $file, "_encaps_test.json"), $set) else {
+                    return;
+                };
+                for t in all {
                     let tc = t.tc_id;
                     let ek = hx(&t.ek);
                     match t.result.as_str() {
@@ -190,7 +203,10 @@ macro_rules! wycheproof_set {
             fn decaps_seed_format() {
                 let mut tally = Tally::default();
                 let p = EphemeralOnly::new(Recorder::new(&[]));
-                for t in cases(concat!("mlkem_", $file, "_test.json"), $set) {
+                let Some(all) = cases(concat!("mlkem_", $file, "_test.json"), $set) else {
+                    return;
+                };
+                for t in all {
                     let tc = t.tc_id;
                     let seed = hx(&t.seed);
                     let c = hx(&t.c);

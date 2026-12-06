@@ -3,13 +3,17 @@
 //! a private key whose public key is `(QIUTx, QIUTy)`, the peer point
 //! `(QCAVSx, QCAVSy)` must parse, and the agreement must give `ZIUT`.
 //!
-//! Vendored under `tests/vectors/cavp/` (see its `PROVENANCE.md`).
+//! Vendored under `tests/vectors/cavp/` (see its `PROVENANCE.md`), in the
+//! repository only: the published crate leaves `tests/vectors/` out, and a
+//! test run from it checks nothing here (see `tests/common/vectors.rs`).
+
+mod common;
 
 use hiss::curve::p384::{P384r1PrivateKey, P384r1PublicKey};
 use hiss::curve::p521::{P521r1PrivateKey, P521r1PublicKey};
 
-const P384: &str = include_str!("vectors/cavp/KAS_ECC_CDH_PrimitiveTest_P-384.txt");
-const P521: &str = include_str!("vectors/cavp/KAS_ECC_CDH_PrimitiveTest_P-521.txt");
+const P384: &str = "cavp/KAS_ECC_CDH_PrimitiveTest_P-384.txt";
+const P521: &str = "cavp/KAS_ECC_CDH_PrimitiveTest_P-521.txt";
 
 struct Vector {
     count: u32,
@@ -71,7 +75,10 @@ fn sec1(x: &[u8], y: &[u8]) -> Vec<u8> {
 
 #[test]
 fn cavp_ecc_cdh_p384() {
-    let vectors = parse(P384, "[P-384]", 48);
+    let Some(text) = common::vectors::read_to_string(P384) else {
+        return;
+    };
+    let vectors = parse(&text, "[P-384]", 48);
     assert_eq!(vectors.len(), 25);
     for v in &vectors {
         let sk = P384r1PrivateKey::from_bytes(v.d_iut.clone().try_into().unwrap()).unwrap();
@@ -93,7 +100,10 @@ fn cavp_ecc_cdh_p384() {
 
 #[test]
 fn cavp_ecc_cdh_p521() {
-    let vectors = parse(P521, "[P-521]", 66);
+    let Some(text) = common::vectors::read_to_string(P521) else {
+        return;
+    };
+    let vectors = parse(&text, "[P-521]", 66);
     assert_eq!(vectors.len(), 25);
     for v in &vectors {
         let sk = P521r1PrivateKey::from_bytes(v.d_iut.clone().try_into().unwrap()).unwrap();

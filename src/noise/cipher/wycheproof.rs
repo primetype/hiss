@@ -23,6 +23,10 @@
 //!
 //! Vectors are vendored under `tests/vectors/wycheproof/` (Apache-2.0; see
 //! that directory's `PROVENANCE.md`).
+//!
+//! They are in the repository only: the published crate leaves `tests/vectors/`
+//! out, and a test run from it checks nothing here (see
+//! `tests/common/vectors.rs`).
 
 use cryptoxide::aes_gcm::{AesGcm256, DecryptionResult, Tag};
 use serde::Deserialize;
@@ -30,10 +34,8 @@ use serde::Deserialize;
 #[cfg(doc)]
 use super::Cipher;
 
-const VECTORS: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/vectors/wycheproof/aes_gcm_test.json"
-));
+/// Under `tests/vectors/`, in the repository only: see [`crate::test_vectors`].
+const VECTORS: &str = "wycheproof/aes_gcm_test.json";
 
 /// Noise §12.4's three parameters, as Wycheproof spells them (in bits).
 const KEY_SIZE: u32 = 256;
@@ -82,7 +84,10 @@ fn decode(hex_str: &str) -> Vec<u8> {
 
 #[test]
 fn wycheproof_aes_gcm_256_96_128() {
-    let file: VectorFile = serde_json::from_str(VECTORS).expect("valid wycheproof json");
+    let Some(json) = crate::test_vectors::read_to_string(VECTORS) else {
+        return;
+    };
+    let file: VectorFile = serde_json::from_str(&json).expect("valid wycheproof json");
 
     // The file is the file we think it is, before any crypto runs.
     assert_eq!(file.algorithm, "AES-GCM", "wrong Wycheproof corpus");

@@ -53,6 +53,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that updates `hiss` (a `--locked` build needs that lockfile refreshed
   first).
 
+- **The test vectors are no longer published with the crate.**
+  `tests/vectors/` (Wycheproof, NIST ACVP and CAVP, the Noise and PQNoise
+  known-answer corpora) stays in the repository and is left out of the
+  package, which keeps the package well under crates.io's 10 MB limit as
+  corpora are added. The rest of `tests/` still ships, and `cargo test` on
+  the published crate still builds and passes: each vector-driven test
+  finds no vectors there, says on stderr that they are not part of the
+  published crate and live in the repository, and checks nothing. To run
+  the known-answer and Wycheproof tests, run `cargo test` in a clone of the
+  repository. There a missing or renamed vector file is a test failure
+  naming the path, never a skip: one helper, `tests/common/vectors.rs`,
+  makes that decision for every vector reader. It takes a tree for a
+  package only when its `Cargo.toml` starts with the generated-file header
+  cargo writes into every package (and that `cargo vendor` keeps, from the
+  registry or from git) and `hiss-macros/`, which the package leaves out,
+  is absent; the repository meets neither condition. The vector tests that
+  read their files at compile time (Wycheproof P-256, P-384, P-521 and
+  AES-GCM, and NIST CAVP) now read them at run time; no test was removed
+  or renamed and no assertion changed, and `tests/vector_source.rs` pins
+  the helper's decision.
+
 ### Security
 
 - **Security note: no constant-time claim for the software P-256, P-384 and
