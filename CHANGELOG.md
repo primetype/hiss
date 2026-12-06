@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-06
+
+Documentation: `SECURITY.md` and the type-level examples lead with the
+PQNoise handshakes. No API or wire change. Released with `hiss-macros`
+0.4.2, in which only a source comment changes.
+
 ### Documentation
 
 - **SECURITY.md leads with the post-quantum handshakes.** The Scope table
@@ -25,7 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   patterns too. Examples whose subject is classical (a classical pattern's
   wire name, the classical `IKpsk1` ceremony, the P-256 Secure Enclave
   provider, the Diffie–Hellman token rules) stay classical and say so.
-  Documentation only: no API or wire change.
+  The `XX` pattern's page describes it as classical Noise's interactive,
+  mutually-authenticated handshake. Documentation only: no API or wire
+  change.
 
 ## [0.5.1] - 2026-12-05
 

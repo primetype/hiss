@@ -319,7 +319,7 @@ hiss_macros::noise! {
 }
 
 hiss_macros::noise! {
-    /// `XX` — the canonical interactive, mutually-authenticated handshake
+    /// `XX` — classical Noise's interactive, mutually-authenticated handshake
     /// over **three messages** with **no pre-messages**. Both parties
     /// transmit their static keys *during* the handshake, and both do so
     /// **encrypted** (after `ee` keys the cipher), so **both identities are
