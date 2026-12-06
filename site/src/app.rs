@@ -135,7 +135,7 @@ fn Hero() -> impl IntoView {
     view! {
         <header class="text-center lg:flex-1 lg:text-left">
             <p class="mb-5 text-[clamp(11px,0.75vw,13px)] uppercase tracking-[0.16em] text-silver-dim">
-                "post-quantum noise · rust · sans-io"
+                "rust · sans-io"
             </p>
             <h1 class="mx-auto max-w-[20ch] text-[clamp(30px,3.4vw,58px)] font-semibold leading-[1.12] tracking-tight text-silver-bright [text-wrap:balance] lg:mx-0">
                 "Encrypted, authenticated channels between two peers you control."
