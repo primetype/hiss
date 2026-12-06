@@ -1,0 +1,57 @@
+name: Release
+
+# A GitHub Release for every release tag.
+#
+# `cargo release` pushes one tag per released crate (CLAUDE.md, "Releasing"):
+# `v<x.y.z>` for hiss, `hiss-macros-v<x.y.z>` and `hiss-apple-v<x.y.z>`. This
+# workflow turns each into a GitHub Release whose notes are that version's
+# section of the crate's changelog — see scripts/github-release.sh. Only a
+# hiss release is marked "latest", so
+# https://github.com/primetype/hiss/releases/latest always names the newest
+# hiss.
+#
+# It is not a gate and publishes nothing to crates.io: by the time a tag
+# exists, `cargo release` has already published the crate. A failure here
+# leaves the crates.io release as it is; dispatch the workflow by hand with
+# the tag to try again, or to create the Release of an older tag.
+
+on:
+  push:
+    tags:
+      - "v[0-9]*"
+      - "hiss-macros-v[0-9]*"
+      - "hiss-apple-v[0-9]*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag (v0.5.1, hiss-macros-v0.4.1, hiss-apple-v0.1.0)"
+        required: true
+        type: string
+
+# Creating a Release needs write access to contents; nothing else is granted.
+permissions:
+  contents: write
+
+# One run per tag, never cancelled halfway through a `gh release` call.
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      # Full history: the script compares against every `v*` tag to decide
+      # whether this release is the latest, and `fetch-depth: 0` is what
+      # brings the tags in.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The tag reaches the script through the environment, never through
+      # the shell text of this step.
+      - name: create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: scripts/github-release.sh "$TAG"
