@@ -8,22 +8,22 @@
 //!
 //! ```text
 //! noise! {
-//!     /// Ceremony channel between two enrolled devices.
-//!     pub IKpsk1<X25519, ChaChaPoly, Blake2b> {
+//!     /// Enrolment channel between a device and the hub it was enrolled with.
+//!     pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
 //!         <- s
 //!         ...
-//!         -> e, es, s, ss, psk
-//!         <- e, ee, se
+//!         -> skem, e, s, psk
+//!         <- ekem, skem
 //!     }
 //! }
 //! ```
 //!
 //! Lines before the `...` separator are pre-messages; lines after it
 //! are the handshake messages. Without a `...` the whole body is
-//! handshake messages (patterns like `NN`/`XX` have no pre-messages).
+//! handshake messages (patterns like `pqXX`/`XX` have no pre-messages).
 //!
 //! A handshake message line may end with a bracketed length, e.g.
-//! `-> e, es, s, ss [12]`: the message carries a 12-byte application
+//! `-> skem, e, s [12]`: the message carries a 12-byte application
 //! payload as its tail (Noise sanctions a payload on every handshake
 //! message). The suffix is this DSL's one extension to the
 //! specification's notation — the spec's tables leave payloads

@@ -1,8 +1,12 @@
 # Security Policy
 
-`hiss` is a maximally-static implementation of a curated subset of the
-[Noise Protocol Framework](https://noiseprotocol.org/), with a pluggable
-crypto-provider abstraction (software and Apple Secure Enclave backends).
+`hiss` is a maximally-static implementation of post-quantum handshakes
+(PQNoise, over ML-KEM) and, for peers that speak classical Noise, of a curated
+subset of the [Noise Protocol Framework](https://noiseprotocol.org/), the
+classical Diffie–Hellman suites, with a pluggable crypto-provider abstraction
+(software and Apple Secure Enclave backends). PQNoise is a published design
+(ACM CCS 2022), not yet a standard: it builds on Noise and is not part of the
+Noise specification.
 
 > ⚠️ **`hiss` is pre-1.0 (`0.5.x`) and has not been independently audited.**
 > Do not use it to protect anything you cannot afford to lose. The API and the
@@ -50,12 +54,26 @@ Noise matrix. The security claims below apply only to this surface:
 
 | Component | Supported |
 |-----------|-----------|
-| Handshake patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` — the seventeen markers in `hiss::noise::pattern`: **all fifteen** of the specification's fundamental patterns plus two PSK variants (`Kpsk0`, `IKpsk1`). Any other pattern declared with `noise!` is outside this table and carries none of the claims below — including `NNpsk0`, `NNpsk2` and `XXpsk3`, which the test suite declares to exercise the macro's `psk` token at every position |
-| Noise DH curves | NIST **P-256**, **P-384** and **P-521** (Noise names `P256`, `P384`, `P521` — unofficial registry names, not curves in the specification; P-384 and P-521 are DH-only and software-only), **X25519** (the Noise `25519` curve, Curve25519 / RFC 7748), and **X448** (the Noise `448` curve, RFC 7748) |
+| PQNoise handshake patterns | `pqN`, `pqNN`, `pqNK`, `pqNX`, `pqKN`, `pqKK`, `pqKX`, `pqXN`, `pqXK`, `pqXX`, `pqIN`, `pqIK`, `pqIX`, `pqIKpsk1` — the fourteen markers in `hiss::noise::pattern::pq`: the thirteen of the PQNoise paper and `pqIKpsk1`, which the paper does not define. See [PQNoise handshakes](#pqnoise-handshakes) |
+| KEMs (PQNoise patterns) | **ML-KEM-768** and **ML-KEM-1024** (FIPS 203; Noise names `MLKEM768`, `MLKEM1024` — an unofficial convention) |
+| Classical handshake patterns, for peers that speak classical Noise | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` — the seventeen markers in `hiss::noise::pattern`: **all fifteen** of the specification's fundamental patterns plus two PSK variants (`Kpsk0`, `IKpsk1`). Any other pattern declared with `noise!` is outside this table and carries none of the claims below — including `NNpsk0`, `NNpsk2` and `XXpsk3`, which the test suite declares to exercise the macro's `psk` token at every position |
+| Noise DH curves (classical patterns) | NIST **P-256**, **P-384** and **P-521** (Noise names `P256`, `P384`, `P521` — unofficial registry names, not curves in the specification; P-384 and P-521 are DH-only and software-only), **X25519** (the Noise `25519` curve, Curve25519 / RFC 7748), and **X448** (the Noise `448` curve, RFC 7748) |
 | Signing curves | **Ed25519** (standalone signing; not a Noise DH curve — and since 0.3.0 not a `DhCurve` at all, so the type system enforces it) and **P-256** ECDSA (RFC 6979 deterministic nonces and low-S on the software backend; the Secure Enclave backend uses the platform's own nonces and does not normalize `s`) |
 | AEAD cipher | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash | **BLAKE2b-512**, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four (§12.5 SHA256, §12.6 SHA512, §12.7 BLAKE2s, §12.8 BLAKE2b) |
 | Backends | **Software** (default, all platforms incl. WASM) and **Apple Secure Enclave** (macOS/iOS, opt-in) |
+
+**PQNoise handshakes** — Noise patterns whose key agreement is ML-KEM-768 or
+ML-KEM-1024 (FIPS 203) instead of Diffie–Hellman — are provided as fourteen
+patterns in `hiss::noise::pattern::pq` (the thirteen of the PQNoise paper and
+`pqIKpsk1`). Their wire format, validity rules and per-pattern properties are
+specified in `docs/pqnoise.md`; their security caveats are in
+[PQNoise handshakes](#pqnoise-handshakes) below. Where this document does not
+name PQNoise, what it says about handshakes concerns the classical
+Diffie–Hellman patterns. What applies to ML-KEM as a primitive is in
+[Validated test vectors](#validated-test-vectors),
+[Randomness requirements](#randomness-requirements) and
+[Secret handling and zeroization](#secret-handling-and-zeroization).
 
 The Apple-platform companion crate `hiss-apple/` (Secure Enclave custody of
 static ML-KEM keys), a separate crate with its own version numbers, is not
@@ -95,18 +113,6 @@ welcome and are assessed against the claims
 > Ed25519 is exposed for **standalone** signing through the provider API; it is not
 > used as the curve inside a Noise pattern, and cannot be.
 
-**PQNoise handshakes** — Noise patterns whose key agreement is ML-KEM-768 or
-ML-KEM-1024 (FIPS 203) instead of Diffie–Hellman — are provided as fourteen
-patterns in `hiss::noise::pattern::pq` (the thirteen of the PQNoise paper and
-`pqIKpsk1`). Their wire format, validity rules and per-pattern properties are
-specified in `docs/pqnoise.md`; their security caveats are in
-[PQNoise handshakes](#pqnoise-handshakes) below. Everything else in this
-document about handshakes concerns the Diffie–Hellman patterns. What applies to
-ML-KEM as a primitive is in
-[Validated test vectors](#validated-test-vectors),
-[Randomness requirements](#randomness-requirements) and
-[Secret handling and zeroization](#secret-handling-and-zeroization).
-
 ## Threat model
 
 ### Adversary
@@ -120,7 +126,8 @@ party's host OS or RNG.
 ### In scope
 
 - Confidentiality and integrity of payloads, to the degree each handshake pattern
-  provides (see the table below).
+  provides (see [PQNoise handshakes](#pqnoise-handshakes) and the classical
+  per-pattern table below).
 - Sender/recipient authentication, to the degree each pattern provides.
 - Rejection of tampered handshake and transport messages, and of replayed and
   out-of-order messages on the in-order `Transport` (systematically tested; see
@@ -149,10 +156,25 @@ party's host OS or RNG.
 > `Transport::remote_static()` (and the handshake state's `remote_static()` or
 > `claimed_static()` accessor) but does **not** check it against any policy for
 > you; the application must compare it to its own trust store / allow-list and
-> reject unknown peers. See `examples/tcp_xx_channel.rs`.
+> reject unknown peers. See `examples/tcp_pqxx_channel.rs` (and, for a peer
+> that speaks classical Noise, `examples/tcp_xx_channel.rs`).
 >
-> And completing does not prove the same thing on both sides (Noise §7.7,
-> payload security properties). For the classical patterns:
+> And completing does not prove the same thing on both sides. In the
+> **PQNoise** patterns the deferral is in the types: a side whose peer is still
+> unproven completes into a `PendingTransport` and sees the peer only as
+> `Claimed` until `confirm()` accepts the peer's first transport record (see
+> [PQNoise handshakes](#pqnoise-handshakes)); a side that completes into a
+> `Transport` holds a peer static that is proven, or none at all where the
+> peer is anonymous. The exception is `PendingTransport::into_unverified()`, the
+> path for an application that confirms the peer itself (for example over
+> datagrams): its `Transport` holds the static the peer only claimed until a
+> record from the peer opens under the transport's receive key, which the
+> application, not hiss, observes.
+>
+> For the classical patterns, for peers that speak classical Noise, what
+> completion proves follows Noise §7.7 (payload security properties), and hiss
+> does not encode the cases below in its types: a classical responder gets a
+> full `Transport` whether or not the initiator is proven yet.
 >
 > - **The initiator's completion proves the responder** in NK, NX, KK, KX, XK,
 >   XX, IK, IKpsk1 and IX: the responder's last message has source property 2
@@ -175,30 +197,18 @@ party's host OS or RNG.
 >   anonymous. **A one-way sender's completion proves nothing about the
 >   recipient**: it never hears back.
 > - NN, and the anonymous side of NK, NX, XN, KN and IN, prove nothing.
->
-> hiss does not encode the classical cases above in its types: a classical
-> responder gets a full `Transport` either way. In the **PQNoise** patterns the
-> deferral is in the types: a side whose peer is still unproven completes into a
-> `PendingTransport` and sees the peer only as `Claimed` until `confirm()`
-> accepts the peer's first transport record (see
-> [PQNoise handshakes](#pqnoise-handshakes)); a side that completes into a
-> `Transport` holds a peer static that is proven, or none at all where the
-> peer is anonymous. The exception is `PendingTransport::into_unverified()`, the
-> path for an application that confirms the peer itself (for example over
-> datagrams): its `Transport` holds the static the peer only claimed until a
-> record from the peer opens under the transport's receive key, which the
-> application, not hiss, observes.
 
 ### Out of scope
 
 - A compromised host OS, a malicious or broken RNG supplied by the caller, or
   physical/hardware attacks beyond what the platform or Secure Enclave mitigates.
 - Traffic analysis (message sizes and timing of the application protocol itself).
-- Patterns, curves, ciphers, or hashes outside the [Scope](#scope) table.
-- Replay protection for the one-way patterns (`N`/`K`/`Kpsk0`/`X`) — they are one-shot
-  seals by construction; replay resistance is a property only of the interactive
-  handshakes, which is every other pattern in the [Scope](#scope) table. See the
-  per-pattern table.
+- Patterns, KEMs, curves, ciphers, or hashes outside the [Scope](#scope) table.
+- Replay protection for the one-way patterns (`pqN`, and the classical
+  `N`/`K`/`Kpsk0`/`X`) — they are one-shot seals by construction; among the
+  classical patterns, replay resistance is a property only of the interactive
+  handshakes, which is every other classical pattern in the [Scope](#scope)
+  table. See the per-pattern tables.
 - Replay and reordering protection in **datagram mode** (`Transport::into_datagram` /
   `into_datagram_with_epoch`). `DatagramRecv::decrypt_at` keeps no record of what it
   has opened: it accepts counters in any order (within the current and previous key
@@ -209,169 +219,6 @@ party's host OS or RNG.
   nonce-reuse safety still hold.
 - Anything a caller does with secret bytes after copying them out of a `hiss` type
   (e.g. via `seed()`).
-
-### Per-pattern security properties
-
-These follow the payload-security properties defined by the Noise specification for
-the one-way and interactive patterns. Two different things establish `hiss`'s
-conformance to them, and they are worth keeping apart.
-
-**What every build checks** is the **frozen** corpora: the P-256 known-answer
-vectors across all seventeen patterns, and the third-party `cacophony` corpus
-replayed over X25519 and X448 across all seventeen patterns in both roles. These are
-files of bytes; replaying them needs no second Noise implementation, so they run on
-every `cargo test` and in every release gate.
-
-**Where the P-256 bytes came from** is byte-for-byte agreement with
-[snow](https://crates.io/crates/snow), the reference implementation — **not** an
-independent standards-body vector set, because P-256 is not part of the Noise spec
-(see the provenance note under
-[Validated test vectors](#validated-test-vectors)). That agreement is a statement
-about generation time. It is *re-checked* live by the suite in the separate
-`hiss-interop` crate — over P-256 for eleven of the seventeen patterns (`N`, `K`,
-`Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`), and over X25519 across
-`N` / `IK` / `XX` (plus `N` / `NN` / `XX` / `IK` / `Kpsk0` with AESGCM) — which runs
-monthly, on pushes to `main` and on demand, rather than on every `cargo test`. `NX`,
-`XN`, `KN`, `KK`, `KX` and `IN` have no live counterpart: their frozen P-256 bytes are
-snow's output from the last `#[ignore]` generator run, and only the frozen replay
-checks `hiss` against them.
-
-| Pattern | Flow | Sender authentication | Confidentiality to recipient | Forward secrecy | Replay resistance | PSK |
-|---------|------|-----------------------|------------------------------|-----------------|-------------------|-----|
-| **N** | one message (`-> e, es`) | **none** — sender is anonymous | encrypted to the recipient's known static key | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
-| **K** | one message (`-> e, es, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH) | encrypted to the recipient's known static key | sender-side only | **no** (one-way) | — |
-| **Kpsk0** | one message (`-> psk, e, es, ss`) | sender's static key **plus a PSK** (a second factor) — but the static-key half is the same static–static `ss` DH as `K`'s and is **equally vulnerable to key-compromise impersonation**; the PSK is what an attacker additionally needs, not a repair of `ss`. (The specification tabulates no psk-modified pattern, so this is read across from `K`, whose msg1 this is with `psk` prepended.) | recipient's static key **plus the PSK** — an attacker needs the relevant private key *and* the PSK | sender-side only | **no** (one-way) | position 0 |
-| **IKpsk1** | two messages (`-> e, es, s, ss, psk` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` — **plus a PSK** | recipient's static key plus the PSK; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and its asymmetric authentication is only the static–static `ss` DH, so it is **KCI-forgeable** by an attacker who holds the responder's private key *and* the PSK — as in `Kpsk0`, the PSK is what such an attacker additionally needs, not a repair of `ss`; both harden once msg2 lands. The PSK does **not** stop the replay: an attacker replays recorded ciphertext and needs no PSK knowledge | position 1 |
-| **IK** | two messages (`-> e, es, s, ss` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` | encrypted to the recipient's known static key; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and it is authenticated only by the static–static `ss` DH, so it is **KCI-forgeable**; both harden once msg2 lands | — |
-| **NK** | two messages (`-> e, es` / `<- e, ee`) | **none for the initiator — it is anonymous** (no static key); the **responder is authenticated to the initiator** via the `es` DH that binds the responder's known static key | encrypted to the responder's known static key | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 payload is replayable** on its own, for the same reason as `IK`'s; unlike `IK` it carries no sender authentication at all, so there is no KCI clause | — |
-| **IX** | two messages (`-> e, s` / `<- e, ee, se, s, es`) | **mutual** — no pre-known statics: the initiator is authenticated to the responder via `se`, the responder to the initiator via `es`; both statics are sent in-handshake | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper**; the responder's static is sent in msg2 after `ee` and is encrypted | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **XK** | three messages (`-> e, es` / `<- e, ee` / `-> s, se`) | **mutual** — the responder is authenticated to the initiator via the `es` DH that binds the responder's known static key; the initiator is authenticated to the responder via `se` | encrypted to the responder's known static key; **the initiator's static identity is sent encrypted in msg3 (after `ee`) and is hidden from a passive eavesdropper** | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 payload is replayable** on its own, exactly as `NK`'s is, and likewise carries no sender authentication | — |
-| **NN** | two messages (`-> e` / `<- e, ee`) | **none — both parties are anonymous** (no static keys); **no protection against an active man-in-the-middle** | only against a **passive** eavesdropper, and only from msg2 onward — there are no static keys, so a passive observer cannot read the traffic once `ee` keys the cipher, but an active MITM can impersonate either side. A payload declared on msg1 (`-> e`) closes **before any DH** and therefore travels **in cleartext**, readable by anyone | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **XX** | three messages (`-> e` / `<- e, ee, s, es` / `-> s, se`) | **mutual** — no pre-known statics: the initiator is authenticated to the responder via `se`, the responder to the initiator via `es`; both statics are sent in-handshake | payload encrypted after `ee`; **both statics are sent encrypted (the responder's in msg2, the initiator's in msg3, both after `ee`), so both identities are hidden from a passive eavesdropper** | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **X** | one message (`-> e, es, s, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH); the sender's static is sent **encrypted in-band** (after `es`), not pre-shared | encrypted to the recipient's known static key; **the sender's identity is hidden from a passive eavesdropper** (its static rides encrypted after `es`) | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
-| **NX** | two messages (`-> e` / `<- e, ee, s, es`) | **responder only** — the initiator is anonymous (it has no static key); the responder is authenticated to the initiator via `es` | payload encrypted after `ee`; **the responder's static is sent encrypted in msg2, so it is hidden from a passive eavesdropper — but any anonymous initiator can ask for it**, since nothing gates the handshake | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **XN** | three messages (`-> e` / `<- e, ee` / `-> s, se`) | **initiator only** — the responder is anonymous (it has no static key); the initiator is authenticated to the responder via `se` | payload encrypted after `ee`; the initiator's static is sent encrypted in msg3, so it is hidden from a passive eavesdropper — but it is **sent to a responder that was never authenticated**, and an active MITM can impersonate that responder outright | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **KN** | two messages (`-> e` / `<- e, ee, se`), initiator's static pre-shared (`-> s`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`, but the responder sends before it has evidence binding the initiator's ephemeral to the pre-shared static, so the responder-to-initiator direction has only **weak** forward secrecy until the responder receives a transport message; nothing identifying is transmitted, though an **active** attacker impersonating the initiator who later obtains a candidate for the initiator's *private* key can confirm it | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **KK** | two messages (`-> e, es, ss` / `<- e, ee, se`), **both** statics pre-shared (`-> s`, `<- s`) | **mutual** — the responder via `es`/`ss`, the initiator via `ss` then `se`. The **msg1 (0-RTT) payload's** authentication rests on the static–static `ss` DH alone and is therefore **KCI-forgeable**; it hardens once msg2 lands | encrypted to the recipient's known static key; **nothing identifying is transmitted**, but a **passive** attacker can test candidate (responder private key, initiator public key) pairs against a recording | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, exactly as `IK`'s is | — |
-| **KX** | two messages (`-> e` / `<- e, ee, se, s, es`), initiator's static pre-shared (`-> s`) | **mutual** — the initiator via `se`, the responder via `es` | payload encrypted after `ee`; the responder's static is sent encrypted in msg2 but with only **weak** forward secrecy — the initiator's alleged ephemeral may have been forged by an active attacker, who could later compromise the **initiator's** static key, decrypt msg2, and learn which responder answered. The initiator's own pre-shared key carries `KN`'s active-attacker caveat | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-| **IN** | two messages (`-> e, s` / `<- e, ee, se`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper** — the weakest identity exposure of any pattern this crate ships, shared with `IX`. The responder sends before it has evidence binding the initiator's ephemeral to the static it was just shown, so its own sends have only **weak** forward secrecy until it receives a transport message | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
-
-Notes:
-
-- `N`, `K`, `Kpsk0`, and `X` are **one-way seals** (a single message, no response). They
-  provide no replay protection and only sender-side forward secrecy; they are
-  intended for encrypting data at rest to a known public key (for example, sealing a
-  per-pair PSK to a device's own Secure Enclave key). Because there is no recipient
-  ephemeral, compromise of the recipient's static private key exposes past payloads.
-  The sender completes into a send-only `TransportSend` and the recipient into a
-  receive-only `TransportRecv`: Noise §7.4's "the recipient must not send any
-  messages using it" (the discarded second `CipherState`) is a type error, not
-  a convention. (A recipient that replied would
-  encrypt under keys the sender alone chose, and a replayed message would make it
-  reuse key and nonce.)
-- **Custom patterns.** `noise!` rejects — naming the offending token, or the
-  pattern itself when the violation is a transport send — a pattern whose
-  messages do not alternate starting with the initiator (Noise §7.1: "The first
-  actual handshake message is sent from the initiator to the responder. The next
-  message is sent from the responder, the next from the initiator, and so on in
-  alternating fashion." — the one-way transports above take the sender to be the
-  initiator; patterns are written in canonical form, `->` being the initiator, so a
-  Bob-initiated spelling (Noise §7.2) is rejected and must be rewritten by hand —
-  reverse every arrow, swap `es` with `se` — before use), or that breaks Noise §7.3
-  rule 4 ("After performing a DH between a remote public key (either static or
-  ephemeral) and the local static key, the local party must not call ENCRYPT()
-  unless it has also performed a DH between its local ephemeral key and the remote
-  public key.") or, for a pattern with a `psk`, Noise
-  §9.3 ("A party may not send any encrypted data after it processes a "psk" token
-  unless it has previously sent an ephemeral public key (an "e" token), either before
-  or after the "psk" token."). Every pattern in the [Scope](#scope) table satisfies
-  all three. The checks are at expansion only: classical handshakes are generated
-  by `noise!`, and the `#[doc(hidden)]` engine functions it calls carry no semver
-  promise and no run-time re-check.
-- `X` is a **one-way, sender-authenticated seal with sender-identity hiding**. Like `K`
-  it authenticates the sender via the static–static `ss` DH, but where `K` pre-shares
-  *both* statics out of band, `X` pre-knows only the recipient's static (`<- s`) and
-  transmits the **sender's** static **encrypted in-band** (after `es` keys the cipher),
-  so the sender's identity is hidden from a passive eavesdropper. Its single message is
-  the same token sequence as `IK`'s msg1 with no responder reply.
-- `IK` and `IKpsk1` are the **interactive mutually-authenticated handshakes whose
-  initiator already knows the responder's static key and sends its own in msg1**
-  (`IKpsk1` layers a PSK on top of `IK`). Forward secrecy and replay resistance are
-  established only after the second message (the `ee` DH).
-- `NK` is an **interactive, responder-authenticated** handshake: the initiator is
-  **anonymous** (it carries no static key), and only the responder is authenticated —
-  to the initiator — via the `es` DH that binds the responder's known static key. Like
-  the other interactive patterns, forward secrecy and replay resistance follow the
-  second message (the `ee` DH).
-- `IX` is an **interactive, mutually-authenticated** handshake with **no pre-messages**:
-  neither party knows the other's static key in advance, so both transmit their statics
-  *during* the handshake. The trade-off is identity privacy for the initiator — its
-  static is sent in msg1 **before any DH runs, in the clear**, so a passive eavesdropper
-  learns the initiator's identity (the responder's static, sent in msg2 after `ee`, is
-  encrypted). Forward secrecy and replay resistance follow the second message (the `ee`
-  DH). Use `IX` when neither side can pre-share the other's static and exposing the
-  initiator's identity is acceptable; prefer `IK` when the responder's static is known in
-  advance and initiator identity privacy matters.
-- `XK` is an **interactive, mutually-authenticated, three-message** handshake with strong
-  **initiator-identity privacy**. The initiator pre-knows the responder's static (pre-message
-  `<- s`) and authenticates the responder early via the `es` DH; the initiator's own static is
-  transmitted **encrypted in msg3, after `ee` keys the cipher**, so it is hidden from a passive
-  eavesdropper, and is authenticated via `se`. Compared with `IK` (which sends the initiator's
-  static in msg1), `XK` spends an extra round trip to give the initiator's identity full
-  forward-secret confidentiality. Forward secrecy and replay resistance follow the second
-  message (the `ee` DH).
-- `NN` is the **unauthenticated** interactive handshake: **both parties are anonymous**
-  (there are no static keys and no pre-messages), so it provides **no authentication of
-  either side and no protection against an active man-in-the-middle** — an attacker who
-  sits on the wire can complete a separate handshake with each party and relay traffic.
-  Confidentiality holds **only against a passive eavesdropper**; forward secrecy and
-  replay resistance follow the second message (the `ee` DH). Use `NN` only when an
-  authenticated pattern is genuinely impossible, or layer authentication above it.
-- `XX` is the **canonical interactive, mutually-authenticated, three-message** handshake
-  with **no pre-messages**: neither party knows the other's static key in advance, so both
-  transmit their statics *during* the handshake. Unlike `IX`, **both** statics are sent
-  **encrypted** — the responder's in msg2 and the initiator's in msg3, each **after `ee`
-  keys the cipher** — so **both identities are hidden from a passive eavesdropper**. The
-  initiator is authenticated to the responder via `se` and the responder to the initiator
-  via `es`. Forward secrecy and replay resistance follow the second message (the `ee` DH).
-  Prefer `XX` over `IX` when initiator identity privacy matters and neither side can
-  pre-share the other's static; prefer `IK`/`XK` when the responder's static is known in
-  advance.
-- A PSK (`Kpsk0`, `IKpsk1`) is an **additional** authentication and confidentiality
-  factor layered on top of the asymmetric authentication — not a replacement for it.
-
-- `NX` and `XN` are the **half-authenticated** `XX` variants: one side has no static
-  key at all. In `NX` the **initiator** is unauthenticated, so any anonymous caller can
-  make the responder identify itself; in `XN` the **responder** is unauthenticated, so
-  the initiator hands over its identity without knowing who received it. Both are
-  therefore vulnerable to an active man-in-the-middle **impersonating the anonymous
-  side** — the authenticated half is genuinely authenticated, the other half is not
-  there to be.
-
-- `KN`, `KK` and `KX` **pre-share the initiator's static** (`-> s`), which means it is
-  never transmitted — **not** that it is private. The specification distinguishes two
-  cases here and so should we. For `KN` and `KX` it is an **active** attacker: one who
-  impersonates the initiator without holding its private key and later obtains a
-  candidate for that **private** key can confirm the guess. For `KK` it is a
-  **passive** attacker: one who records a handshake can test candidate **(responder
-  private key, initiator public key) pairs**. Different attacker, different secret.
-
-- `KK` is a **zero-RTT** pattern: like `IK` and `IKpsk1`, its first message already
-  carries an encrypted, sender-authenticated payload (`NK` and `XK` encrypt their msg1
-  payload too, but with no sender authentication at all). That payload is both
-  **KCI-vulnerable** (its authentication is the static–static `ss` DH, forgeable by
-  anyone holding the responder's private key) and **replayable** (nothing of the
-  responder's contributes to msg1). This is the same warning the one-way `K` row
-  carries, for the same reason. It applies to `IK`'s msg1 payload too, and to
-  `IKpsk1`'s, where a forger also needs the PSK. Both properties harden once msg2 lands.
-
-- **The `K`/`I` responder caveat.** For every pattern whose name begins with `K` or
-  `I` — `KN`, `KK`, `KX`, `IN`, and the already-shipped `IK`, `IKpsk1` and `IX` — the
-  responder is only guaranteed **weak** forward secrecy for the transport messages it
-  sends until it receives a transport message from the initiator. The initiator's
-  static is either pre-shared or arrives early, so the responder starts sending before
-  it has evidence binding the initiator's ephemeral to a key it has verified. It does
-  **not** apply to the one-way `K`/`Kpsk0`, whose responder never sends.
 
 ### PQNoise handshakes
 
@@ -394,6 +241,44 @@ Notes:
 > rule 4, enforced by `noise!` and at run time; it is not from the paper and has
 > no proof. Identity hiding is not analysed by the paper, and ML-KEM ciphertext
 > anonymity is proven only for its round-3 predecessor.
+
+**Which pattern.** Start from `pqXX`: nothing is arranged in advance, and
+both sides end up proven, the responder by message 4 and the initiator by its
+first transport record. Use `pqIK` when the initiator already knows the
+responder's public key; `pqIKpsk1` when a ceremony also issued each device a
+pre-shared key; `pqXK` for the same pre-knowledge as `pqIK` with the
+initiator's static key sent in message 3 rather than message 1. `pqIX` needs
+nothing pre-shared but sends the initiator's static key in the clear in
+message 1. `pqNK` leaves the initiator anonymous. `pqNN` proves neither side:
+use it only with authentication layered on top. `pqN` is a one-way seal to a
+known public key. Identity hiding is not analysed for any PQNoise pattern.
+Every one is pure ML-KEM, with no hybrid mode.
+
+| Pattern | Msgs | Responder proven at | Initiator proven at | Completes pending | `Claimed` payloads | Message-1 payload | Weak forward secrecy (active attacker) |
+|---------|:----:|---------------------|---------------------|-------------------|--------------------|-------------------|----------------------------------------|
+| **`pqXX`** | 4 | msg 4 | its first transport record | responder | msg 2, msg 3 | not encrypted | msg 3; msg 4 and the responder's pending sends |
+| `pqIK` | 2 | msg 2 | its first transport record | responder | msg 1 | no forward secrecy | msg 2 and the responder's pending sends |
+| `pqIKpsk1` | 2 | msg 2 | its first transport record | responder | msg 1 | no forward secrecy (the PSK also protects it) | msg 2 and the responder's pending sends (the forger also needs the PSK) |
+| `pqXK` | 4 | msg 2 | its first transport record | responder | msg 3 | no forward secrecy | msg 4 and the responder's pending sends |
+| `pqIX` | 3 | its first transport record | msg 3 | initiator | msg 1, msg 2 | not encrypted | msg 2; msg 3 and the initiator's pending sends |
+| `pqNK` | 2 | msg 2 | anonymous | — | — | no forward secrecy | — |
+| `pqNN` | 2 | anonymous | anonymous | — | — | not encrypted | — |
+| `pqNX` | 3 | its first transport record | anonymous | initiator | msg 2 | not encrypted | msg 3 and the initiator's pending sends |
+| `pqKN` | 2 | anonymous | its first transport record | responder | msg 1 | not encrypted | msg 2 and the responder's pending sends |
+| `pqKK` | 2 | msg 2 | its first transport record | responder | msg 1 | no forward secrecy | msg 2 and the responder's pending sends |
+| `pqKX` | 3 | its first transport record | msg 3 | initiator | msg 1, msg 2 | not encrypted | msg 2; msg 3 and the initiator's pending sends |
+| `pqXN` | 4 | anonymous | its first transport record | responder | msg 3 | not encrypted | msg 4 and the responder's pending sends |
+| `pqIN` | 2 | anonymous | its first transport record | responder | msg 1 | not encrypted | msg 2 and the responder's pending sends |
+| `pqN` | 1 | never (one-way) | anonymous | — (one-way: `TransportSend` / `TransportRecv`) | — | no forward secrecy, and neither has the transport data after it | — |
+
+"Not encrypted" means no key is mixed before that payload: send nothing there
+that needs confidentiality. No message-1 payload is replay-protected when
+read, in any pattern: a recorded message 1 reads again at a fresh responder,
+and `pqIKpsk1`'s PSK does not prevent that. One listed as `Claimed` is not
+sender-authenticated. "No forward secrecy" and "weak forward secrecy"
+are as described under **Authentication is deferred** below; "pending sends"
+are what the side that completes pending sends before `confirm()`. Source,
+with the messages of every pattern: `docs/pqnoise.md`, § Patterns.
 
 - **Authentication is deferred.** In 11 of the 13 interactive patterns (10 of
   the paper's 12, and pqIKpsk1) one side finishes the handshake before its
@@ -491,9 +376,174 @@ is unchanged.
   release of `hiss-apple`, and before a release of `hiss` that changes the KEM
   provider interface, the ML-KEM types or the PQNoise engine.
 
+### Per-pattern security properties: classical patterns, for peers that speak classical Noise
+
+These follow the payload-security properties defined by the Noise specification for
+the one-way and interactive patterns. Two different things establish `hiss`'s
+conformance to them, and they are worth keeping apart.
+
+**What every build checks** is the **frozen** corpora: the P-256 known-answer
+vectors across all seventeen patterns, and the third-party `cacophony` corpus
+replayed over X25519 and X448 across all seventeen patterns in both roles. These are
+files of bytes; replaying them needs no second Noise implementation, so they run on
+every `cargo test` and in every release gate.
+
+**Where the P-256 bytes came from** is byte-for-byte agreement with
+[snow](https://crates.io/crates/snow), the reference implementation — **not** an
+independent standards-body vector set, because P-256 is not part of the Noise spec
+(see the provenance note under
+[Validated test vectors](#validated-test-vectors)). That agreement is a statement
+about generation time. It is *re-checked* live by the suite in the separate
+`hiss-interop` crate — over P-256 for eleven of the seventeen patterns (`N`, `K`,
+`Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`), and over X25519 across
+`N` / `IK` / `XX` (plus `N` / `NN` / `XX` / `IK` / `Kpsk0` with AESGCM) — which runs
+monthly, on pushes to `main` and on demand, rather than on every `cargo test`. `NX`,
+`XN`, `KN`, `KK`, `KX` and `IN` have no live counterpart: their frozen P-256 bytes are
+snow's output from the last `#[ignore]` generator run, and only the frozen replay
+checks `hiss` against them.
+
+| Pattern | Flow | Sender authentication | Confidentiality to recipient | Forward secrecy | Replay resistance | PSK |
+|---------|------|-----------------------|------------------------------|-----------------|-------------------|-----|
+| **N** | one message (`-> e, es`) | **none** — sender is anonymous | encrypted to the recipient's known static key | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
+| **K** | one message (`-> e, es, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH) | encrypted to the recipient's known static key | sender-side only | **no** (one-way) | — |
+| **Kpsk0** | one message (`-> psk, e, es, ss`) | sender's static key **plus a PSK** (a second factor) — but the static-key half is the same static–static `ss` DH as `K`'s and is **equally vulnerable to key-compromise impersonation**; the PSK is what an attacker additionally needs, not a repair of `ss`. (The specification tabulates no psk-modified pattern, so this is read across from `K`, whose msg1 this is with `psk` prepended.) | recipient's static key **plus the PSK** — an attacker needs the relevant private key *and* the PSK | sender-side only | **no** (one-way) | position 0 |
+| **IKpsk1** | two messages (`-> e, es, s, ss, psk` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` — **plus a PSK** | recipient's static key plus the PSK; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and its asymmetric authentication is only the static–static `ss` DH, so it is **KCI-forgeable** by an attacker who holds the responder's private key *and* the PSK — as in `Kpsk0`, the PSK is what such an attacker additionally needs, not a repair of `ss`; both harden once msg2 lands. The PSK does **not** stop the replay: an attacker replays recorded ciphertext and needs no PSK knowledge | position 1 |
+| **IK** | two messages (`-> e, es, s, ss` / `<- e, ee, se`) | **mutual** — responder authenticated to the initiator via `es`/`ss` (the DHs that bind the responder's static key); initiator authenticated to the responder via `ss` then `se` | encrypted to the recipient's known static key; the initiator's identity is hidden from a passive eavesdropper | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, since nothing of the responder's contributes to it, and it is authenticated only by the static–static `ss` DH, so it is **KCI-forgeable**; both harden once msg2 lands | — |
+| **NK** | two messages (`-> e, es` / `<- e, ee`) | **none for the initiator — it is anonymous** (no static key); the **responder is authenticated to the initiator** via the `es` DH that binds the responder's known static key | encrypted to the responder's known static key | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 payload is replayable** on its own, for the same reason as `IK`'s; unlike `IK` it carries no sender authentication at all, so there is no KCI clause | — |
+| **IX** | two messages (`-> e, s` / `<- e, ee, se, s, es`) | **mutual** — no pre-known statics: the initiator is authenticated to the responder via `se`, the responder to the initiator via `es`; both statics are sent in-handshake | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper**; the responder's static is sent in msg2 after `ee` and is encrypted | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **XK** | three messages (`-> e, es` / `<- e, ee` / `-> s, se`) | **mutual** — the responder is authenticated to the initiator via the `es` DH that binds the responder's known static key; the initiator is authenticated to the responder via `se` | encrypted to the responder's known static key; **the initiator's static identity is sent encrypted in msg3 (after `ee`) and is hidden from a passive eavesdropper** | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 payload is replayable** on its own, exactly as `NK`'s is, and likewise carries no sender authentication | — |
+| **NN** | two messages (`-> e` / `<- e, ee`) | **none — both parties are anonymous** (no static keys); **no protection against an active man-in-the-middle** | only against a **passive** eavesdropper, and only from msg2 onward — there are no static keys, so a passive observer cannot read the traffic once `ee` keys the cipher, but an active MITM can impersonate either side. A payload declared on msg1 (`-> e`) closes **before any DH** and therefore travels **in cleartext**, readable by anyone | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **XX** | three messages (`-> e` / `<- e, ee, s, es` / `-> s, se`) | **mutual** — no pre-known statics: the initiator is authenticated to the responder via `se`, the responder to the initiator via `es`; both statics are sent in-handshake | payload encrypted after `ee`; **both statics are sent encrypted (the responder's in msg2, the initiator's in msg3, both after `ee`), so both identities are hidden from a passive eavesdropper** | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **X** | one message (`-> e, es, s, ss`) | sender's static key, **vulnerable to key-compromise impersonation** (auth rests on the static–static `ss` DH); the sender's static is sent **encrypted in-band** (after `es`), not pre-shared | encrypted to the recipient's known static key; **the sender's identity is hidden from a passive eavesdropper** (its static rides encrypted after `es`) | sender-side only (fresh ephemeral per message); **lost if the recipient's static key is compromised** | **no** (one-way) | — |
+| **NX** | two messages (`-> e` / `<- e, ee, s, es`) | **responder only** — the initiator is anonymous (it has no static key); the responder is authenticated to the initiator via `es` | payload encrypted after `ee`; **the responder's static is sent encrypted in msg2, so it is hidden from a passive eavesdropper — but any anonymous initiator can ask for it**, since nothing gates the handshake | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **XN** | three messages (`-> e` / `<- e, ee` / `-> s, se`) | **initiator only** — the responder is anonymous (it has no static key); the initiator is authenticated to the responder via `se` | payload encrypted after `ee`; the initiator's static is sent encrypted in msg3, so it is hidden from a passive eavesdropper — but it is **sent to a responder that was never authenticated**, and an active MITM can impersonate that responder outright | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **KN** | two messages (`-> e` / `<- e, ee, se`), initiator's static pre-shared (`-> s`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`, but the responder sends before it has evidence binding the initiator's ephemeral to the pre-shared static, so the responder-to-initiator direction has only **weak** forward secrecy until the responder receives a transport message; nothing identifying is transmitted, though an **active** attacker impersonating the initiator who later obtains a candidate for the initiator's *private* key can confirm it | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **KK** | two messages (`-> e, es, ss` / `<- e, ee, se`), **both** statics pre-shared (`-> s`, `<- s`) | **mutual** — the responder via `es`/`ss`, the initiator via `ss` then `se`. The **msg1 (0-RTT) payload's** authentication rests on the static–static `ss` DH alone and is therefore **KCI-forgeable**; it hardens once msg2 lands | encrypted to the recipient's known static key; **nothing identifying is transmitted**, but a **passive** attacker can test candidate (responder private key, initiator public key) pairs against a recording | **full** once both ephemerals are mixed (`ee`) | **yes for the handshake** (the responder contributes a fresh ephemeral) — but the **msg1 (0-RTT) payload is replayable** on its own, exactly as `IK`'s is | — |
+| **KX** | two messages (`-> e` / `<- e, ee, se, s, es`), initiator's static pre-shared (`-> s`) | **mutual** — the initiator via `se`, the responder via `es` | payload encrypted after `ee`; the responder's static is sent encrypted in msg2 but with only **weak** forward secrecy — the initiator's alleged ephemeral may have been forged by an active attacker, who could later compromise the **initiator's** static key, decrypt msg2, and learn which responder answered. The initiator's own pre-shared key carries `KN`'s active-attacker caveat | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+| **IN** | two messages (`-> e, s` / `<- e, ee, se`) | **initiator only** — authenticated via `se`; **the responder is never authenticated** | payload encrypted after `ee`; **the initiator's static identity is sent in the clear in msg1 (before any DH) and is exposed to a passive eavesdropper** — the weakest identity exposure of any pattern this crate ships, shared with `IX`. The responder sends before it has evidence binding the initiator's ephemeral to the static it was just shown, so its own sends have only **weak** forward secrecy until it receives a transport message | **full** once both ephemerals are mixed (`ee`) | **yes** (responder contributes a fresh ephemeral) | — |
+
+Notes:
+
+- `N`, `K`, `Kpsk0`, and `X` are **one-way seals** (a single message, no response). They
+  provide no replay protection and only sender-side forward secrecy; they are
+  intended for encrypting data at rest to a known public key (for example, sealing a
+  per-pair PSK to a device's own Secure Enclave key). Because there is no recipient
+  ephemeral, compromise of the recipient's static private key exposes past payloads.
+  The sender completes into a send-only `TransportSend` and the recipient into a
+  receive-only `TransportRecv`: Noise §7.4's "the recipient must not send any
+  messages using it" (the discarded second `CipherState`) is a type error, not
+  a convention. (A recipient that replied would
+  encrypt under keys the sender alone chose, and a replayed message would make it
+  reuse key and nonce.)
+- **Custom patterns.** `noise!` rejects — naming the offending token, or the
+  pattern itself when the violation is a transport send — a pattern whose
+  messages do not alternate starting with the initiator (Noise §7.1: "The first
+  actual handshake message is sent from the initiator to the responder. The next
+  message is sent from the responder, the next from the initiator, and so on in
+  alternating fashion." — the one-way transports above take the sender to be the
+  initiator; patterns are written in canonical form, `->` being the initiator, so a
+  Bob-initiated spelling (Noise §7.2) is rejected and must be rewritten by hand —
+  reverse every arrow, swap `es` with `se` — before use), or that breaks Noise §7.3
+  rule 4 ("After performing a DH between a remote public key (either static or
+  ephemeral) and the local static key, the local party must not call ENCRYPT()
+  unless it has also performed a DH between its local ephemeral key and the remote
+  public key.") or, for a pattern with a `psk`, Noise
+  §9.3 ("A party may not send any encrypted data after it processes a "psk" token
+  unless it has previously sent an ephemeral public key (an "e" token), either before
+  or after the "psk" token."). Every classical pattern in the [Scope](#scope) table
+  satisfies all three. The checks are at expansion only: classical handshakes are generated
+  by `noise!`, and the `#[doc(hidden)]` engine functions it calls carry no semver
+  promise and no run-time re-check.
+- `X` is a **one-way, sender-authenticated seal with sender-identity hiding**. Like `K`
+  it authenticates the sender via the static–static `ss` DH, but where `K` pre-shares
+  *both* statics out of band, `X` pre-knows only the recipient's static (`<- s`) and
+  transmits the **sender's** static **encrypted in-band** (after `es` keys the cipher),
+  so the sender's identity is hidden from a passive eavesdropper. Its single message is
+  the same token sequence as `IK`'s msg1 with no responder reply.
+- `IK` and `IKpsk1` are the **interactive mutually-authenticated handshakes whose
+  initiator already knows the responder's static key and sends its own in msg1**
+  (`IKpsk1` layers a PSK on top of `IK`). Forward secrecy and replay resistance are
+  established only after the second message (the `ee` DH).
+- `NK` is an **interactive, responder-authenticated** handshake: the initiator is
+  **anonymous** (it carries no static key), and only the responder is authenticated —
+  to the initiator — via the `es` DH that binds the responder's known static key. Like
+  the other interactive patterns, forward secrecy and replay resistance follow the
+  second message (the `ee` DH).
+- `IX` is an **interactive, mutually-authenticated** handshake with **no pre-messages**:
+  neither party knows the other's static key in advance, so both transmit their statics
+  *during* the handshake. The trade-off is identity privacy for the initiator — its
+  static is sent in msg1 **before any DH runs, in the clear**, so a passive eavesdropper
+  learns the initiator's identity (the responder's static, sent in msg2 after `ee`, is
+  encrypted). Forward secrecy and replay resistance follow the second message (the `ee`
+  DH). Among the classical patterns, use `IX` when neither side can pre-share the
+  other's static and exposing the initiator's identity is acceptable; prefer `IK`
+  when the responder's static is known in advance and initiator identity privacy
+  matters.
+- `XK` is an **interactive, mutually-authenticated, three-message** handshake with strong
+  **initiator-identity privacy**. The initiator pre-knows the responder's static (pre-message
+  `<- s`) and authenticates the responder early via the `es` DH; the initiator's own static is
+  transmitted **encrypted in msg3, after `ee` keys the cipher**, so it is hidden from a passive
+  eavesdropper, and is authenticated via `se`. Compared with `IK` (which sends the initiator's
+  static in msg1), `XK` spends an extra round trip to give the initiator's identity full
+  forward-secret confidentiality. Forward secrecy and replay resistance follow the second
+  message (the `ee` DH).
+- `NN` is the **unauthenticated** interactive handshake: **both parties are anonymous**
+  (there are no static keys and no pre-messages), so it provides **no authentication of
+  either side and no protection against an active man-in-the-middle** — an attacker who
+  sits on the wire can complete a separate handshake with each party and relay traffic.
+  Confidentiality holds **only against a passive eavesdropper**; forward secrecy and
+  replay resistance follow the second message (the `ee` DH). Use `NN` only when an
+  authenticated pattern is genuinely impossible, or layer authentication above it —
+  as with `pqNN`.
+- `XX` is classical Noise's **interactive, mutually-authenticated, three-message**
+  handshake with **no pre-messages**: neither party knows the other's static key in
+  advance, so both transmit their statics *during* the handshake. Unlike `IX`, **both** statics are sent
+  **encrypted** — the responder's in msg2 and the initiator's in msg3, each **after `ee`
+  keys the cipher** — so **both identities are hidden from a passive eavesdropper**. The
+  initiator is authenticated to the responder via `se` and the responder to the initiator
+  via `es`. Forward secrecy and replay resistance follow the second message (the `ee` DH).
+  Among the classical patterns, prefer `XX` over `IX` when initiator identity privacy
+  matters and neither side can pre-share the other's static; prefer `IK`/`XK` when the
+  responder's static is known in advance.
+- A PSK (`Kpsk0`, `IKpsk1`) is an **additional** authentication and confidentiality
+  factor layered on top of the asymmetric authentication — not a replacement for it.
+
+- `NX` and `XN` are the **half-authenticated** `XX` variants: one side has no static
+  key at all. In `NX` the **initiator** is unauthenticated, so any anonymous caller can
+  make the responder identify itself; in `XN` the **responder** is unauthenticated, so
+  the initiator hands over its identity without knowing who received it. Both are
+  therefore vulnerable to an active man-in-the-middle **impersonating the anonymous
+  side** — the authenticated half is genuinely authenticated, the other half is not
+  there to be.
+
+- `KN`, `KK` and `KX` **pre-share the initiator's static** (`-> s`), which means it is
+  never transmitted — **not** that it is private. The specification distinguishes two
+  cases here and so should we. For `KN` and `KX` it is an **active** attacker: one who
+  impersonates the initiator without holding its private key and later obtains a
+  candidate for that **private** key can confirm the guess. For `KK` it is a
+  **passive** attacker: one who records a handshake can test candidate **(responder
+  private key, initiator public key) pairs**. Different attacker, different secret.
+
+- `KK` is a **zero-RTT** pattern: like `IK` and `IKpsk1`, its first message already
+  carries an encrypted, sender-authenticated payload (`NK` and `XK` encrypt their msg1
+  payload too, but with no sender authentication at all). That payload is both
+  **KCI-vulnerable** (its authentication is the static–static `ss` DH, forgeable by
+  anyone holding the responder's private key) and **replayable** (nothing of the
+  responder's contributes to msg1). This is the same warning the one-way `K` row
+  carries, for the same reason. It applies to `IK`'s msg1 payload too, and to
+  `IKpsk1`'s, where a forger also needs the PSK. Both properties harden once msg2 lands.
+
+- **The `K`/`I` responder caveat.** For every pattern whose name begins with `K` or
+  `I` — `KN`, `KK`, `KX`, `IN`, and the already-shipped `IK`, `IKpsk1` and `IX` — the
+  responder is only guaranteed **weak** forward secrecy for the transport messages it
+  sends until it receives a transport message from the initiator. The initiator's
+  static is either pre-shared or arrives early, so the responder starts sending before
+  it has evidence binding the initiator's ephemeral to a key it has verified. It does
+  **not** apply to the one-way `K`/`Kpsk0`, whose responder never sends.
+
 ## Side-channel posture (per backend)
 
-### Software P-256 (default backend, all platforms)
+### Software P-256 (default P-256 backend, all platforms)
 
 Every **secret-scalar point multiplication** — key generation (`public()`), ECDH
 (`dh()`), and the ECDSA signing nonce's `k·G` — routes to a **constant-time** routine
@@ -840,7 +890,7 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   released crates.io `0.5.0`; the property is only as strong as that upstream backend,
   which `hiss` does not independently verify. The requirement is pinned to that one
   release because the next, 0.5.1, lost the property in its compiled form — see
-  [Software P-256](#software-p-256-default-backend-all-platforms).
+  [Software P-256](#software-p-256-default-p-256-backend-all-platforms).
 - **Unproven Enclave path.** No test that reaches a real Secure Enclave key runs in
   CI: the three unit tests are `#[ignore]` and the usage doctest is `no_run` (they
   need Secure Enclave hardware, and the two Keychain round-trips a codesigned binary

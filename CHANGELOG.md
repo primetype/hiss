@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **SECURITY.md leads with the post-quantum handshakes.** The Scope table
+  lists the PQNoise patterns and ML-KEM first; the PQNoise section comes
+  before the classical per-pattern table and gives pattern advice
+  starting from `pqXX`, with a per-pattern table of who is proven when,
+  which side completes pending, which payloads are `Claimed` and which
+  have weak or no forward secrecy (from `docs/pqnoise.md`). The trust-store
+  check points to `examples/tcp_pqxx_channel.rs` first. The classical
+  material is unchanged in substance and labelled as the suites for peers
+  that speak classical Noise; no caveat or limitation was removed.
+- **Post-quantum rustdoc examples.** The `Transport` example is now `pqIK`
+  over `MlKem768` / `ChaChaPoly` / `Blake2b`, with the responder's
+  `confirm`; the examples for `noise_message_size!`, `PatternFamily`,
+  `WellFormed` and the pattern encoding in `hiss::noise` use PQNoise
+  patterns too. Examples whose subject is classical (a classical pattern's
+  wire name, the classical `IKpsk1` ceremony, the P-256 Secure Enclave
+  provider, the Diffie–Hellman token rules) stay classical and say so.
+  Documentation only: no API or wire change.
+
 ## [0.5.1] - 2026-12-05
 
 Documentation and examples: the README, the crate documentation, the
@@ -30,8 +50,8 @@ changes the same way.
 - **Post-quantum first.** The README and the crate documentation lead with
   the PQNoise handshakes: the Quickstart is now `pqXX` over `MlKem768` /
   `ChaChaPoly` / `Blake2b`, with the responder's `PendingTransport` confirmed
-  by the initiator's first record; "which suite" recommends ML-KEM and
-  "which pattern" starts from `pqXX`. The README and the crate
+  by the initiator's first record; "Supported suite" recommends ML-KEM and
+  "Which pattern?" starts from `pqXX`. The README and the crate
   documentation each link NIST's statement of December 3, 2026, as the
   reason. The classical patterns and curves (X25519, X448, P-256, P-384,
   P-521) are unchanged and still documented, as the suites for peers that
@@ -643,7 +663,7 @@ functions new in this release) and, like `hiss` since 0.4.3, declares
   costs **2 DH**. Staged, the claimed identity arrives after **1 DH** and
   the PSK is chosen only if the identity survives: 1-DH rejection with the
   peer named and the PSK as the gate, which is strictly better than either
-  surface hiss offered. That is what slither's admission gate climbs.
+  surface hiss offered. That is what a consumer's admission gate climbs.
 
   What is traded, stated rather than dropped: the mid-state's "nothing
   re-supplied later" contract becomes "no bytes of `message` re-supplied" —
@@ -831,7 +851,7 @@ functions new in this release) and, like `hiss` since 0.4.3, declares
   staged accept that **suspends** on the claimed identity — think
   human-in-the-loop accept decisions parked across turns — without
   re-paying `es` afterwards, and a downstream DoS cost ladder priced at
-  "1 DH to inspect, 2 cumulative to authenticate" (slither's, and anyone
+  "1 DH to inspect, 2 cumulative to authenticate" (a consumer's, and anyone
   else's shaped like it) cannot absorb a 3-DH accepted read.
 
   What stands behind it: no new runtime crypto — intro+complete is the

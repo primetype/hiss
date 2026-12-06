@@ -558,7 +558,8 @@ pub use rand_core;
 /// # }
 /// ```
 ///
-/// A classical pattern can be given a wire name after `as` too. Without
+/// A classical pattern, for peers that speak classical Noise, can be given
+/// a wire name after `as` too. Without
 /// one, its identifier becomes the pattern's `NAME`, and that is what goes
 /// into the Noise protocol name — `Noise_<name>_<curve>_<cipher>_<hash>`.
 /// So declaring `pub Ceremony<…>` over an `IKpsk1` token sequence yields

@@ -59,7 +59,7 @@
 //! [`ToInitiator`]) and their token list. The full pattern is a
 //! Cons-list of Messages.
 //!
-//! For example, the classical IKpsk1 encodes as:
+//! For example, `pqIKpsk1` encodes as:
 //!
 //! ```text
 //! PreMessages:
@@ -67,13 +67,16 @@
 //!
 //! Messages:
 //!   Cons<
-//!     Message<ToResponder, Cons<E, Cons<Es, Cons<S, Cons<Ss, Cons<Psk, Nil>>>>>>,  → e, es, s, ss, psk
+//!     Message<ToResponder, Cons<Skem, Cons<E, Cons<S, Cons<Psk, Nil>>>>>,  → skem, e, s, psk
 //!     Cons<
-//!       Message<ToInitiator, Cons<E, Cons<Ee, Cons<Se, Nil>>>>,                    ← e, ee, se
+//!       Message<ToInitiator, Cons<Ekem, Cons<Skem, Nil>>>,                 ← ekem, skem
 //!       Nil
 //!     >
 //!   >
 //! ```
+//!
+//! A classical pattern, for peers that speak classical Noise, encodes the
+//! same way with its Diffie–Hellman tokens (`Es`, `Ee`, `Se`, `Ss`).
 //!
 //! The compiler monomorphises the handshake state machine over these
 //! types. Each token method peels one element from the Cons-list,

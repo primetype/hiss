@@ -253,16 +253,19 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 ///
 /// # Examples
 ///
-/// A shipped pattern is well-formed:
+/// A shipped pattern is well-formed, post-quantum or classical:
 ///
 /// ```
 /// use hiss::noise::WellFormed;
 /// fn assert_well_formed<P: WellFormed>() {}
+/// assert_well_formed::<hiss::noise::pattern::pq::PqXX>();
 /// assert_well_formed::<hiss::noise::pattern::IKpsk1>();
 /// ```
 ///
-/// A DH before its key is transmitted (`es` before the initiator's `e`) is
-/// rejected at compile time:
+/// The next two concern the Diffie–Hellman tokens of the classical
+/// patterns, for peers that speak classical Noise. A DH before its key is
+/// transmitted (`es` before the initiator's `e`) is rejected at compile
+/// time:
 ///
 /// ```compile_fail
 /// use hiss::noise::{Cons, Message, Nil, Pattern, ToResponder, WellFormed, E, Es};
@@ -296,17 +299,17 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// Sending the same ephemeral twice is rejected:
 ///
 /// ```compile_fail
-/// use hiss::noise::{Cons, Ee, Message, Nil, Pattern, ToInitiator, ToResponder, WellFormed, E};
+/// use hiss::noise::{Cons, Ekem, Message, Nil, Pattern, ToInitiator, ToResponder, WellFormed, E};
 /// struct Bad;
 /// impl Pattern for Bad {
 ///     const NAME: &'static str = "Bad";
 ///     const NUM_MESSAGES: usize = 3;
 ///     type PreMessages = Nil;
-///     // -> e / <- e, ee / -> e   (initiator sends e twice)
+///     // -> e / <- ekem / -> e   (initiator sends e twice)
 ///     type Messages = Cons<
 ///         Message<ToResponder, Cons<E, Nil>>,
 ///         Cons<
-///             Message<ToInitiator, Cons<E, Cons<Ee, Nil>>>,
+///             Message<ToInitiator, Cons<Ekem, Nil>>,
 ///             Cons<Message<ToResponder, Cons<E, Nil>>, Nil>,
 ///         >,
 ///     >;
@@ -315,9 +318,9 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// assert_well_formed::<Bad>();
 /// ```
 ///
-/// A pattern that never keys the cipher (a lone `-> e` — no DH and no `psk`) is
-/// rejected; it would otherwise finalise to a transport keyed only from the
-/// public protocol-name hash:
+/// A pattern that never keys the cipher (a lone `-> e` — no DH, no KEM
+/// token and no `psk`) is rejected; it would otherwise finalise to a
+/// transport keyed only from the public protocol-name hash:
 ///
 /// ```compile_fail
 /// use hiss::noise::{Cons, Message, Nil, Pattern, ToResponder, WellFormed, E};

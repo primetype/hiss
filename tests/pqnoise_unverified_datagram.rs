@@ -362,7 +362,7 @@ fn pq_ikpsk1(seed: u64) -> Completed<PqIKpsk1> {
     let (m1, ini) = PqIKpsk1::initiator(prov(seed), PRO, r_pub)
         .write_message_1(i_s, &psk, b"payload1")
         .unwrap();
-    // The staged read, as slither drives it: the PSK chosen after the
+    // The staged read, as a consumer drives it: the PSK chosen after the
     // claimed identity is in hand.
     let (_, mid) = PqIKpsk1::responder(prov(seed + 1), PRO, r_s)
         .unwrap()

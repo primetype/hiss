@@ -515,8 +515,11 @@ impl P256r1PrivateKey {
 /// Swapping the provider is the whole change *in your code* — every
 /// handshake call below is identical to the software backend's. The
 /// enclave setup is not free, though: see "What a persistent enclave key
-/// requires" in the [module documentation](self). The suite must name
-/// [`P256`]: the Secure Enclave implements that curve and no other.
+/// requires" in the [module documentation](self). This provider is for
+/// classical handshakes, for peers that speak classical Noise. The suite
+/// must name [`P256`]: the Secure Enclave implements that curve and no
+/// other. For a post-quantum handshake, Secure Enclave custody of a static
+/// ML-KEM key is the companion crate `hiss-apple`.
 ///
 /// ```no_run
 /// use hiss::noise::{Blake2b, ChaChaPoly, P256};

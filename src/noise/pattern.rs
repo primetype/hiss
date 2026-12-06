@@ -63,73 +63,75 @@ pub trait Pattern {
 /// meant to be implemented by hand.
 ///
 /// Name it when implementing `Protocol` generically over the pattern with a
-/// fixed curve: the compiler cannot see that `X25519` suits *every*
-/// `P: WellFormed` (a KEM pattern needs a KEM curve), so state it as a
-/// bound and the impl holds exactly for the patterns of the curve's family.
+/// fixed key agreement: the compiler cannot see that `MlKem768` suits
+/// *every* `P: WellFormed` (a classical pattern needs a DH curve), so state
+/// it as a bound and the impl holds exactly for the patterns of that
+/// family.
 ///
 /// ```
 /// use hiss::curve::CurveFamily;
-/// use hiss::noise::{ChaChaPoly, FamilyOf, Protocol, Sha256, WellFormed, X25519};
+/// use hiss::noise::{Blake2b, ChaChaPoly, FamilyOf, MlKem768, Protocol, WellFormed};
 /// use std::marker::PhantomData;
 ///
-/// /// An application's protocol: any classical pattern, one fixed suite.
+/// /// An application's protocol: any PQNoise pattern, one fixed suite.
 /// pub struct App<P>(PhantomData<P>);
 ///
 /// impl<P: WellFormed> Protocol for App<P>
 /// where
-///     X25519: CurveFamily<FamilyOf<P>>,
+///     MlKem768: CurveFamily<FamilyOf<P>>,
 /// {
 ///     type Pattern = P;
-///     type Curve = X25519;
+///     type Curve = MlKem768;
 ///     type Cipher = ChaChaPoly;
-///     type Hash = Sha256;
+///     type Hash = Blake2b;
 /// }
 ///
 /// fn is_protocol<P: Protocol>() {}
-/// is_protocol::<App<hiss::noise::pattern::XX>>();
+/// is_protocol::<App<hiss::noise::pattern::pq::PqXX>>();
 /// ```
 ///
 /// Naming the family on the pattern instead works the same way:
-/// `impl<P: WellFormed + PatternFamily<Family = Dh>> Protocol for App<P>`
-/// (with `hiss::curve::Dh`).
+/// `impl<P: WellFormed + PatternFamily<Family = Kem>> Protocol for App<P>`
+/// (with `hiss::curve::Kem`; a wrapper over a classical curve, for peers
+/// that speak classical Noise, names `hiss::curve::Dh`).
 ///
 /// ```
-/// use hiss::curve::Dh;
-/// use hiss::noise::{ChaChaPoly, PatternFamily, Protocol, Sha256, WellFormed, X25519};
+/// use hiss::curve::Kem;
+/// use hiss::noise::{Blake2b, ChaChaPoly, MlKem768, PatternFamily, Protocol, WellFormed};
 /// use std::marker::PhantomData;
 ///
 /// pub struct App<P>(PhantomData<P>);
 ///
-/// impl<P: WellFormed + PatternFamily<Family = Dh>> Protocol for App<P> {
+/// impl<P: WellFormed + PatternFamily<Family = Kem>> Protocol for App<P> {
 ///     type Pattern = P;
-///     type Curve = X25519;
+///     type Curve = MlKem768;
 ///     type Cipher = ChaChaPoly;
-///     type Hash = Sha256;
+///     type Hash = Blake2b;
 /// }
 ///
 /// fn is_protocol<P: Protocol>() {}
-/// is_protocol::<App<hiss::noise::pattern::IK>>();
+/// is_protocol::<App<hiss::noise::pattern::pq::PqIK>>();
 /// ```
 ///
-/// Either bound keeps the impl to the curve's family: a KEM pattern under
+/// Either bound keeps the impl to its family: a classical pattern under
 /// the same wrapper is not a `Protocol`.
 ///
 /// ```compile_fail
 /// # use hiss::curve::CurveFamily;
-/// # use hiss::noise::{ChaChaPoly, FamilyOf, Protocol, Sha256, WellFormed, X25519};
+/// # use hiss::noise::{Blake2b, ChaChaPoly, FamilyOf, MlKem768, Protocol, WellFormed};
 /// # use std::marker::PhantomData;
 /// # pub struct App<P>(PhantomData<P>);
 /// # impl<P: WellFormed> Protocol for App<P>
 /// # where
-/// #     X25519: CurveFamily<FamilyOf<P>>,
+/// #     MlKem768: CurveFamily<FamilyOf<P>>,
 /// # {
 /// #     type Pattern = P;
-/// #     type Curve = X25519;
+/// #     type Curve = MlKem768;
 /// #     type Cipher = ChaChaPoly;
-/// #     type Hash = Sha256;
+/// #     type Hash = Blake2b;
 /// # }
 /// # fn is_protocol<P: Protocol>() {}
-/// is_protocol::<App<hiss::noise::pattern::pq::PqXX>>(); // X25519 is not a KEM curve
+/// is_protocol::<App<hiss::noise::pattern::XX>>(); // MlKem768 is not a DH curve
 /// ```
 pub trait PatternFamily {
     /// [`Dh`](crate::curve::Dh) or [`Kem`](crate::curve::Kem).

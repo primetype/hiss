@@ -13,38 +13,46 @@ use crate::curve::Curve;
 /// A completed Noise transport.
 ///
 /// Parameterised over the [`Protocol`] descriptor that produced it —
-/// e.g. `Transport<IKpsk1>`. The
+/// e.g. `Transport<PqIK>`. The
 /// protocol identity is carried at the type level with zero runtime
 /// cost, allowing consumers to name the transport using their protocol
 /// type alias:
 ///
 /// ```rust
-/// # use hiss::noise::{Blake2b, ChaChaPoly, Transport, X25519};
+/// # use hiss::noise::{Blake2b, ChaChaPoly, MlKem768, Transport};
 /// # use hiss::provider::{EphemeralOnly, ProviderExt};
-/// # use hiss::psk::Psk;
 /// hiss::noise! {
-///     pub IKpsk1<X25519, ChaChaPoly, Blake2b> {
+///     pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Blake2b> {
 ///         <- s
 ///         ...
-///         -> e, es, s, ss, psk
-///         <- e, ee, se
+///         -> skem, e, s
+///         <- ekem, skem
 ///     }
 /// }
 ///
-/// type MyProtocol = IKpsk1;
+/// type MyProtocol = PqIK;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// # let psk = Psk::generate(rand::rng());
 /// # let mut alice_keys = EphemeralOnly::new(rand::rng());
-/// # let alice_static = alice_keys.generate::<X25519>()?;
+/// # let alice_static = alice_keys.generate::<MlKem768>()?;
 /// # let mut bob_keys = EphemeralOnly::new(rand::rng());
-/// # let bob_static = bob_keys.generate::<X25519>()?;
+/// # let bob_static = bob_keys.generate::<MlKem768>()?;
 /// # let bob_pub = bob_keys.public(&bob_static)?;
 /// # let (msg1, alice) = MyProtocol::initiator(alice_keys, &[], bob_pub)
-/// #     .write_message_1(alice_static, &psk)?;
+/// #     .write_message_1(alice_static)?;
 /// # let bob = MyProtocol::responder(bob_keys, &[], bob_static)?
-/// #     .read_message_1(&msg1, &psk)?;
-/// # let (msg2, _bob) = bob.write_message_2()?;
-/// let transport: Transport<MyProtocol> = alice.read_message_2(&msg2)?;
+/// #     .read_message_1(&msg1)?;
+/// # let (msg2, bob) = bob.write_message_2()?;
+/// // The initiator completes into a `Transport`: message 2 proved the responder.
+/// let mut alice: Transport<MyProtocol> = alice.read_message_2(&msg2)?;
+///
+/// // The responder completes into a `PendingTransport`; `confirm` on the
+/// // initiator's first record proves the initiator and hands it a transport
+/// // of the same type.
+/// let mut wire = [0u8; 2 + Transport::<MyProtocol>::OVERHEAD];
+/// let mut got = [0u8; 2];
+/// let n = alice.send(b"hi", &mut wire)?;
+/// let (_, bob): (usize, Transport<MyProtocol>) = bob.confirm(&wire[..n], &mut got)?;
+/// # let _ = bob;
 /// # Ok(())
 /// # }
 /// ```
@@ -233,6 +241,9 @@ impl<Proto: Protocol> Transport<Proto> {
     ///
     /// What stands behind it depends on where this transport came from:
     ///
+    /// - a KEM handshake that completed into a `Transport`, or
+    ///   [`PendingTransport::confirm`]: a key whose private half the peer
+    ///   has proven it holds, by decapsulating;
     /// - a DH handshake: the key the handshake received or was configured
     ///   with. Whether completing proved that the peer holds its private
     ///   half depends on the pattern and the side (Noise §7.7): the
@@ -243,9 +254,6 @@ impl<Proto: Protocol> Transport<Proto> {
     ///   key-compromise impersonation), until the initiator's first
     ///   transport message arrives — see `SECURITY.md`, "Mutual
     ///   authentication is conditional";
-    /// - a KEM handshake that completed into a `Transport`, or
-    ///   [`PendingTransport::confirm`]: a key whose private half the peer
-    ///   has proven it holds, by decapsulating;
     /// - [`PendingTransport::into_unverified`]: the key the peer
     ///   **claimed**, which hiss never proves — after a forged handshake it
     ///   can be anyone's key. The first record from the peer that opens

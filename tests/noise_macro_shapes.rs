@@ -39,7 +39,7 @@
 //! an unenrolled peer there costs 2 DH against the staged read's 1.
 //!
 //! Three further patterns pin the `[N]` **application-payload** suffix and
-//! the *non-final* verification hook (slither's IK-with-timestamp shape):
+//! the *non-final* verification hook (a consumer's IK-with-timestamp shape):
 //!
 //! * `IK` — the plain twin, compiled only for its wire-size consts;
 //! * `IKPayload` — IK with `[12]` on msg1: the writer takes

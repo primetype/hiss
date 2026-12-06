@@ -509,20 +509,24 @@ pub const fn __kem_ciphertext_size<Cu: KemCurve>() -> usize {
 /// # Example
 ///
 /// ```
-/// use hiss::noise::curve::P256;
+/// use hiss::noise::curve::MlKem768;
 /// use hiss::noise::cipher::ChaChaPoly;
 /// use hiss::noise_message_size;
 ///
-/// // IKpsk1 msg1: -> e, es, s, ss, psk
+/// // pqIK msg1: -> skem, e, s
 /// const MSG1: usize = noise_message_size!(
-///     curve: P256,
+///     curve: MlKem768,
 ///     cipher: ChaChaPoly,
-///     has_psk: true,
+///     has_psk: false,
 ///     keyed: false,
-///     tokens: [E, Es, S, Ss, Psk],
+///     tokens: [Skem, E, S],
 /// );
-/// assert_eq!(MSG1, 162);
+/// assert_eq!(MSG1, 3488);
 /// ```
+///
+/// A classical token list, for peers that speak classical Noise, is sized
+/// the same way over a DH curve (`tokens: [E, Es, S, Ss, Psk]`, for
+/// instance).
 #[macro_export]
 macro_rules! noise_message_size {
     // Entry point — delegates to the recursive accumulator.
