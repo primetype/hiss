@@ -25,6 +25,9 @@ use std::fmt;
 /// big-endian encoding of the scalar `d`, in `[1, n-1]`.
 ///
 /// This is the pure-software P-256 backend; the bytes are zeroised on drop.
+///
+/// `hiss` makes no constant-time claim for this backend on this release:
+/// see the [provider security posture](crate::provider#security-posture).
 pub struct P256r1PrivateKey(PrivateScalar<Secp256r1, { Self::SIZE }>);
 
 impl P256r1PrivateKey {
@@ -82,10 +85,10 @@ impl P256r1PrivateKey {
     /// Derive the corresponding public key `d·G`.
     pub fn public(&self) -> P256r1PublicKey {
         // Public key is `d·G`. Use the fixed-base comb multiply of the
-        // generator: constant-time and ~4x faster than the general
-        // variable-base `*` path, because the generator's multiples are
-        // precomputed (requires eccoxide's `table` feature; without it
-        // `mul_base` falls back to the general multiply, still correct).
+        // generator: ~4x faster than the general variable-base `*` path,
+        // because the generator's multiples are precomputed (requires
+        // eccoxide's `table` feature; without it `mul_base` falls back to
+        // the general multiply, still correct).
         P256r1PublicKey(self.0.public_key::<65>())
     }
 

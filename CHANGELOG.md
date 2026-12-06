@@ -25,6 +25,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SECURITY.md`'s "Secret handling and zeroization" now says how long a
   reused static key stays in memory.
 
+### Changed
+
+- **`eccoxide` moved from `>=0.5.0, <0.5.1` to `>=0.5.1, <0.6`, and
+  `cryptoxide` from `>=0.6.3, <0.7` to `>=0.6.8, <0.7`.** Each floor is now
+  the newest release of its crate: the policy for these two dependencies is
+  latest-only. Consumer-visible as dependency requirements, not as an API
+  change: nothing in `hiss`'s public surface moves, no type of either crate
+  appears in any `hiss` signature, and every wire byte is unchanged. No
+  code change was needed: the same code builds and passes the whole suite
+  on both X25519 backends, and the frozen vectors and the live `snow` and
+  `clatter` interop pass unchanged. For `eccoxide` this comes with the
+  security note below.
+
+  What a consumer sees. `cryptoxide`: a fresh resolve already picked 0.6.8,
+  so a lockfile holding 0.6.3 to 0.6.7 moves; a graph in which something
+  else admits only 0.6.x releases older than 0.6.8 (`=0.6.7`, for instance)
+  no longer resolves with `hiss`. `eccoxide`: the exact pin made `eccoxide`
+  0.5.1 anywhere else in a graph a resolution failure; under the new range
+  that graph resolves, to one copy of 0.5.1 shared with `hiss`. The failure
+  moves to the opposite case: a graph in which something else admits
+  `eccoxide` 0.5.0 and no other release (`=0.5.0`, or `>=0.5.0, <0.5.1`,
+  the requirement `hiss` 0.4.3 to 0.5.2 carried) no longer resolves with
+  `hiss`, because both are 0.5.x and cargo holds one copy. A plain
+  `eccoxide = "0.5"` or `"0.5.0"` elsewhere resolves to 0.5.1 together with
+  `hiss`, and a lockfile holding 0.5.0 is moved to 0.5.1 by the resolve
+  that updates `hiss` (a `--locked` build needs that lockfile refreshed
+  first).
+
+### Security
+
+- **Security note: no constant-time claim for the software P-256, P-384 and
+  P-521 backend on this release.** `eccoxide` 0.5.1, which this release
+  requires, is the release that `hiss` 0.4.3 to 0.5.2 excluded. It replaced
+  every field's modular inversion with a batched Bernstein–Yang (safegcd)
+  one, and at opt-level 3 — cargo's default release profile — the compiled
+  code branches on the sign of secret-derived values, 48 times per inversion
+  (seen on aarch64, x86_64 and wasm32). `hiss` reaches it with the
+  secret-derived `Z` coordinate at the end of every P-256 `public()`, `dh()`
+  and ECDSA `k·G`, and with the ECDSA nonce's `k⁻¹`. Those observations are
+  of the P-256 path. The change reaches P-384 and P-521 too: their key
+  agreement goes through the same `hiss` code and ends with the same
+  projective-to-affine conversion.
+
+  Who is concerned: callers of the software NIST-curve backend, that is
+  `EphemeralOnly` and the software private-key types for P-256, P-384 and
+  P-521. Who is not: the Secure Enclave P-256 path, which does not use
+  `eccoxide` for any private-key operation; and, as the 0.4.3 entry below
+  already says, X25519 and X448 are not affected (their ladders still
+  invert through a fixed chain).
+
+  Status: accepted for now. A fix is expected upstream, and `hiss` will
+  require the fixed release when it is published. Until then `SECURITY.md`,
+  the README and the rustdoc no longer claim constant-time P-256 scalar
+  multiplication, and say so where the claim stood; no caveat was removed.
+
 ## [0.5.2] - 2026-12-06
 
 Documentation: `SECURITY.md` and the type-level examples lead with the

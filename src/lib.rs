@@ -422,10 +422,12 @@
 //!   contributory-key check — per the spec (and RFC 7748) a low-order
 //!   peer key yields an all-zero secret rather than an error.
 //!
-//! Everything else — constant-time scalar multiplication, deterministic
-//! signing, what happens to a private key — belongs to the backend that
-//! computes it, and does not transfer between backends. See
-//! [`provider`](provider#security-posture) for the per-provider posture.
+//! Everything else — whether scalar multiplication is constant-time,
+//! deterministic signing, what happens to a private key — belongs to the
+//! backend that computes it, and does not transfer between backends. On
+//! this release `hiss` makes no constant-time claim for the software P-256,
+//! P-384 and P-521 backend. See [`provider`](provider#security-posture)
+//! for the per-provider posture.
 //!
 //! This crate has **not** been independently audited and is pre-1.0.
 //!

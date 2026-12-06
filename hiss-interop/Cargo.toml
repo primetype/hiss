@@ -68,13 +68,16 @@ criterion = { version = "0.8.2", features = ["html_reports"] }
 # are hiss's own dependencies, so a test inside hiss could name them without
 # declaring anything; from out here they need spelling. Requirements mirror
 # hiss's exactly so this crate cannot resolve a different version than the
-# code under test. That mirror now tracks cryptoxide 0.6.3: hiss moved its
-# floor to 0.6.0 when the `mac` module and the generic `Hmac<D: Digest>` were
-# deleted, then to 0.6.3 for the `aes_gcm` module behind `AesGcm`, and this
-# crate follows each time even though its own use — the one-shot
-# `ChaCha20Poly1305` in `tests/snow_diag.rs` — is unchanged across both.
-eccoxide = { version = ">=0.5.0, <0.5.1", default-features = false, features = ["p256r1", "table"] }
-cryptoxide = { version = ">=0.6.3, <0.7", default-features = false, features = ["chacha", "poly1305"] }
+# code under test. That mirror now tracks cryptoxide 0.6.8 and eccoxide
+# 0.5.1, hiss's latest-only floors (the comments above both lines in
+# `../Cargo.toml` say what that means for eccoxide 0.5.1). It followed the
+# earlier moves the same way — to cryptoxide 0.6.0 when the `mac` module and
+# the generic `Hmac<D: Digest>` were deleted, then to 0.6.3 for the
+# `aes_gcm` module behind `AesGcm` — even though this crate's own use, the
+# one-shot `ChaCha20Poly1305` in `tests/snow_diag.rs`, is unchanged across
+# all of them.
+eccoxide = { version = ">=0.5.1, <0.6", default-features = false, features = ["p256r1", "table"] }
+cryptoxide = { version = ">=0.6.8, <0.7", default-features = false, features = ["chacha", "poly1305"] }
 hex = "0.4"
 rand = "0.10"
 # Vector-schema derives and the pretty-printed writes in the generator.

@@ -109,6 +109,13 @@ welcome and are assessed against the claims
 >   trips and a small regression lock of `hiss`'s own output. A bug that is
 >   symmetric between the two ends of a `hiss` handshake would not be
 >   caught. See [Validated test vectors](#validated-test-vectors).
+> - **No constant-time claim for P-256, P-384 and P-521 in software on this
+>   release.** `hiss` requires `eccoxide` 0.5.1, whose modular inversion, as
+>   compiled at cargo's default release optimisation level, branches on
+>   secret-derived values. A fix is expected upstream, and `hiss` will
+>   require it when it is released. The Secure Enclave P-256 path does not
+>   use `eccoxide` for any private-key operation. See
+>   [Side-channel posture](#side-channel-posture-per-backend).
 >
 > Ed25519 is exposed for **standalone** signing through the provider API; it is not
 > used as the curve inside a Noise pattern, and cannot be.
@@ -146,8 +153,6 @@ party's host OS or RNG.
   P-256 backend. Secure Enclave signatures use the platform's own nonces and are
   not low-S-normalized; see
   [Signature malleability and encoding](#signature-malleability-and-encoding).
-- Constant-time secret-scalar **point** multiplication in the software P-256
-  backend (subject to the upstream caveat in [Side-channel posture](#side-channel-posture-per-backend)).
 
 > **Mutual authentication is conditional — on the application checking the
 > peer's static key, and on which side's completion you are looking at.**
@@ -203,6 +208,13 @@ party's host OS or RNG.
 - A compromised host OS, a malicious or broken RNG supplied by the caller, or
   physical/hardware attacks beyond what the platform or Secure Enclave mitigates.
 - Traffic analysis (message sizes and timing of the application protocol itself).
+- Timing side channels in the software P-256, P-384 and P-521 backend, on this
+  release. Earlier releases listed constant-time secret-scalar point
+  multiplication in the software P-256 backend as in scope; that claim is
+  withdrawn while `hiss` requires `eccoxide` 0.5.1, and `hiss` makes no
+  constant-time claim for that backend. A fix is expected upstream, and `hiss`
+  will require it when it is released — see
+  [Side-channel posture](#side-channel-posture-per-backend).
 - Patterns, KEMs, curves, ciphers, or hashes outside the [Scope](#scope) table.
 - Replay protection for the one-way patterns (`pqN`, and the classical
   `N`/`K`/`Kpsk0`/`X`) — they are one-shot seals by construction; among the
@@ -545,39 +557,46 @@ Notes:
 
 ### Software P-256 (default P-256 backend, all platforms)
 
+**`hiss` makes no constant-time claim for the software P-256 backend on this
+release.** Earlier releases claimed constant-time secret-scalar point
+multiplication here. That claim is withdrawn, because this release requires
+`eccoxide` 0.5.1: see the first caveat below.
+
 Every **secret-scalar point multiplication** — key generation (`public()`), ECDH
-(`dh()`), and the ECDSA signing nonce's `k·G` — routes to a **constant-time** routine
-in the underlying `eccoxide` curve library: a fixed-base comb (`mul_base`) for
-base-point multiplies and a fixed-window algorithm with a constant-time table scan
-(`scale_am3_ct`) for variable-base multiplies. There is no secret-dependent branch
-or table index on these paths.
+(`dh()`), and the ECDSA signing nonce's `k·G` — runs in the underlying `eccoxide`
+curve library: a fixed-base comb (`mul_base`) for base-point multiplies and a
+fixed-window algorithm (`scale_am3_ct`) for variable-base multiplies.
+
+Who is concerned: callers of the software NIST-curve backend — `EphemeralOnly`
+and the software private-key types, for P-256 here and for P-384 and P-521
+below. The Secure Enclave P-256 path does not use `eccoxide` for any private-key
+operation.
 
 Honest caveats:
 
-- **This is an upstream property.** `hiss` does not implement or independently verify
-  constant-time behaviour; it relies on the `eccoxide` release it depends on —
-  currently the **crates.io `eccoxide` 0.5.0**, and only that release, whose P-256
-  backend carries the constant-time scalar multiplication. The guarantee is
-  therefore only as strong as that upstream code.
-- **`eccoxide` 0.5.1 is excluded on purpose.** It replaced the modular inversion
-  with a batched Bernstein–Yang (safegcd) one. The source selects with masks, but
-  at opt-level 3 — cargo's default release profile — the compiled code branches on
-  the sign of secret-derived values, 48 times per inversion (observed on aarch64,
-  x86_64 and wasm32). `hiss` would reach it with the secret-derived `Z` coordinate
-  at the end of every P-256 point multiplication and with the ECDSA nonce, so the
-  dependency is capped at `<0.5.1` until upstream ships a release whose inversion
-  compiles branch-free. X25519 and X448 were not affected. No published `hiss`
-  release ever resolved `eccoxide` 0.5.1.
+- **`eccoxide` 0.5.1 is required, and accepted for now.** It replaced the modular
+  inversion with a batched Bernstein–Yang (safegcd) one. The source selects with
+  masks, but at opt-level 3 — cargo's default release profile — the compiled code
+  branches on the sign of secret-derived values, 48 times per inversion (observed on
+  aarch64, x86_64 and wasm32). `hiss` reaches it with the secret-derived `Z`
+  coordinate at the end of every P-256 point multiplication and with the ECDSA
+  nonce. X25519 and X448 were not affected. Releases 0.4.3 to 0.5.2 excluded
+  `eccoxide` 0.5.1 for this reason, and no release up to 0.5.2 resolved it; this
+  release requires `>=0.5.1, <0.6`, 0.5.1 being the newest `eccoxide`, so every
+  build of it resolves 0.5.1 or later. A fix is expected upstream, and `hiss` will
+  require it when it is released.
+- **Timing behaviour is an upstream property.** `hiss` does not implement or
+  independently verify constant-time behaviour; what this backend has is whatever
+  the `eccoxide` release a build resolves has. Nothing said here can be stronger
+  than that upstream code.
 - **The fixed-base comb relies on `eccoxide`'s `table` feature** (enabled by default
   in this crate's `eccoxide` dependency). Without it the fixed-base multiply is still
-  correct and constant-time, just not the precomputed comb — this is a performance,
-  not a constant-time, difference.
-- **Scope is point multiplication.** ECDSA signing also performs a secret-scalar
-  modular inversion (`k⁻¹`) and scalar arithmetic, and every point multiplication
-  ends with a projective-to-affine conversion that inverts the secret-derived `Z`
-  coordinate. In `eccoxide` 0.5.0 both inversions are fixed addition-chain
-  exponentiations (no secret-dependent branching by construction); the residual
-  trust is `eccoxide`'s underlying field arithmetic being constant-time, which is
+  correct, just not the precomputed comb — a performance difference.
+- **Signing and point multiplication both invert secret-derived values.** ECDSA
+  signing performs a secret-scalar modular inversion (`k⁻¹`) and scalar arithmetic,
+  and every point multiplication ends with a projective-to-affine conversion that
+  inverts the secret-derived `Z` coordinate. In `eccoxide` 0.5.1 both are the
+  inversion of the first caveat. `eccoxide`'s underlying field arithmetic is
   **not** independently verified here.
 - **Verification is intentionally variable-time.** ECDSA signature *verification*
   computes `u1·G + u2·Q`. The `u2·Q` term uses a variable-time multiply
@@ -593,7 +612,12 @@ agreement, over `eccoxide`'s `secp384r1` and `secp521r1`: `public()` uses
 its fixed-base comb (`mul_base`) and `dh()` its fixed-window variable-base
 multiplication, and the private key is held, decoded and wiped as P-256's is
 (see [Secret handling and zeroization](#secret-handling-and-zeroization)).
-The statements in the P-256 section above are about P-256 only.
+
+`hiss` makes no constant-time claim for either curve, on this release as on
+earlier ones. The `eccoxide` 0.5.1 change described in the P-256 section above
+reaches these curves too: that release changed the inversion of every field, and
+`public()` and `dh()` on these curves end with the same projective-to-affine
+conversion as P-256's.
 
 ### Apple Secure Enclave (macOS/iOS, opt-in)
 
@@ -889,10 +913,13 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   implementation. The PQNoise vectors are agreement with one implementation,
   clatter 2.3.0, not conformance — PQNoise has no standard — and the `pqN`
   ones are `hiss`'s own output.
-- **Upstream constant-time dependency.** Constant-time P-256 rests on `eccoxide`'s
-  released crates.io `0.5.0`; the property is only as strong as that upstream backend,
-  which `hiss` does not independently verify. The requirement is pinned to that one
-  release because the next, 0.5.1, lost the property in its compiled form — see
+- **No constant-time claim for the software NIST curves on this release.** `hiss`
+  requires `eccoxide` 0.5.1, whose modular inversion, as compiled at cargo's default
+  release optimisation level, branches on secret-derived values; the software P-256,
+  P-384 and P-521 backend reaches it. This is accepted until upstream releases a
+  fix, which `hiss` will then require. Timing behaviour on these curves is in any
+  case only as strong as that upstream backend, which `hiss` does not independently
+  verify — see
   [Software P-256](#software-p-256-default-p-256-backend-all-platforms).
 - **Unproven Enclave path.** No test that reaches a real Secure Enclave key runs in
   CI: the three unit tests are `#[ignore]` and the usage doctest is `no_run` (they

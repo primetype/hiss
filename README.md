@@ -649,7 +649,11 @@ provider says nothing about the Secure Enclave.
 
 **`EphemeralOnly` — software, every platform:**
 
-- **Constant-time P-256 scalar multiplication** via `eccoxide`'s constant-time backend.
+- **No constant-time claim for P-256, P-384 or P-521 on this release.** Their arithmetic
+  is `eccoxide`'s, and `hiss` requires `eccoxide` 0.5.1, whose modular inversion, as
+  compiled at cargo's default release optimisation level, branches on secret-derived
+  values. A fix is expected upstream, and `hiss` will require it when it is released.
+  See [SECURITY.md](SECURITY.md#side-channel-posture-per-backend).
 - **Deterministic ECDSA** (RFC 6979), low-S normalized, no signing RNG.
 - **A degenerate (point-at-infinity) P-256 ECDH result is rejected** rather than returned.
 - **Private keys are zeroized on drop** — they are raw scalars sitting in your memory.

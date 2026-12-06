@@ -42,8 +42,14 @@
 //!
 //! **[`EphemeralOnly`] — software, every platform.**
 //!
-//! * P-256 scalar multiplication is constant-time (the fixed-base comb relies
-//!   on `eccoxide`'s `table` feature, enabled by default).
+//! * P-256 scalar multiplication is `eccoxide`'s, and on this release `hiss`
+//!   makes **no constant-time claim** for it. `hiss` requires `eccoxide`
+//!   0.5.1, whose modular inversion, as compiled at cargo's default release
+//!   optimisation level, branches on secret-derived values; key generation,
+//!   ECDH and ECDSA signing reach it. A fix is expected upstream, and `hiss`
+//!   will require it when it is released; `SECURITY.md` has the detail. (The
+//!   fixed-base comb relies on `eccoxide`'s `table` feature, enabled by
+//!   default.)
 //! * ECDSA signing is deterministic (RFC 6979), low-S, and non-malleable, with
 //!   no signing RNG.
 //! * A degenerate (identity) P-256 ECDH result is rejected rather than
@@ -56,7 +62,8 @@
 //! P-384 and P-521 (software only, over `eccoxide`'s `secp384r1` and
 //! `secp521r1`) share P-256's point validation (plus an exact-length check on
 //! public keys), identity rejection and private-key handling. The first bullet
-//! above is about P-256 only.
+//! above applies to their key agreement too: `hiss` makes no constant-time
+//! claim for either.
 //!
 //! **`AppleSecureEnclave` — macOS, iOS.** Its P-256 arithmetic is the
 //! platform's, so none of the four above are `hiss`'s to promise, and `hiss`

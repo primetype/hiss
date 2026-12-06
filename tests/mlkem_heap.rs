@@ -2,10 +2,9 @@
 //! allocator that counts allocations and inspects every block before it is
 //! freed.
 //!
-//! * Encapsulation and decapsulation allocate nothing. (With `cryptoxide`
-//!   older than 0.6.7, which `Cargo.toml` still admits, SHA-3 allocates
-//!   its constant padding block and this does not hold; a fresh resolve
-//!   picks a release where it does.)
+//! * Encapsulation and decapsulation allocate nothing. (`cryptoxide` older
+//!   than 0.6.7 allocated SHA-3's constant padding block, so this did not
+//!   hold there; `Cargo.toml` no longer admits those releases.)
 //! * Building a private key allocates exactly its two boxes (the expanded
 //!   decapsulation key and the public key); copying out a public key
 //!   allocates one.

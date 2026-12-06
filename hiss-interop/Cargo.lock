@@ -621,9 +621,9 @@ dependencies = [
 
 [[package]]
 name = "eccoxide"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95a045a1f2f2e643e6b77fc13ff3b6e388bcdb3975e90d14a477f79be9cbb2b8"
+checksum = "a03a61a5e93baa4b93a5f9eef763d95d07116e24f1d18f76a21400cc4079f9d3"
 
 [[package]]
 name = "ecdsa"
@@ -793,7 +793,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hiss"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "core-foundation",
  "cryptoxide",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "hiss-macros"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "proc-macro2",
  "quote",

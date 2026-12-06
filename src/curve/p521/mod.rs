@@ -42,6 +42,9 @@
 //! [`dh`](P521r1PrivateKey::dh) its fixed-window variable-base
 //! multiplication. There is no Apple Secure Enclave backend: the enclave
 //! is P-256-only.
+//!
+//! `hiss` makes no constant-time claim for this backend on this release:
+//! see the [provider security posture](crate::provider#security-posture).
 
 #[cfg(test)]
 mod wycheproof;
