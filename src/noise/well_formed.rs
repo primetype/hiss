@@ -264,10 +264,10 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// assert_well_formed::<hiss::noise::pattern::IKpsk1>();
 /// ```
 ///
-/// The next two concern the Diffie–Hellman tokens of the classical
-/// patterns, for peers that speak classical Noise. A DH before its key is
-/// transmitted (`es` before the initiator's `e`) is rejected at compile
-/// time:
+/// The next two rejections concern the Diffie–Hellman tokens of the
+/// classical patterns, for peers that speak classical Noise. A DH before
+/// its key is transmitted (`es` before the initiator's `e`) is rejected at
+/// compile time:
 ///
 /// ```compile_fail
 /// use hiss::noise::{Cons, Message, Nil, Pattern, ToResponder, WellFormed, E, Es};
@@ -280,6 +280,22 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// }
 /// fn assert_well_formed<P: WellFormed>() {}
 /// assert_well_formed::<Bad>(); // es has no key — does not compile
+/// ```
+///
+/// The same `Bad` is a [`Pattern`], so the rejection above is the
+/// `WellFormed` bound's alone:
+///
+/// ```
+/// # use hiss::noise::{Cons, Message, Nil, Pattern, ToResponder, WellFormed, E, Es};
+/// # struct Bad;
+/// # impl Pattern for Bad {
+/// #     const NAME: &'static str = "Bad";
+/// #     const NUM_MESSAGES: usize = 1;
+/// #     type PreMessages = Nil;
+/// #     type Messages = Cons<Message<ToResponder, Cons<Es, Cons<E, Nil>>>, Nil>;
+/// # }
+/// fn assert_pattern<P: hiss::noise::Pattern>() {}
+/// assert_pattern::<Bad>(); // compiles
 /// ```
 ///
 /// A Diffie–Hellman token in a pre-message (nothing is transmitted there) is
@@ -296,6 +312,22 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// }
 /// fn assert_well_formed<P: WellFormed>() {}
 /// assert_well_formed::<Bad>();
+/// ```
+///
+/// The same `Bad` is a [`Pattern`], so the rejection above is the
+/// `WellFormed` bound's alone:
+///
+/// ```
+/// # use hiss::noise::{Cons, Message, Nil, Pattern, ToInitiator, ToResponder, WellFormed, E, Es};
+/// # struct Bad;
+/// # impl Pattern for Bad {
+/// #     const NAME: &'static str = "Bad";
+/// #     const NUM_MESSAGES: usize = 1;
+/// #     type PreMessages = Cons<Message<ToInitiator, Cons<Es, Nil>>, Nil>;
+/// #     type Messages = Cons<Message<ToResponder, Cons<E, Nil>>, Nil>;
+/// # }
+/// fn assert_pattern<P: hiss::noise::Pattern>() {}
+/// assert_pattern::<Bad>(); // compiles
 /// ```
 ///
 /// Sending the same ephemeral twice is rejected:
@@ -320,6 +352,29 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// assert_well_formed::<Bad>();
 /// ```
 ///
+/// The same `Bad` is a [`Pattern`], so the rejection above is the
+/// `WellFormed` bound's alone:
+///
+/// ```
+/// # use hiss::noise::{Cons, Ekem, Message, Nil, Pattern, ToInitiator, ToResponder, WellFormed, E};
+/// # struct Bad;
+/// # impl Pattern for Bad {
+/// #     const NAME: &'static str = "Bad";
+/// #     const NUM_MESSAGES: usize = 3;
+/// #     type PreMessages = Nil;
+/// #     // -> e / <- ekem / -> e   (initiator sends e twice)
+/// #     type Messages = Cons<
+/// #         Message<ToResponder, Cons<E, Nil>>,
+/// #         Cons<
+/// #             Message<ToInitiator, Cons<Ekem, Nil>>,
+/// #             Cons<Message<ToResponder, Cons<E, Nil>>, Nil>,
+/// #         >,
+/// #     >;
+/// # }
+/// fn assert_pattern<P: hiss::noise::Pattern>() {}
+/// assert_pattern::<Bad>(); // compiles
+/// ```
+///
 /// A pattern that never keys the cipher (a lone `-> e` — no DH, no KEM
 /// token and no `psk`) is rejected; it would otherwise finalise to a
 /// transport keyed only from the public protocol-name hash:
@@ -336,6 +391,23 @@ impl<IE, RE, IS, RS> Keyed for State<IE, RE, IS, RS, True> {}
 /// }
 /// fn assert_well_formed<P: WellFormed>() {}
 /// assert_well_formed::<Bad>(); // never keyed — does not compile
+/// ```
+///
+/// The same `Bad` is a [`Pattern`], so the rejection above is the
+/// `WellFormed` bound's alone:
+///
+/// ```
+/// # use hiss::noise::{Cons, Message, Nil, Pattern, ToResponder, WellFormed, E};
+/// # struct Bad;
+/// # impl Pattern for Bad {
+/// #     const NAME: &'static str = "Bad";
+/// #     const NUM_MESSAGES: usize = 1;
+/// #     type PreMessages = Nil;
+/// #     // -> e   (no DH, no psk — the cipher is never keyed)
+/// #     type Messages = Cons<Message<ToResponder, Cons<E, Nil>>, Nil>;
+/// # }
+/// fn assert_pattern<P: hiss::noise::Pattern>() {}
+/// assert_pattern::<Bad>(); // compiles
 /// ```
 pub trait WellFormed: Pattern {}
 

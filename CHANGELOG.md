@@ -150,6 +150,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   becomes private in a future 0.x minor; for the key's encoding use
   `to_bytes` or `to_compressed`.
 
+- **The `#[doc(hidden)]` KEM splitters check the pattern and role at
+  build time, as the classical ones do.** The one that mints a `Transport`
+  and the one that mints a `PendingTransport` fail to build for a one-way
+  pattern; the send-only splitter fails to build for an interactive
+  pattern or for the responder, the receive-only one for an interactive
+  pattern or for the initiator (Noise §7.4). Before, a KEM handshake
+  driven by hand could split `pqXX` into one half, or a one-way pattern
+  into the wrong role's half; a one-way recipient asking for a cipher to
+  send with was refused only at run time, with `FreshnessViolation`.
+  `noise!` never makes those calls, so no generated API changes; like the
+  classical guards, these are post-monomorphisation errors, raised by
+  `cargo build`, not by `cargo check`.
+
 ### Security
 
 - **Security note: no constant-time claim for the software P-256, P-384 and
@@ -242,6 +255,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks word for word, along with its length and its links.
 - **`AesGcm` size figures.** A `P256`/`ChaChaPoly`/`SHA256` `IK`
   `Transport`, given for comparison, is 320 bytes, not 312.
+- **The `WellFormed` examples each have a compiling twin.** Every
+  pattern the docs show rejected is followed by the same type checked as a
+  `Pattern` alone, which compiles, so an example cannot pass by failing for
+  an unrelated reason.
 
 ## [0.5.2] - 2026-12-06
 

@@ -1,3 +1,5 @@
-error[E0601]: `main` function not found in crate `$CRATE`
+error: the initiator's pre-message (`->`) must be written before the responder's (`<-`). Noise §7.1: "If both parties have a pre-message, the initiator's is listed first, and hashed first." Move this line above the `<-` one
+ --> tests/ui_dh/order_premessage_responder_first.rs:8:12
   |
-  = note: consider adding a `main` function to `$DIR/tests/ui_dh/order_premessage_responder_first.rs`
+8 |         -> s
+  |            ^

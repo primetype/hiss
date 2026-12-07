@@ -100,17 +100,34 @@ fn static_decapsulation_alone_never_licenses_encryption() {
         Err(HandshakeError::FreshnessViolation)
     ));
 
-    // Split: refused for every role that would hold a send cipher …
+    // Split: refused for every role that would hold a send cipher. For this
+    // one-way recipient a `Transport`, a `PendingTransport` or a
+    // `TransportSend` does not compile (`hand_driven_one_way_transport`,
+    // `hand_driven_one_way_pending` and `hand_driven_one_way_recipient_sends`
+    // in tests/ui_pq); an interactive responder in the same position — its
+    // static decapsulated, nothing of its own mixed — is refused at run
+    // time …
+    let mut ik_initiator = new_handshake_kem::<Mutual, _>(rng(7), PRO);
+    set_rs(&mut ik_initiator, static_key(2).public_key().clone());
+    let mut ik_skem = [0u8; 1088];
+    assert_eq!(send_skem(&mut ik_initiator, &mut ik_skem).unwrap(), 1088);
+    let ik_responder = || {
+        let mut responder = new_handshake_kem::<Mutual, _>(no_draws(), PRO);
+        set_s(&mut responder, static_key(2)).unwrap();
+        assert_eq!(recv_skem(&mut responder, &ik_skem).unwrap(), 1088);
+        responder
+    };
     assert!(matches!(
-        into_transport_kem::<OneWay, Responder, _>(fresh_responder()),
+        into_transport_kem::<Mutual, Responder, _>(ik_responder()),
         Err(HandshakeError::FreshnessViolation)
     ));
     assert!(matches!(
-        into_pending_kem::<OneWay, Responder, _>(fresh_responder()),
+        into_pending_kem::<Mutual, Responder, _>(ik_responder()),
         Err(HandshakeError::FreshnessViolation)
     ));
+    // … as is a one-way sender that has mixed nothing of its own …
     assert!(matches!(
-        into_send_only_kem::<OneWay, Responder, _>(fresh_responder()),
+        into_send_only_kem::<OneWay, Initiator, _>(new_handshake_kem::<OneWay, _>(no_draws(), PRO)),
         Err(HandshakeError::FreshnessViolation)
     ));
     // … and allowed for the receive-only recipient, which never encrypts.

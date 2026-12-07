@@ -495,13 +495,15 @@ where
     process::recv_payload(inner, &mut buffer, payload_out)
 }
 
-/// The compile-time guard of the three splitters below.
+/// The compile-time guard of the three DH splitters below and of the four
+/// KEM splitters ([`into_transport_kem`] and the rest).
 ///
 /// `#[track_caller]`, so a failed guard is reported at its call in this
 /// file rather than inside the standard library's `panic!` expansion. A
 /// diagnostic that quotes the standard library's source reads differently
 /// on a toolchain without the `rust-src` component, and the compile-fail
-/// snapshots under `tests/ui_dh/` must not depend on that.
+/// snapshots under `tests/ui_dh/` and `tests/ui_pq/` must not depend on
+/// that.
 #[track_caller]
 const fn one_way_guard(holds: bool, message: &'static str) {
     if !holds {
@@ -984,7 +986,10 @@ where
 }
 
 /// Split a completed KEM handshake whose role ends with its peer's static
-/// confirmed (or with no peer static) into a [`Transport`]. Refused with
+/// confirmed (or with no peer static) into a [`Transport`]. Interactive
+/// patterns only — a compile-time error for a one-way pattern, whose roles
+/// complete through [`into_send_only_kem`] / [`into_recv_only_kem`] (Noise
+/// §7.4: the recipient must not send). Refused with
 /// [`HandshakeError::FreshnessViolation`] if this party never mixed fresh
 /// material of its own: its send cipher would be the peer's choice alone.
 /// Refused with [`HandshakeError::UnconfirmedPeer`] if there is a peer
@@ -1002,6 +1007,12 @@ where
     R: Role,
     CP: KemProvider<Proto::Curve>,
 {
+    const {
+        one_way_guard(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
+            "a one-way pattern completes into into_send_only_kem / into_recv_only_kem (Noise §7.4)",
+        )
+    };
     if !inner.own_fresh {
         return Err(HandshakeError::FreshnessViolation);
     }
@@ -1012,8 +1023,10 @@ where
 }
 
 /// Split a completed KEM handshake whose role ends with its peer's static
-/// still **unconfirmed** into a [`PendingTransport`]. Refused like
-/// [`into_transport_kem`]; [`HandshakeError::MissingRemoteStatic`] if there
+/// still **unconfirmed** into a [`PendingTransport`]. Interactive patterns
+/// only, like [`into_transport_kem`]: a compile-time error for a one-way
+/// pattern. Refused like [`into_transport_kem`];
+/// [`HandshakeError::MissingRemoteStatic`] if there
 /// is no peer static to confirm; [`HandshakeError::UnconfirmedPeer`] if
 /// this party never sent an `skem` to that static — the peer's first
 /// transport record would then prove nothing about it, so
@@ -1028,6 +1041,12 @@ where
     R: Role,
     CP: KemProvider<Proto::Curve>,
 {
+    const {
+        one_way_guard(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
+            "a one-way pattern completes into into_send_only_kem / into_recv_only_kem (Noise §7.4)",
+        )
+    };
     if !inner.own_fresh {
         return Err(HandshakeError::FreshnessViolation);
     }
@@ -1045,7 +1064,10 @@ where
 }
 
 /// Split a completed one-way KEM handshake into the sender's
-/// [`TransportSend`]. Refused like [`into_transport_kem`].
+/// [`TransportSend`]. A compile-time error unless `Proto` is one-way and
+/// `R` is [`Initiator`](crate::noise::Initiator), its sender; like
+/// [`into_send_only`], it takes the role on trust. Refused with
+/// [`HandshakeError::FreshnessViolation`] like [`into_transport_kem`].
 #[doc(hidden)]
 pub fn into_send_only_kem<Proto, R, CP>(
     inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
@@ -1056,6 +1078,12 @@ where
     R: Role,
     CP: KemProvider<Proto::Curve>,
 {
+    const {
+        one_way_guard(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && R::IS_INITIATOR,
+            "into_send_only_kem is for a one-way pattern's sender, its initiator (Noise §7.4)",
+        )
+    };
     if !inner.own_fresh {
         return Err(HandshakeError::FreshnessViolation);
     }
@@ -1064,7 +1092,9 @@ where
 
 /// Split a completed one-way KEM handshake into the recipient's
 /// [`TransportRecv`]: it holds no send cipher, so it never encrypts and
-/// needs no fresh material of its own.
+/// needs no fresh material of its own. A compile-time error unless `Proto`
+/// is one-way and `R` is [`Responder`](crate::noise::Responder), its
+/// recipient.
 #[doc(hidden)]
 pub fn into_recv_only_kem<Proto, R, CP>(
     inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
@@ -1075,5 +1105,11 @@ where
     R: Role,
     CP: KemProvider<Proto::Curve>,
 {
+    const {
+        one_way_guard(
+            <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
+            "into_recv_only_kem is for a one-way pattern's recipient, its responder (Noise §7.4)",
+        )
+    };
     process::to_recv_only::<Proto, R, CP>(inner)
 }

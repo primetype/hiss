@@ -1,0 +1,25 @@
+error[E0080]: evaluation panicked: a one-way pattern completes into into_send_only_kem / into_recv_only_kem (Noise §7.4)
+ --> src/noise/support.rs
+  |
+  | /         one_way_guard(
+  | |             <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
+  | |             "a one-way pattern completes into into_send_only_kem / into_recv_only_kem (Noise §7.4)",
+  | |         )
+  | |_________^ evaluation of `hiss::noise::support::into_pending_kem::<hiss::noise::Noise<hiss::noise::pattern::pq::PqN, hiss::noise::MlKem768, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Responder, hiss::provider::EphemeralOnly<rand::prelude::StdRng>>::{constant#0}` failed here
+
+note: erroneous constant encountered
+ --> src/noise/support.rs
+  |
+  | /     const {
+  | |         one_way_guard(
+  | |             <Proto::Pattern as Pattern>::NUM_MESSAGES > 1,
+  | |             "a one-way pattern completes into into_send_only_kem / into_recv_only_kem (Noise §7.4)",
+  | |         )
+  | |     };
+  | |_____^
+
+note: the above error was encountered while instantiating `fn hiss::noise::support::into_pending_kem::<Noise<PqN, MlKem768, ChaChaPoly, Sha256>, Responder, EphemeralOnly<StdRng>>`
+  --> tests/ui_pq/hand_driven_one_way_pending.rs:18:22
+   |
+18 |     let _transport = into_pending_kem::<OneWay, Responder, _>(inner);
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
