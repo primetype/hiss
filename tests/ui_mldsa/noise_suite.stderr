@@ -1,0 +1,342 @@
+error[E0277]: `MlDsa87<NoContext>` is not a curve of this pattern's family
+  --> tests/ui_mldsa/noise_suite.rs:11:23
+   |
+11 |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+   |                       ^^^^^^^^^^^^^^^^^^ a DH pattern needs a `DhCurve`, a PQNoise (KEM) pattern a `KemCurve`
+   |
+   = help: the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   = note: patterns built from `ee`/`es`/`se`/`ss` run over a DH curve (X25519, X448, P256, P384, P521); patterns built from `ekem`/`skem` over ML-KEM (MlKem768, MlKem1024)
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+   = note: required for `MlDsa87<NoContext>` to implement `CurveFamily<Kem>`
+note: required by a bound in `hiss::noise::Protocol::Curve`
+  --> src/noise/mod.rs
+   |
+   | pub trait Protocol {
+...
+   |     type Curve: Curve + CurveFamily<FamilyOf<Self::Pattern>>;
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `Protocol::Curve`
+   = note: this error originates in the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `KemProvider`
+  --> src/provider/mod.rs
+   |
+   | pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
+   |                          ^^^^^^^^ required by this bound in `KemProvider`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+   = note: required for `Ekem` to implement `WireSize<MlDsa87<NoContext>, ChaChaPoly, false>`
+   = note: 1 redundant requirement hidden
+   = note: required for `Cons<Ekem, Nil>` to implement `WireSize<MlDsa87<NoContext>, ChaChaPoly, false>`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:11:9
+   |
+11 |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+   |         ^^^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `hiss::noise::support::new_handshake_kem`
+  --> src/noise/support.rs
+   |
+   | pub fn new_handshake_kem<Proto, CP>(
+...
+   |     Proto::Curve: KemCurve,
+   |                   ^^^^^^^^ required by this bound in `new_handshake_kem`
+   = note: this error originates in the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `hiss::noise::support::send_e_kem`
+  --> src/noise/support.rs
+   |
+   | pub fn send_e_kem<Cu, Ci, H, CP>(
+...
+   |     Cu: KemCurve,
+   |         ^^^^^^^^ required by this bound in `send_e_kem`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `hiss::noise::support::recv_ekem`
+  --> src/noise/support.rs
+   |
+   | pub fn recv_ekem<Cu, Ci, H, CP>(
+...
+   |     Cu: KemCurve,
+   |         ^^^^^^^^ required by this bound in `recv_ekem`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `hiss::noise::support::recv_e_kem`
+  --> src/noise/support.rs
+   |
+   | pub fn recv_e_kem<Cu, Ci, H, CP>(
+...
+   |     Cu: KemCurve,
+   |         ^^^^^^^^ required by this bound in `recv_e_kem`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `MlDsa87<NoContext>: KemCurve` is not satisfied
+  --> tests/ui_mldsa/noise_suite.rs:9:1
+   |
+ 9 | / hiss::noise! {
+10 | |     /// Not a handshake.
+11 | |     pub Bad as "pqNN"<MlDsa87<NoContext>, ChaChaPoly, Sha256> { -> e <- ekem }
+12 | | }
+   | |_^ the trait `KemCurve` is not implemented for `MlDsa87<NoContext>`
+   |
+help: the following other types implement trait `KemCurve`
+  --> src/curve/mlkem/mod.rs
+   |
+   |           impl KemCurve for $marker {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |           |
+   |           `MlKem1024`
+   |           `MlKem768`
+...
+   | / mlkem_set! {
+   | |     set: "ML-KEM-768",
+   | |     name: "MLKEM768",
+   | |     marker: MlKem768,
+...  |
+   | |     ct_len: 1088,
+   | | }
+   | |_- in this macro invocation
+   |
+   | / mlkem_set! {
+   | |     set: "ML-KEM-1024",
+   | |     name: "MLKEM1024",
+   | |     marker: MlKem1024,
+...  |
+   | |     ct_len: 1568,
+   | | }
+   | |_- in this macro invocation
+note: required by a bound in `hiss::noise::support::send_ekem`
+  --> src/noise/support.rs
+   |
+   | pub fn send_ekem<Cu, Ci, H, CP>(
+...
+   |     Cu: KemCurve,
+   |         ^^^^^^^^ required by this bound in `send_ekem`
+   = note: this error originates in the macro `hiss::noise` which comes from the expansion of the macro `mlkem_set` (in Nightly builds, run with -Z macro-backtrace for more info)

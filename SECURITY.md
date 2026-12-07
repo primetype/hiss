@@ -58,7 +58,7 @@ Noise matrix. The security claims below apply only to this surface:
 | KEMs (PQNoise patterns) | **ML-KEM-768** and **ML-KEM-1024** (FIPS 203; Noise names `MLKEM768`, `MLKEM1024` — an unofficial convention) |
 | Classical handshake patterns, for peers that speak classical Noise | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` — the seventeen markers in `hiss::noise::pattern`: **all fifteen** of the specification's fundamental patterns plus two PSK variants (`Kpsk0`, `IKpsk1`). Any other pattern declared with `noise!` is outside this table and carries none of the claims below — including `NNpsk0`, `NNpsk2` and `XXpsk3`, which the test suite declares to exercise the macro's `psk` token at every position |
 | Noise DH curves (classical patterns) | NIST **P-256**, **P-384** and **P-521** (Noise names `P256`, `P384`, `P521` — unofficial registry names, not curves in the specification; P-384 and P-521 are DH-only and software-only), **X25519** (the Noise `25519` curve, Curve25519 / RFC 7748), and **X448** (the Noise `448` curve, RFC 7748) |
-| Signing curves | **Ed25519** (standalone signing; not a Noise DH curve — and since 0.3.0 not a `DhCurve` at all, so the type system enforces it) and **P-256** ECDSA (RFC 6979 deterministic nonces and low-S on the software backend; the Secure Enclave backend uses the platform's own nonces and does not normalize `s`) |
+| Signatures | **ML-DSA-87** and ML-DSA-65 (FIPS 204; pure, context fixed in the type; hedged in software (`MlDsaSigner`)), for identity signing beside the channel — the handshake never signs. For systems that use classical signatures: **Ed25519** (standalone signing; not a Noise DH curve — and since 0.3.0 not a `DhCurve` at all, so the type system enforces it) and **P-256** ECDSA (RFC 6979 deterministic nonces and low-S on the software backend; the Secure Enclave backend uses the platform's own nonces and does not normalize `s`). |
 | AEAD cipher | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash | **BLAKE2b-512**, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four (§12.5 SHA256, §12.6 SHA512, §12.7 BLAKE2s, §12.8 BLAKE2b) |
 | Backends | **Software** (default, all platforms incl. WASM) and **Apple Secure Enclave** (macOS/iOS, opt-in) |
@@ -74,6 +74,10 @@ Diffie–Hellman patterns. What applies to ML-KEM as a primitive is in
 [Validated test vectors](#validated-test-vectors),
 [Randomness requirements](#randomness-requirements) and
 [Secret handling and zeroization](#secret-handling-and-zeroization).
+ML-DSA (FIPS 204) signs beside the channel, never in a handshake; what
+applies to it is in the same three sections, in
+[Signature malleability and encoding](#signature-malleability-and-encoding)
+and in [Known limitations and non-goals](#known-limitations-and-non-goals).
 
 The Apple-platform companion crate `hiss-apple/` (Secure Enclave custody of
 static ML-KEM keys), a separate crate with its own version numbers, is not
@@ -174,6 +178,9 @@ that repeats. What a predictable generator costs is under
   P-256 backend. Secure Enclave signatures use the platform's own nonces and are
   not low-S-normalized; see
   [Signature malleability and encoding](#signature-malleability-and-encoding).
+- ML-DSA-87 and ML-DSA-65 signing and verification as FIPS 204 specifies
+  them, in the encodings and under the checks described in
+  [Signature malleability and encoding](#signature-malleability-and-encoding).
 
 > **Mutual authentication is conditional — on the application checking the
 > peer's static key, and on which side's completion you are looking at.**
@@ -241,7 +248,8 @@ that repeats. What a predictable generator costs is under
   constant-time claim for that backend. A fix is expected upstream, and `hiss`
   will require it when it is released — see
   [Side-channel posture](#side-channel-posture-per-backend).
-- Patterns, KEMs, curves, ciphers, or hashes outside the [Scope](#scope) table.
+- Patterns, KEMs, curves, signature schemes and variants (e.g. ML-DSA-44,
+  HashML-DSA), ciphers, or hashes outside the [Scope](#scope) table.
 - Replay protection for the one-way patterns (`pqN`, and the classical
   `N`/`K`/`Kpsk0`/`X`) — they are one-shot seals by construction; among the
   classical patterns, replay resistance is a property only of the interactive
@@ -256,7 +264,7 @@ that repeats. What a predictable generator costs is under
   accepted itself (e.g. a sliding receive window). Tamper rejection and send-side
   nonce-reuse safety still hold.
 - Anything a caller does with secret bytes after copying them out of a `hiss` type
-  (e.g. via `seed()`).
+  (e.g. via `seed()` or `to_seed()`).
 
 ### PQNoise handshakes
 
@@ -692,10 +700,10 @@ in-tree tests. The vector files these rows cite live in the repository, under
 of the repository. On the crate as downloaded from crates.io, `cargo test` still passes,
 but each test that reads one of those files reports that its vectors are not published
 and checks nothing. The values pinned in the source (RFC 6979, RFC 5903, NIST ECC CDH
-P-256, the SHA-2, HMAC and BLAKE2s rows), the round trips, the P-384 and P-521
-regression locks and the negative / boundary sweeps still run and check there; the `pqN`
-regression lock and its tamper sweep read `tests/vectors/pqnoise/pqn_hiss.json` and
-check nothing there.
+P-256, the SHA-2, HMAC and BLAKE2s rows, the ML-DSA accumulated test), the round
+trips, the P-384 and P-521 regression locks and the negative / boundary sweeps still run
+and check there; the `pqN` regression lock and its tamper sweep read
+`tests/vectors/pqnoise/pqn_hiss.json` and check nothing there.
 
 | Suite | Count / scope | Source & format |
 |-------|---------------|-----------------|
@@ -710,6 +718,9 @@ check nothing there.
 | NIST ECC CDH (P-384, P-521) | all **25** vectors per curve | NIST CAVP `KAS_ECC_CDH_PrimitiveTest.txt`, vendored excerpt (`tests/vectors/cavp/`) |
 | Wycheproof ML-KEM (ML-KEM-768, ML-KEM-1024) | **1137** vectors: key generation from the seed (200), encapsulation (534, including 268 malformed or unreduced public keys rejected), decapsulation with a seed-format key (403, including bit-flipped and malleated ciphertexts, and 80 wrong-length inputs) | Project Wycheproof, verbatim files at one pinned commit. **1097** are replayed through `hiss`'s API, pinning every field a vector carries (expanded decapsulation key, public key, ciphertext, shared secret) and deciding every invalid one explicitly; the other **40** are wrong-length private keys, which the API's fixed-size seed cannot express (`tests/vectors/mlkem/`) |
 | NIST ACVP ML-KEM (ML-KEM-768, ML-KEM-1024) | **220** vectors: key generation (50), encapsulation (100), encapsulation-key check (40), seed-format decapsulation (30) | NIST ACVP-Server `internalProjection.json`, filtered by a committed script to the groups `hiss`'s API can replay (`tests/vectors/mlkem/`) |
+| NIST ACVP ML-DSA (ML-DSA-87, ML-DSA-65) | **140** vectors: key generation from a seed (50; also replayed through a generator that returns the vector's seed, through the public key-generation path and through `MlDsaSigner`), signing from a seed, pure, deterministic and hedged (15 each per set), and verification, pure (30) | NIST ACVP-Server `internalProjection.json`, filtered at one pinned commit by a committed script that keeps whole test groups and edits no test case. These vectors' contexts differ per vector, so signing and verification are replayed through two crate-private entry points that take the context as an argument; three of the hedged signing vectors per set are also replayed through the public signing path (`MlDsaSigner`) |
+| Wycheproof ML-DSA (ML-DSA-87, ML-DSA-65) | verification **241** and **210**, sign-from-seed **96** and **105** | Project Wycheproof, verbatim at one pinned commit: wrong lengths, norm violations, invalid hint encodings, modified signatures, boundary cases. The verification vectors are replayed through the public `from_bytes` and `verify`, and the sign-from-seed vectors through the public signing path (`MlDsaSigner`), except the cases whose 256-byte context no domain type can carry (five per set in the verification files, one per set in the signing files), which go through the crate-private entry points. The 17 signing cases per set that carry only `μ` are not replayed; this crate has no such entry. The three per set with a wrong seed length cannot be expressed through the public API, whose seed is a 32-byte array |
+| C2SP/CCTV accumulated ML-DSA (ML-DSA-87, ML-DSA-65) | 100 iterations per set under `cargo test`; 10,000 as an ignored test, run by hand | keys from a published seed stream, each public key and each deterministic signature of the empty message (through `MlDsaSigner`) folded into one published 32-byte value, pinned in the source. The same source's accumulated value for ML-DSA's internal field operations is not replayed: this crate's API does not reach those functions |
 | Noise handshake KATs (**P-256 / BLAKE2b**) | all **seventeen** patterns | frozen, replayed byte-for-byte (handshake ciphertexts + handshake hash + transport) |
 | Noise handshake KATs (**P-256 / SHA-256**) | patterns `N` / `IKpsk1` / `XX` | frozen, replayed byte-for-byte |
 | Noise handshake KATs, **third-party** (`cacophony`) | 20 patterns — the seventeen supported ones plus three test-only `psk` placements (`NNpsk0`/`NNpsk2`/`XXpsk3`, declared with `noise!` to exercise the macro's `psk` token at every position; not supported patterns, see [Scope](#scope)) — × {`25519`, `448`} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512} — **320** vectors | frozen, replayed byte-for-byte (handshake ciphertexts + recovered payloads + revealed statics + handshake hash + every transport message); **every pattern additionally replayed in the responder role** on all sixteen suites — 320 initiator + 320 responder replays, plus the staged `IK` and `IKpsk1` responder reads per suite = **672** tests. The sixteen interactive patterns (the thirteen supported plus the three test-only placements) pin responder-written bytes; the four one-way patterns have no responder write, so theirs pin the recipient read path and its transport receives. For `AESGCM` these replays are what pin the §12.4 big-endian nonce, which is byte-identical to a little-endian one at counter 0 and first differs at counter 1. The four three-message patterns (`XK`, `XX`, `XN`, `XXpsk3`) reach counter 1 inside the handshake (msg3's `s` is encrypted under it), so their handshake bytes already pin it; for the other sixteen it is the transport replays that do, at the second transport message for the one-way patterns and the third for the two-message interactive ones, whose senders alternate. See `tests/vectors/cacophony/PROVENANCE.md` |
@@ -806,14 +817,25 @@ first, so the tests are non-vacuous).
   lengths, non-minimal integer encodings, trailing data, and negative `r`/`s` (per
   X.690 §8.3.2). The pure-software P-256 path uses the fixed 64-byte `r‖s`
   representation and does not parse DER at all.
+- **ML-DSA** signatures are FIPS 204 `sigEncode` byte strings of fixed
+  length (4627 bytes for ML-DSA-87, 3309 for ML-DSA-65); another length is
+  refused before verification. A signature whose hint encoding is not the
+  canonical one is rejected, as FIPS 204 requires for the strong
+  unforgeability ML-DSA is designed to have (Appendix D); the Wycheproof
+  `InvalidHintsEncoding` cases pin it.
+  Signing with `MlDsaSigner` is hedged: with a working generator, signing
+  the same message twice yields different signatures, and both verify.
+  A context separates signatures by its bytes: two domain types with the
+  same bytes are one domain, and a key is not bound to a domain.
 
 ## Randomness requirements
 
 `hiss`'s software backend **pulls in no entropy source of its own.** `getrandom` is
 not a runtime dependency of the published crate.
 
-- The software provider is `EphemeralOnly<R>`, owning a **caller-supplied**
-  `R: CryptoRng` (`rand_core` 0.10, re-exported as `hiss::rand_core`).
+- The software providers, `EphemeralOnly<R>` and `MlDsaSigner<R>`, each own a
+  **caller-supplied** `R: CryptoRng` (`rand_core` 0.10, re-exported as
+  `hiss::rand_core`).
   **You must supply a cryptographically secure RNG.**
 - With `rand` 0.10, `SysRng` — the system source — is fallible (`TryRng`, with
   `Error = SysError`) and so does **not** implement the infallible `CryptoRng`
@@ -852,6 +874,17 @@ not a runtime dependency of the published crate.
   decapsulates recovers `m`, so every encapsulation discloses raw RNG output to that
   peer: the RNG must be one whose outputs reveal nothing about its state or its other
   outputs. The pairwise consistency test run on a new static key draws nothing.
+- ML-DSA through `MlDsaSigner` draws the 32-byte seed at key generation and
+  32 bytes for each signature; nothing is retried from the generator, and
+  the pairwise consistency test draws nothing. FIPS 204 §3.6.1 asks, for the
+  seed, a random bit generator with a security strength of at least 256 bits
+  for ML-DSA-87 and 192 bits for ML-DSA-65. The bytes drawn for a signature
+  are not part of the signature's encoding; they enter it only through a
+  hash together with a secret value of the private key (FIPS 204 Algorithm
+  7, line 7). There is no deterministic signing in the API. If the generator
+  panics during a draw, that call unwinds; every later signing or
+  key-generation call on this signer, and `into_inner`, returns
+  `Error::GeneratorPoisoned`, and the generator is not called again.
 - `Psk::generate` is **infallible**: any 32 random bytes form a valid PSK, so there is
   no error path to surface.
 - The Apple Secure Enclave provider is the exception: it takes **no** caller RNG. Its
@@ -898,6 +931,12 @@ best-effort compiler fence:
   every unfinished handshake that holds it completes or is dropped, whatever the caller
   does with its own copy: each `duplicate` is wiped when its handshake drops it, and a key
   shared through `provider::SharedKem` is wiped once, when its last holder is dropped
+- ML-DSA-87 and ML-DSA-65 private keys — the 32-byte seed and the expanded
+  signing key built from it, copied straight into the key's own heap
+  allocation and wiped before that allocation is freed (a `duplicate` the
+  same way); the seed and per-signature buffers `hiss` draws into, wiped
+  when the operation returns or unwinds; and the signing key `cryptoxide`
+  returns, wiped in place once copied
 
 **The live AES-GCM key schedule is wiped by `hiss`, not left to `cryptoxide`.** Since
 0.4.0 the `Cipher` trait holds an expanded key for the life of a session, so for
@@ -936,6 +975,13 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   message, the rejection secret and the re-encryption during decapsulation, and the
   copies of the key pair and shared secret its functions make before returning
   them — is not wiped, because `hiss` cannot reach it.
+- **ML-DSA's intermediates are not zeroized.** What `cryptoxide`'s `mldsa`
+  module creates while computing — the secret vectors it decodes from the
+  expanded key at every signature, the masks and their images, hash states,
+  and the copies its functions make of what they return — is not wiped,
+  because `hiss` cannot reach it. FIPS 204 §3.6.3 requires such values to be
+  destroyed; this implementation does not meet that for library-owned
+  memory.
 - **Moved ML-KEM shared secrets leave transient copies.** As for the AES-GCM key above,
   a move copies bytes and does not erase the source. A `SharedSecret` returned by
   ML-KEM decapsulation, or together with the ciphertext by encapsulation, is moved on
@@ -959,6 +1005,8 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
 - **`seed()` exposes raw secret bytes.** `SoftwareEd25519PrivateKey::seed()` returns
   the raw 32-byte seed (needed to persist/seal the key). The owning key zeroizes on
   drop, but any bytes a caller copies out are the caller's responsibility.
+- **`to_seed()` exposes raw secret bytes**, by reference. A copy the caller
+  makes is the caller's to wipe.
 - **ML-KEM static keys held by `hiss-apple/`:** the shared secret is returned to the
   process, where the crate wipes the buffer it receives it into and hands it on as a
   `SharedSecret`, wiped on drop as described above; CryptoKit's handling of its copy
@@ -973,6 +1021,17 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
   API and posture may change before 1.0.
 - **Curated surface.** Only the patterns, curves, ciphers, and hashes in [Scope](#scope)
   are implemented — not the full Noise matrix.
+- **ML-DSA: one variant.** Pure ML-DSA only, and hedged signing only in the
+  software signer. No HashML-DSA, no external-μ or streaming interface, no
+  deterministic signing, no expanded-key import, no ML-DSA-44, no hybrid or
+  composite signatures, and no certificate or key-container formats. To
+  sign something large, sign a digest of it under a domain of its own, so
+  that a digest is never read as a message. FIPS 204 section 5.4 asks for
+  an approved hash function or XOF with at least 256 bits of collision
+  strength for ML-DSA-87 (SHA-512, SHA3-512, or SHAKE256 with a 512-bit
+  output) and 192 bits for ML-DSA-65 (SHA-384, SHA3-384 or the former); a
+  digest shorter than 512 or 384 bits, or SHAKE128 at any output length,
+  lowers the strength below the parameter set's.
 - **No `fallback` / compound protocols.** The Noise `fallback` modifier (`XXfallback`,
   Noise Pipes / 0-RTT-with-retry) is intentionally not implemented. It is optional in the
   spec and unnecessary for the targeted use cases — a deliberate scoping decision, not an

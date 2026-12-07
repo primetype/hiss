@@ -1,0 +1,18 @@
+error[E0107]: missing generics for struct `MlDsa87Signature`
+ --> tests/ui_mldsa/bare_name.rs:5:23
+  |
+5 |     let _wire: Option<MlDsa87Signature> = None;
+  |                       ^^^^^^^^^^^^^^^^ expected 1 generic argument
+  |
+note: struct defined here, with 1 generic parameter: `D`
+ --> src/curve/mldsa/mod.rs
+  |
+  |         pub struct $signature<D> {
+  |                               -
+...
+  |     signature: MlDsa87Signature,
+  |                ^^^^^^^^^^^^^^^^
+help: add missing generic argument
+  |
+5 |     let _wire: Option<MlDsa87Signature<D>> = None;
+  |                                       +++

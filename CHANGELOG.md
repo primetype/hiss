@@ -48,6 +48,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it. KEM only; for peers that speak classical Noise, `Hedged` is used
   directly as the provider's generator.
 
+- **ML-DSA-87 and ML-DSA-65 signatures (FIPS 204), beside the channel.**
+  `hiss::curve::mldsa` adds the markers `MlDsa87<D>` and `MlDsa65<D>`
+  (`Curve` and `SigningCurve`; not suite types: the handshake never signs),
+  their public keys, private keys and signatures, and the shared `Error`.
+  ML-DSA-87 beside ML-KEM-1024 is the recommended pairing; ML-DSA-65 is
+  offered as a choice beside ML-KEM-768; ML-DSA-44 is not offered. Pure
+  ML-DSA only: no HashML-DSA, no external-μ or streaming interface, no
+  expanded-key import, no hybrid or composite signatures. The FIPS 204
+  context string is fixed in the type: a domain implements `MlDsaContext`,
+  declared with the new `hiss::mldsa_context!` macro, which refuses an empty
+  or over-255-byte context at build time, or written by hand; `NoContext` is
+  the empty context, and there is no default. A key is not bound to a
+  domain, and the separation is in the context's bytes, not in the type's
+  name. Private keys are built from a 32-byte seed (`from_seed`, exported by
+  reference with `to_seed`), run a pairwise consistency test, and are wiped
+  on drop; they do not implement `SecretKey`, so a call site names the
+  signing scheme. Verification is a method of the public key and returns
+  `bool`.
+- **`MlDsaSigner<R>`: software ML-DSA key generation and hedged signing.**
+  `hiss::provider::MlDsaSigner` owns a caller-supplied `R: CryptoRng` behind
+  a lock and implements `CryptoKeyProvider`, `SigningProvider` and their
+  async mirrors for both parameter sets under every domain; it is not a
+  handshake provider. Each signature draws 32 bytes from the generator (FIPS
+  204's hedged variant); there is no deterministic signing in the API. If
+  the generator panics during a draw, that call unwinds, and every later
+  call that draws, and `into_inner`, returns `Error::GeneratorPoisoned`.
+  `SigningProvider` and `SigningCurve` are unchanged. `SecretKey` now
+  carries a diagnostic that points at the scheme-naming call when a key type
+  does not implement it.
+- **ML-DSA test vectors, in the repository.** NIST ACVP (key generation,
+  pure deterministic and hedged signing, pure verification) and Project
+  Wycheproof (verification and sign-from-seed) for both sets, under
+  `tests/vectors/mldsa/` with their provenance, replayed by `cargo test` in
+  the repository and not published with the crate; and the C2SP/CCTV
+  accumulated test, whose 100-iteration values run from the published crate
+  too. Five `trybuild` cases pin the ML-DSA diagnostics, and
+  `tests/mldsa_heap.rs` pins the allocations of key generation, signing and
+  verification and that a dropped key's seed and secret `K` are wiped.
+  `cryptoxide`'s `mldsa` feature is now enabled.
+
 ### Changed
 
 - **`eccoxide` moved from `>=0.5.0, <0.5.1` to `>=0.5.1, <0.6`, and

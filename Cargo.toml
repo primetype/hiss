@@ -77,8 +77,10 @@ targets = ["aarch64-apple-darwin"]
 # Algorithm>`, and stopped auto-building the legacy root hashing modules in
 # favour of the `hashing` submodule — `src/noise/hash.rs` and
 # `src/curve/p256/mod.rs` are written against that shape. 0.6.2 brought
-# `cryptoxide::mlkem`, and 0.6.3 the `aes-gcm` feature and the
-# `cryptoxide::aes_gcm` module behind `src/noise/cipher.rs`'s `AesGcm`.)
+# `cryptoxide::mlkem`, 0.6.3 the `aes-gcm` feature and the
+# `cryptoxide::aes_gcm` module behind `src/noise/cipher.rs`'s `AesGcm`, and
+# 0.6.4 the `mldsa` feature and `cryptoxide::mldsa`, behind
+# `src/curve/mldsa/`.)
 #
 # Upper bound — the same ceiling `^0.6.8` already implies (`<0.7.0`),
 # spelled out rather than inferred. Note what it does *not* buy: a breaking
@@ -110,10 +112,16 @@ targets = ["aarch64-apple-darwin"]
 # cryptoxide issue; not hiss's to work around beyond keeping `chacha` here.
 #
 # `mlkem` (which implies `sha3`) backs ML-KEM-768 and ML-KEM-1024
-# (`src/curve/mlkem/`), unconditional for the same reason as `aes-gcm`.
-# `tests/mlkem_heap.rs` pins that encapsulate and decapsulate allocate
-# nothing.
-cryptoxide = { version = ">=0.6.8, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519", "mlkem"] }
+# (`src/curve/mlkem/`), and `mldsa` (which implies `sha3` and `sha2`) backs
+# ML-DSA-87 and ML-DSA-65 (`src/curve/mldsa/`), both unconditional for the
+# same reason as `aes-gcm`. With the floor at 0.6.8, one release of each
+# module is admitted today; the vectors under `tests/vectors/` (in the
+# repository, not in the package) are replayed by `cargo test` in the
+# repository against whichever 0.6.x a fresh resolve picks, as are
+# `tests/mlkem_heap.rs` and `tests/mldsa_heap.rs` (encapsulating,
+# decapsulating and verifying allocate nothing; signing allocates the
+# signature's box and nothing else).
+cryptoxide = { version = ">=0.6.8, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519", "mlkem", "mldsa"] }
 # Written as an explicit range, both ends deliberate.
 #
 # Lower bound — 0.5.1, the newest release: the policy for eccoxide is
@@ -198,7 +206,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.50", features = ["macros", "rt", "rt-multi-thread", "net", "signal", "time", "sync", "io-util", "fs"] }
 # Compile-fail (UI) harness for the `noise!` parser diagnostics
-# (`tests/macro_ui.rs` + `tests/ui/`). Test-only; hosted in the root crate
+# (`tests/macro_ui.rs` + `tests/ui/`), and for the type-level rules of the
+# later groups (`tests/ui_dh/`, `tests/ui_pq/`, `tests/ui_mldsa/`). Test-only; hosted in the root crate
 # because CI's gate commands are root-package scoped (`hiss-macros`'s own
 # `tests/` never run under `cargo test`).
 trybuild = "1.0"

@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui_mldsa/wrong_set.rs:12:64
+   |
+12 |     let _ = SigningProvider::<MlDsa87<Release>>::sign(&signer, &key, b"m");
+   |             -----------------------------------------          ^^^^ expected `&MlDsa87PrivateKey`, found `&MlDsa65PrivateKey`
+   |             |
+   |             arguments to this function are incorrect
+   |
+   = note: expected reference `&MlDsa87PrivateKey`
+              found reference `&MlDsa65PrivateKey`
+note: method defined here
+  --> src/provider/mod.rs
+   |
+   |     fn sign(&self, key: &Self::PrivateKey, message: &[u8]) -> Result<C::Signature, Self::Error>;
+   |        ^^^^

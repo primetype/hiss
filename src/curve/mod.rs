@@ -50,6 +50,14 @@
 //! suites: a `noise!` pattern written with the KEM tokens `ekem` and `skem`
 //! runs over them (see `docs/pqnoise.md`).
 //!
+//! # ML-DSA
+//!
+//! [`mldsa`] holds ML-DSA-87, the recommended set, and ML-DSA-65 (FIPS 204)
+//! as signature schemes ([`SigningCurve`]), software-only, signed through
+//! [`MlDsaSigner`](crate::provider::MlDsaSigner). They are not suite types:
+//! the Noise handshake never signs, and a `noise!` pattern cannot run over
+//! them.
+//!
 //! # Curve families
 //!
 //! A [`Protocol`](crate::noise::Protocol) ties its pattern to its curve
@@ -59,6 +67,7 @@
 //! implementation has nothing to add.
 
 pub mod ed25519;
+pub mod mldsa;
 pub mod mlkem;
 pub mod p256;
 pub mod p384;
@@ -77,7 +86,10 @@ pub mod x448;
 /// ([`DhCurve`]) and/or digital signatures ([`SigningCurve`]) — are layered
 /// on top as separate traits, so a DH-only curve need not pretend to sign.
 /// The ML-KEM markers in [`mlkem`] implement it too, with the
-/// key-encapsulation capability [`KemCurve`] in place of `DhCurve`.
+/// key-encapsulation capability [`KemCurve`] in place of `DhCurve`, and the
+/// ML-DSA markers in [`mldsa`] with [`SigningCurve`]. The family keeps the
+/// word "curve" from its first members; the ML-KEM and ML-DSA markers
+/// implement it without being curves.
 pub trait Curve {
     /// Noise name component (e.g. `"P256"`).
     const NAME: &'static str;
@@ -219,6 +231,9 @@ impl<C: KemCurve> CurveFamily<Kem> for C {}
 /// Independent of [`DhCurve`]: a curve may agree, sign, or both. The Noise
 /// handshake never signs — this capability exists for callers who want
 /// signatures alongside the channel.
+///
+/// Implemented by the classical signing curves and by the ML-DSA markers in
+/// [`mldsa`].
 pub trait SigningCurve: Curve {
     /// The signature type produced by signing with this curve.
     type Signature;

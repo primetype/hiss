@@ -40,6 +40,13 @@ mod shadowed {
     struct Option;
     mod core {}
 
+    // `mldsa_context!` expands here too, under the same shadowed `assert!`,
+    // `Ok`, `Result`, `Option` and `core`.
+    hiss::mldsa_context! {
+        /// A domain declared in the shadowed module.
+        pub struct ShadowedDomain = b"example.org/shadowed/v1";
+    }
+
     use hiss::noise::{ChaChaPoly, MlKem768, MlKem1024, P256, Sha256, X25519};
 
     hiss::noise! { pub XX<X25519, ChaChaPoly, Sha256> { -> e [4] <- e, ee, s, es [4] -> s, se } }
@@ -90,4 +97,45 @@ mod shadowed {
 #[test]
 fn generated_code_ignores_shadowed_names() {
     assert!(shadowed::xx_round_trip());
+}
+
+/// `mldsa_context!` alone, with every name it writes shadowed in the
+/// invoking module: `assert!`, `core`, `u8`, and six structs named after the
+/// derives. The structs are not a collision for a derive, which is resolved
+/// among macros; the macro names the derives by absolute path all the same.
+/// It sits in a module of its own because shadowing `u8` also breaks
+/// `noise!`'s expansion.
+#[allow(dead_code, unused_macros, non_camel_case_types)]
+mod shadowed_mldsa {
+    struct u8;
+    struct Debug;
+    struct Clone;
+    struct Copy;
+    struct PartialEq;
+    struct Eq;
+    struct Hash;
+    macro_rules! assert {
+        ($($t:tt)*) => {
+            compile_error!("`mldsa_context!` used the caller's `assert!`")
+        };
+    }
+    mod core {}
+    hiss::mldsa_context! {
+        /// Everything shadowed.
+        pub struct Domain = b"example.org/shadowed/v2";
+    }
+}
+
+#[test]
+fn mldsa_context_expands_under_shadowed_names() {
+    use hiss::curve::mldsa::MlDsaContext;
+    assert_eq!(
+        shadowed::ShadowedDomain::CONTEXT,
+        b"example.org/shadowed/v1"
+    );
+    assert_eq!(shadowed_mldsa::Domain::CONTEXT, b"example.org/shadowed/v2");
+    let d = shadowed_mldsa::Domain;
+    let e = d; // `Copy`
+    assert_eq!(format!("{d:?}"), "Domain");
+    assert!(d == e);
 }

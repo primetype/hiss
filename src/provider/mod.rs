@@ -31,6 +31,16 @@
 //! [`SharedKem`] wraps any [`KemProvider`] so that PQNoise handshakes share
 //! one static key through a handle, instead of each holding a copy of it.
 //!
+//! [`MlDsaSigner`] is software ML-DSA (FIPS 204): key generation and hedged
+//! signing for [`MlDsa87`](crate::curve::mldsa::MlDsa87), the recommended
+//! set, and [`MlDsa65`](crate::curve::mldsa::MlDsa65). It is a provider of
+//! its own rather than part of [`EphemeralOnly`] because hedged signing
+//! draws 32 bytes from the generator for every signature, behind
+//! [`SigningProvider::sign`]'s `&self`: it keeps its generator behind a lock,
+//! which `EphemeralOnly`, whose `Clone`, `Send` and `Sync` follow its
+//! generator's, does not. It is not a handshake provider: the handshake never
+//! signs.
+//!
 //! # Security posture
 //!
 //! A cryptographic property belongs to whatever actually computes it, so a
@@ -79,9 +89,15 @@
 //!   `SecKey`. Its Ed25519 keys *are* software, over a hardware-sealed seed,
 //!   and do zeroise.
 //!
+//! **[`MlDsaSigner`] — software, every platform.** Keys in your process
+//! memory, zeroized on drop (the limits are in `SECURITY.md`); hedged signing
+//! from the generator you supply, 32 bytes per signature, behind a lock;
+//! generates keys and signs; verification is a method of the public key and
+//! needs no provider; it takes no part in a handshake.
+//!
 //! The Noise handshake never signs ([`SigningProvider`] is independent of
-//! [`DhProvider`]), so the ECDSA points concern an identity layer built around
-//! a channel rather than the channel itself.
+//! [`DhProvider`]), so the ECDSA and ML-DSA points concern an identity layer
+//! built around a channel rather than the channel itself.
 
 use std::future::Future;
 
@@ -108,6 +124,9 @@ pub mod apple;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[cfg_attr(docsrs, doc(cfg(any(target_os = "macos", target_os = "ios"))))]
 pub use apple::{AppleSecureEnclave, SeedError};
+
+mod mldsa;
+pub use mldsa::MlDsaSigner;
 
 mod shared;
 pub use shared::{SharedKem, SharedKemKey, SharedKemStatic};
@@ -263,7 +282,8 @@ pub trait DhProviderAsync<C: DhCurve>: CryptoKeyProviderAsync<C> {
 /// A capability independent of the DH surface — the Noise handshake never
 /// signs, so a DH-only curve omits this entirely. Implemented by backends
 /// that can sign with the curves they support (software P-256 / Ed25519,
-/// the Apple Secure Enclave). Key generation lives on
+/// the Apple Secure Enclave, and software ML-DSA through [`MlDsaSigner`]).
+/// Key generation lives on
 /// [`CryptoKeyProvider`]; this trait only signs with an existing key.
 pub trait SigningProvider<C: SigningCurve>: CryptoKeyProvider<C> {
     /// Sign a message, synchronously (hash applied internally).
@@ -338,7 +358,7 @@ pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
 /// one curve with the whole family; key generation and [`KemProvider`] for
 /// ML-KEM-768 and ML-KEM-1024 (`cryptoxide`). Works on every platform
 /// (including WASM); all operations resolve immediately — no hardware, no
-/// prompts.
+/// prompts. ML-DSA signing is [`MlDsaSigner`]'s, not this type's.
 ///
 /// "Ephemeral-only" means *no built-in persistence*, not "no static
 /// keys": it still **generates long-term (static) keys in software** for a
@@ -759,6 +779,19 @@ impl<R> EphemeralOnly<R> {
 /// This lets provider methods that take a key (e.g. [`ProviderExt::public`])
 /// infer the curve **forward** from the key's type, so a single multi-curve
 /// provider can be used without naming the curve at the call site.
+///
+/// Implemented for the key types whose type determines one curve. The ML-DSA
+/// private keys do **not** implement it: an ML-DSA signing scheme includes a
+/// context string, a key carries none, and inferring a scheme from the key's
+/// type would choose a context nobody wrote. Name the scheme instead, as in
+/// `SigningProvider::<MlDsa87<Release>>::sign(&signer, &key, message)`, and
+/// read the public key with
+/// [`public_key`](crate::curve::mldsa::MlDsa87PrivateKey::public_key).
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a key whose type names one curve",
+    label = "this key type implements no `SecretKey`",
+    note = "the ML-DSA private keys implement no `SecretKey`: a signing scheme includes a context and a key carries none; name the scheme, as in `SigningProvider::<MlDsa87<Domain>>::sign(&signer, &key, message)`, and read the public key with `key.public_key()`"
+)]
 pub trait SecretKey {
     /// The curve this key operates on.
     type Curve: Curve;

@@ -369,7 +369,9 @@
 //! A *provider* is where your private keys live and what performs the key
 //! agreement — the handshake does no cryptography of its own. You
 //! construct one and hand it to `initiator` / `responder`; it is the
-//! `alice_keys` argument in the Quickstart. Two ship with the crate:
+//! `alice_keys` argument in the Quickstart. Two ship with the crate for
+//! handshakes; a third, [`MlDsaSigner`](provider::MlDsaSigner), signs with
+//! ML-DSA beside the channel and takes no part in a handshake:
 //!
 //! * [`EphemeralOnly<R>`](provider::EphemeralOnly) — pure software over a
 //!   caller-supplied CSPRNG `R`, via `eccoxide`/`cryptoxide`. Works
@@ -383,6 +385,11 @@
 //!   software Ed25519 over a hardware-sealed seed. For post-quantum
 //!   handshakes, Secure Enclave custody of static ML-KEM keys is the
 //!   companion crate `hiss-apple` (macOS and iOS 26 or later).
+//! * [`MlDsaSigner<R>`](provider::MlDsaSigner) — software ML-DSA
+//!   ([`curve::mldsa`]): key generation and hedged signing, from a
+//!   caller-supplied CSPRNG `R`, for ML-DSA-87, the recommended set beside
+//!   ML-KEM-1024, and ML-DSA-65. Not a handshake provider: the handshake
+//!   never signs.
 //!
 //! A backend `hiss` has never heard of — an HSM, a cloud KMS, a key store
 //! you already have — plugs in by implementing the provider traits,
@@ -451,7 +458,8 @@
 //!   ML-KEM-768 and ML-KEM-1024 ([`curve::mlkem`]), the
 //!   key-encapsulation mechanisms of PQNoise suites
 //!   ([`noise::pattern::pq`]); ECDH on NIST P-256 (secp256r1), P-384,
-//!   P-521, X25519 and X448; signing on P-256 (ECDSA) and Ed25519; plus
+//!   P-521, X25519 and X448; signatures with ML-DSA-87 and ML-DSA-65
+//!   ([`curve::mldsa`], FIPS 204), then P-256 (ECDSA) and Ed25519; plus
 //!   the [`Curve`](curve::Curve) trait tying them to the type-level
 //!   protocol.
 //!
@@ -459,7 +467,9 @@
 //!   operations: [`EphemeralOnly`](provider::EphemeralOnly) (pure
 //!   software, via `eccoxide`/`cryptoxide`) and, on Apple platforms,
 //!   `AppleSecureEnclave` (P-256 in the Secure Enclave, for classical
-//!   handshakes; software Ed25519 with a hardware-sealed seed).
+//!   handshakes; software Ed25519 with a hardware-sealed seed), for
+//!   handshakes; and [`MlDsaSigner`](provider::MlDsaSigner) (software
+//!   ML-DSA key generation and hedged signing, beside the channel).
 //!
 //! * **[`mod@noise`]** — Compile-time Noise protocol descriptor. Encodes
 //!   the handshake pattern, curve, cipher, and hash as zero-sized
@@ -516,7 +526,8 @@ mod test_vectors;
 /// The [`rand_core`] version this crate compiled against, re-exported.
 ///
 /// `hiss` names `rand_core`'s traits in its *public* bounds —
-/// [`EphemeralOnly<R>`](provider::EphemeralOnly)'s provider impls,
+/// [`EphemeralOnly<R>`](provider::EphemeralOnly)'s and
+/// [`MlDsaSigner<R>`](provider::MlDsaSigner)'s provider impls,
 /// [`Psk::generate`](psk::Psk::generate), and every
 /// `*PrivateKey::generate` all take an `R: rand_core::CryptoRng`. Those
 /// bounds are only satisfiable by an RNG from the *same* `rand_core`:

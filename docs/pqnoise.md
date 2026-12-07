@@ -25,6 +25,12 @@ Static-key custody (software or Secure Enclave) does not change the wire
 format; see
 [`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple).
 
+No PQNoise handshake signs. Signatures beside the channel are ML-DSA
+(FIPS 204), in `hiss::curve::mldsa`, with ML-DSA-87 beside ML-KEM-1024 as
+the recommended pairing; what a signature covers and how it relates to a
+handshake are the application's, and nothing in this document depends on
+them.
+
 ## Contents
 
 - [Suites and protocol names](#suites-and-protocol-names)

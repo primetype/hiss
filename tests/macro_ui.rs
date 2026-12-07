@@ -14,6 +14,12 @@
 //! case the unresolved `X25519`/`ChaChaPoly`/`Blake2b` suite paths never
 //! matter (a parse error aborts before any `::hiss` path is emitted).
 //!
+//! The later groups (`ui_dh`, `ui_pq`, `ui_mldsa`) pin type-level rules
+//! rather than parse errors, each case beside a compiling twin; `ui_mldsa`
+//! pins the ML-DSA conventions (a signature type names its domain, a
+//! declared context is 1 to 255 bytes, an ML-DSA marker is no Noise suite
+//! type, a key of one parameter set is not the other's).
+//!
 //! Placement: this harness and its cases live in the **root** crate, not in
 //! `hiss-macros`. `hiss` is a non-virtual workspace whose CI gate commands are
 //! package-scoped to the root (`cargo test --all-features`), so a suite under
@@ -63,4 +69,22 @@ fn ui_dh() {
     let t = trybuild::TestCases::new();
     t.compile_fail("tests/ui_dh/*.rs");
     t.pass("tests/ui_dh_pass/*.rs");
+}
+
+/// ML-DSA (`hiss::curve::mldsa`): the conventions whose diagnostic reads the
+/// same on every machine — no default signing domain (`E0107` on a bare
+/// signature type), `mldsa_context!`'s definition-site checks (over 255
+/// bytes, and empty: `E0080`), a key of one parameter set refused by the
+/// other's provider impl (`E0308`), and an ML-DSA marker refused as a
+/// `noise!` suite type (`E0277`). The cases whose text differs between
+/// machines are `compile_fail` doctests in `src/curve/mldsa/compile_pins.rs`.
+/// Every failing case has a compiling twin in `tests/ui_mldsa_pass/ok.rs`,
+/// named in a comment there; with a pass case in the group, trybuild builds
+/// rather than only checks. Regenerate with `TRYBUILD=overwrite` and review
+/// the diff.
+#[test]
+fn ui_mldsa() {
+    let t = trybuild::TestCases::new();
+    t.compile_fail("tests/ui_mldsa/*.rs");
+    t.pass("tests/ui_mldsa_pass/*.rs");
 }

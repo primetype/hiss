@@ -32,3 +32,12 @@ fn mlkem_private_key_debug_is_redacted() {
     let key = MlKem1024PrivateKey::from_seed(&[0x11; 64]).unwrap();
     assert_eq!(format!("{key:?}"), "MlKem1024PrivateKey(..)");
 }
+
+#[test]
+fn mldsa_private_key_debug_is_redacted() {
+    use hiss::curve::mldsa::{MlDsa65PrivateKey, MlDsa87PrivateKey};
+    let key = MlDsa87PrivateKey::from_seed(&[0x11; 32]).unwrap();
+    assert_eq!(format!("{key:?}"), "MlDsa87PrivateKey(..)");
+    let key = MlDsa65PrivateKey::from_seed(&[0x11; 32]).unwrap();
+    assert_eq!(format!("{key:?}"), "MlDsa65PrivateKey(..)");
+}

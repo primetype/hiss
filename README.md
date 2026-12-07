@@ -212,6 +212,7 @@ This release targets a narrow suite matrix and a fixed set of patterns:
 | Curves (classical patterns) | **X25519** (Curve25519, the Noise `25519` curve), **X448** (the Noise `448` curve), and NIST **P-256** (secp256r1), **P-384** (secp384r1) and **P-521** (secp521r1) |
 | Cipher  | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
 | Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four |
+| Signatures (beside the channel, never in the handshake) | **ML-DSA-87** and ML-DSA-65 (FIPS 204); Ed25519 and P-256 ECDSA for systems that use classical signatures — see [Signatures](#signatures) |
 
 The PQNoise rows are handshakes whose key agreement is ML-KEM instead of
 Diffie–Hellman: the thirteen patterns of the PQNoise paper and `pqIKpsk1`, which the
@@ -518,12 +519,15 @@ print.)
 
 A *provider* is where your private keys live and what performs the key agreement. `hiss`
 never picks one for you: you construct it and hand it to `initiator` / `responder`, which
-is the `alice_keys` argument in the Quickstart. Two ship with the crate:
+is the `alice_keys` argument in the Quickstart. Two ship with the crate for handshakes; a
+third, `MlDsaSigner`, signs with ML-DSA beside the channel and takes no part in a
+handshake:
 
 | Provider | Platforms | Where the private key lives | Key types |
 |----------|-----------|-----------------------------|-----------|
 | `EphemeralOnly` | everywhere, including WASM | in your process memory, zeroized on drop | ML-KEM-768, ML-KEM-1024 (KEM); X25519, X448, P-256, P-384, P-521 (DH); Ed25519 (signing only) |
 | `AppleSecureEnclave` | macOS, iOS | the static key inside the enclave — your process only ever holds a handle (handshake ephemerals are software `SecKey`s) | P-256 (DH, classical handshakes only); Ed25519 (software keys, signing only) |
+| `MlDsaSigner` | everywhere, including WASM | in your process memory, zeroized on drop | ML-DSA-87, ML-DSA-65 (key generation and signing; not a handshake provider) |
 
 For a post-quantum handshake, Secure Enclave custody of the static ML-KEM key is the
 companion crate [`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple)
@@ -573,7 +577,8 @@ Implement `CryptoKeyProvider` (your key handle, your error type, generate a key,
 public key) and, for the classical patterns, `DhProvider` (one method: `dh`), or their
 `_async` mirrors if the backend genuinely suspends. For [PQNoise](#pqnoise) the second
 trait is `KemProvider` instead (`encapsulate` and `decapsulate`; there is no async
-mirror yet). Signing lives on separate traits that the Noise handshake never calls.
+mirror yet). Signing lives on separate traits (`SigningProvider`, which `MlDsaSigner`
+implements) that the Noise handshake never calls.
 
 One hard requirement, and it is Noise's rather than hiss's: a classical handshake
 key-agrees **only via raw Diffie–Hellman**, so a backend qualifies for it only if it
@@ -584,9 +589,57 @@ secret — and must reject implicitly, as ML-KEM specifies: a wrong ciphertext y
 pseudorandom secret, never an error. An error is for conditions unrelated to the
 ciphertext, such as an unavailable key, and is reported as `HandshakeError::Crypto`.
 
+## Signatures
+
+**Signatures** are separate from the channel: the handshake never signs. For identity
+signing beside it, `hiss` offers **ML-DSA-87** (FIPS 204), and ML-DSA-65 for the
+ML-KEM-768 pairing — pure, with the context string fixed in the type and no default
+context, and hedged in software (`MlDsaSigner`). Ed25519 and P-256 ECDSA are offered for
+systems that use classical signatures. Like the rest of `hiss`, none of it has been
+independently audited.
+
+ML-DSA-87 beside ML-KEM-1024 is the recommended pairing. ML-DSA-65 beside ML-KEM-768 is
+offered as a choice, not as the recommendation; ML-DSA-44 is not offered. A signing domain
+— the FIPS 204 context string — is declared once and named in the scheme, so a signer and
+a verifier of that domain cannot disagree about its bytes:
+
+```rust
+use hiss::curve::mldsa::{MlDsa87, MlDsa87Signature};
+use hiss::provider::{MlDsaSigner, ProviderExt, SigningProvider};
+
+hiss::mldsa_context! {
+    /// Signatures over release manifests.
+    pub struct Release = b"example.org/release/v1";
+}
+type Scheme = MlDsa87<Release>;
+
+let mut signer = MlDsaSigner::new(rand::rng());
+let key = signer.generate::<Scheme>()?;
+let public = key.public_key().clone();
+
+let signature = SigningProvider::<Scheme>::sign(&signer, &key, b"manifest bytes")?;
+let wire: &[u8; 4627] = signature.to_bytes();
+
+// The verifier: the signature from bytes, under the same domain.
+let received = MlDsa87Signature::<Release>::from_bytes(wire)?;
+assert!(public.verify(&received, b"manifest bytes"));
+```
+
+This snippet is a compiled doctest on `MlDsaSigner`. The separation is in the context's
+bytes, not in the type's name: two domain types with the same bytes are one domain. A key
+is not bound to a domain — one key signs under every domain its holder names — and its
+type names no signing scheme, so a call site names the scheme, as above. What `hiss`
+signs is the bytes it is given: binding a signature to a handshake, key distribution and
+any certificate format are yours. There is no pre-hash variant, no deterministic signing
+and no streaming; to sign something large, sign a digest of it under a domain of its own,
+with a hash of at least 256 bits of collision strength for ML-DSA-87 and 192 for
+ML-DSA-65 (the `hiss::curve::mldsa` module docs name them). The keys `MlDsaSigner` makes
+are software keys, held in your process.
+
 ## Platforms
 
-- **All platforms:** the software backend (`EphemeralOnly`).
+- **All platforms:** the software backends (`EphemeralOnly` for handshakes; `MlDsaSigner`
+  for ML-DSA signatures).
 - **macOS / iOS:** the Apple Secure Enclave backend (`AppleSecureEnclave`, P-256, for
   classical handshakes); for post-quantum handshakes, Secure Enclave custody of static
   ML-KEM keys is the companion crate `hiss-apple` (macOS and iOS 26 or later).
@@ -620,9 +673,12 @@ files these rows replay (known-answer, Wycheproof, CAVP) live in the repository,
 | **Frozen known-answer vectors (P-256, `snow`-generated)** | 20 tests replay byte-for-byte expectations — all seventeen patterns over `BLAKE2b`, plus `N`, `IKpsk1` and `XX` over `SHA256` — with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
 | **Frozen third-party vectors (`cacophony`)** | 672 tests replay a 320-vector subset of the community `cacophony` corpus — the seventeen supported patterns plus three test-only `psk` placements (`NNpsk0`, `NNpsk2`, `XXpsk3`), in both roles, over `{25519, 448} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512}`, plus the staged `IK` and `IKpsk1` responder reads on each of the sixteen suites — checking every handshake ciphertext, every recovered payload, revealed statics, the final handshake hash, and every transport message. Neither hiss nor `snow` produced these vectors, they are the only cross-implementation check `448` has (snow's own harness skips its `448` vectors), they exercise the macro's `psk` token at every position, `psk0`–`psk3`, and their six-message shape is what pins `AESGCM`'s big-endian nonce, which first differs from a little-endian one at counter 1 — inside the handshake for the three-message patterns (msg3's `s`), otherwise at the second transport message for one-way patterns and the third for two-message interactive ones, whose senders alternate. Provenance and licence chain: `tests/vectors/cacophony/PROVENANCE.md`. |
 | **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, 790 ECDH `secp384r1` and 661 ECDH `secp521r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), and the 72 HKDF-SHA-512 vectors with an output of at most 64 bytes, which pin the HKDF core of the opt-in `Hedged` generator, from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
+| **ML-DSA, NIST ACVP** | ML-DSA-87 and ML-DSA-65: key generation from a seed (25 each, also replayed through a generator that returns the vector's seed, through the public key-generation path and through `MlDsaSigner`), signing from a seed, pure, deterministic and hedged (15 each per set), and verification, pure (15 per set), filtered from NIST's ACVP-Server at one pinned commit by a committed script that keeps whole test groups and edits no test case, and run as library unit tests. These vectors' contexts differ per vector, so they are replayed through two crate-private entry points that take the context as an argument; three of the hedged signing vectors per set are also replayed through the public signing path (`MlDsaSigner`). |
+| **ML-DSA, Wycheproof** | The verification vectors (241 for ML-DSA-87, 210 for ML-DSA-65) and the sign-from-seed vectors (96 and 105), verbatim, at one pinned commit: wrong lengths, norm violations, invalid hint encodings, modified signatures, boundary cases. The verification vectors are replayed through the public `from_bytes` and `verify`, and the sign-from-seed vectors through the public signing path (`MlDsaSigner`), except the cases whose 256-byte context no domain type can carry (five per set in the verification files, one per set in the signing files), which go through the crate-private entry points. The 17 signing cases per set that carry only `μ` are not replayed; this crate has no such entry. The three per set with a wrong seed length cannot be expressed through the public API, whose seed is a 32-byte array. |
+| **ML-DSA, accumulated** | The C2SP/CCTV accumulated test for ML-DSA-87 and ML-DSA-65: keys from a published seed stream, each public key and each deterministic signature of the empty message (made through `MlDsaSigner`) folded into one published 32-byte value. 100 iterations run as a library unit test; 10,000 as an ignored test, run by hand. The same source's accumulated value for ML-DSA's internal field operations is not replayed: this crate's API does not reach those functions. |
 | **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
 | **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
-| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 17 more pin Noise §7.1's message order, the order of pre-messages, §7.3 rule 4, §9.3 and the one-way transports, and 32 the PQNoise rules, wire names and API misuse — each of those 49 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case. |
+| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 17 more pin Noise §7.1's message order, the order of pre-messages, §7.3 rule 4, §9.3 and the one-way transports, 32 the PQNoise rules, wire names and API misuse, and 5 the ML-DSA conventions — each of those 54 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case, and three ML-DSA cases whose message differs between machines; no ML-DSA private key implements `SecretKey`, which the crate checks when it builds. |
 | **PQNoise** | Round trips of all fourteen patterns over nine suites (both parameter sets, both ciphers, all four hashes, the Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b` among them), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 40 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over two suites, `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
 
@@ -639,7 +695,7 @@ responsible:
 
 A cryptographic property belongs to whatever actually computes it. Some of these are the
 crate's own and hold under any provider; the rest are a *backend's*, and do not transfer
-to the other one. They are listed apart for that reason — a guarantee about the software
+to another. They are listed apart for that reason — a guarantee about the software
 provider says nothing about the Secure Enclave.
 
 **Under any provider:**
@@ -680,8 +736,13 @@ the four above are `hiss`'s to promise, and `hiss` does not verify them.
 - **A P-256 private key is never in your process to zeroize** — you hold a `SecKey`
   handle. Its Ed25519 keys *are* software, over a hardware-sealed seed, and do zeroize.
 
-The Noise handshake never signs, so the ECDSA rows concern the identity layer around a
-channel rather than the channel itself.
+**`MlDsaSigner` — software, every platform:** keys in your process memory, zeroized on
+drop (the limits are in [SECURITY.md](SECURITY.md)); hedged signing from the generator you
+supply, 32 bytes per signature, behind a lock; generates keys and signs; verification is a
+method of the public key and needs no provider; it takes no part in a handshake.
+
+The Noise handshake never signs, so the ECDSA and ML-DSA rows concern the identity layer
+around a channel rather than the channel itself.
 
 Please report security issues privately to the maintainers rather than opening a public
 issue.

@@ -1,0 +1,9 @@
+error[E0080]: evaluation panicked: an empty ML-DSA context is spelled `NoContext`
+ --> tests/ui_mldsa/empty_macro.rs:2:1
+  |
+2 | / hiss::mldsa_context! {
+3 | |     struct Empty = b"";
+4 | | }
+  | |_^ evaluation of `_` failed here
+  |
+  = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `hiss::mldsa_context` (in Nightly builds, run with -Z macro-backtrace for more info)
