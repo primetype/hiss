@@ -29,6 +29,19 @@
 //! `clippy`, `fmt`, or the MSRV `cargo check` job), so their intentionally
 //! malformed input is never linted and the stderr snapshots are only ever
 //! compared under `cargo test` on stable.
+//!
+//! Toolchain: the snapshots that pin rustc's own text (the E0599, E0308,
+//! E0277 and E0080 cases under `tests/ui_pq/` and `tests/ui_dh/`) were
+//! blessed on rustc 1.100.0 and also pass on the 1.97 MSRV. A newer rustc
+//! may render them differently: 1.102 prints every `hand_driven_*` E0080
+//! excerpt with more context lines. That is a re-bless, not a regression:
+//! run `TRYBUILD=overwrite cargo test --test macro_ui` on the new
+//! toolchain, check that only the rendering moved, and commit the snapshots
+//! with the change that moves the toolchain the Test workflow runs them on.
+//! No snapshot names a type from `rand`, whose re-export paths hiss does not
+//! control (the `hand_driven_*` cases define their own RNG), so a `rand`
+//! upgrade alone does not churn them; [`ui_snapshots_name_no_rand_path`]
+//! keeps it so.
 
 #[test]
 fn ui() {
@@ -134,4 +147,31 @@ fn ui_cases_are_not_vacuous() {
         }
     }
     assert!(cases > 0, "no UI cases found");
+}
+
+/// rustc prints a dependency's type by whichever path it finds visible
+/// (`EphemeralOnly<rand::prelude::StdRng>`), and that path is the
+/// dependency's to move in any release. A failing case that names a `rand`
+/// type therefore pins text hiss does not control: the `hand_driven_*`
+/// cases each define a local RNG instead. No snapshot may mention `rand::`.
+#[test]
+fn ui_snapshots_name_no_rand_path() {
+    let mut snapshots = 0;
+    for dir in ["tests/ui", "tests/ui_pq", "tests/ui_dh"] {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("stderr") {
+                continue;
+            }
+            snapshots += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !text.contains("rand::"),
+                "{} pins a `rand` path; give the case a local RNG type",
+                path.display()
+            );
+        }
+    }
+    assert!(snapshots > 0, "no UI snapshots found");
 }

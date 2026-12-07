@@ -7,12 +7,12 @@ use hiss::noise::pattern::N;
 use hiss::noise::support::{into_recv_only, new_handshake};
 use hiss::noise::{ChaChaPoly, Initiator, Noise, Sha256, X25519};
 use hiss::provider::EphemeralOnly;
-use rand::SeedableRng;
+use hiss::rand_core::{TryCryptoRng, TryRng};
 
 type OneWay = Noise<N, X25519, ChaChaPoly, Sha256>;
 
 fn sender() {
-    let provider = EphemeralOnly::new(rand::rngs::StdRng::seed_from_u64(0));
+    let provider = EphemeralOnly::new(Rng);
     let inner = new_handshake::<OneWay, _>(provider, b"");
     let _transport = into_recv_only::<OneWay, Initiator, _>(inner);
 }
@@ -20,3 +20,22 @@ fn sender() {
 fn main() {
     sender();
 }
+
+// A local RNG, so the types rustc prints in this snapshot name nothing from
+// `rand`, whose re-export paths (`rand::prelude::StdRng`) are not hiss's to
+// keep stable. Never drawn from: the case does not compile.
+struct Rng;
+
+impl TryRng for Rng {
+    type Error = core::convert::Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        unreachable!()
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        unreachable!()
+    }
+    fn try_fill_bytes(&mut self, _: &mut [u8]) -> Result<(), Self::Error> {
+        unreachable!()
+    }
+}
+impl TryCryptoRng for Rng {}

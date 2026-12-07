@@ -27,15 +27,23 @@ sources below differ in what they prove:
   0.2.3, independent of hiss's cryptoxide; `chacha20poly1305` 0.10.1,
   `aes-gcm` 0.10.3, `sha2` 0.10.9, `blake2` 0.10.6. rustc 1.100.0.
 - **sha256 at generation:**
-  `5a3321cff5b7563d92b5153eff4ff9ef4c4ad0f3c1ddecc4a5c22d0195a93a2f`
-  (40 vectors, 604,845 bytes).
+  `86e91d18c3d852eccc3a43b266d2f2c45087aa33ecf355a48ddf2aedb832c20f`
+  (52 vectors, 753,220 bytes). The first 40 vectors are byte for byte those
+  of the earlier corpus
+  (`5a3321cff5b7563d92b5153eff4ff9ef4c4ad0f3c1ddecc4a5c22d0195a93a2f`,
+  604,845 bytes); the last 12 were added after it.
 - **Matrix:** the 13 hiss patterns clatter also implements — pqNN, pqNK,
   pqNX, pqKN, pqKK, pqKX, pqXN, pqXK, pqXX, pqIN, pqIK, pqIX and pqIKpsk1;
-  clatter has 13 further PSK variants hiss does not ship — over
-  `MLKEM768_ChaChaPoly_SHA256` and `MLKEM1024_AESGCM_SHA512` (26 vectors),
-  and pqIKpsk1, which has every token kind (`skem`, `e`, `s`, `psk`, `ekem`),
-  over the other 14 of the 16 suites (both parameter sets × both ciphers ×
-  SHA256, SHA512, BLAKE2s, BLAKE2b). clatter's own `noise_pqkn()` carries
+  clatter has 13 further PSK variants hiss does not ship — over three
+  suites: `MLKEM768_ChaChaPoly_SHA256` and `MLKEM1024_AESGCM_SHA512` (26
+  vectors), and the README Quickstart's `MLKEM768_ChaChaPoly_BLAKE2b` (13).
+  pqIKpsk1, which has every token kind (`skem`, `e`, `s`, `psk`, `ekem`), is
+  also over the other 13 of the 16 suites (both parameter sets × both
+  ciphers × SHA256, SHA512, BLAKE2s, BLAKE2b). In file order: the first two
+  suites' 26, then pqIKpsk1 over the other 14 suites (the Quickstart's
+  among them), then the Quickstart suite's 12 other patterns. Each vector's
+  coins derive from its index in the file, which is why the later
+  additions come last. clatter's own `noise_pqkn()` carries
   the name "pqNK"; the generator builds pqKN with the same tokens under its
   correct name (`hiss-interop/tests/clatter_interop.rs` pins that).
 - **Fixed inputs:** prologue `hiss PQNoise corpus`; PSK `5a` × 32

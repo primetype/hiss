@@ -5,7 +5,7 @@ error[E0080]: evaluation panicked: into_recv_only is for a one-way pattern's rec
   | |             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && !R::IS_INITIATOR,
   | |             "into_recv_only is for a one-way pattern's recipient, its responder (Noise §7.4)",
   | |         )
-  | |_________^ evaluation of `hiss::noise::support::into_recv_only::<hiss::noise::Noise<hiss::noise::pattern::N, hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Initiator, hiss::provider::EphemeralOnly<rand::prelude::StdRng>>::{constant#0}` failed here
+  | |_________^ evaluation of `hiss::noise::support::into_recv_only::<hiss::noise::Noise<hiss::noise::pattern::N, hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Initiator, hiss::provider::EphemeralOnly<Rng>>::{constant#0}` failed here
 
 note: erroneous constant encountered
  --> src/noise/support.rs
@@ -18,7 +18,7 @@ note: erroneous constant encountered
   | |     };
   | |_____^
 
-note: the above error was encountered while instantiating `fn hiss::noise::support::into_recv_only::<Noise<N, X25519, ChaChaPoly, Sha256>, Initiator, EphemeralOnly<StdRng>>`
+note: the above error was encountered while instantiating `fn hiss::noise::support::into_recv_only::<Noise<N, X25519, ChaChaPoly, Sha256>, Initiator, EphemeralOnly<Rng>>`
   --> tests/ui_dh/hand_driven_one_way_sender_receives.rs:17:22
    |
 17 |     let _transport = into_recv_only::<OneWay, Initiator, _>(inner);

@@ -1,0 +1,246 @@
+# Extending the suite: a contributor checklist
+
+Adding an ML-KEM parameter set, a Diffie–Hellman curve, a cipher, a hash or a
+built-in pattern touches files across the workspace. Some of them fail a test
+when forgotten; others fail nothing and ship a gap. Every item below is marked:
+
+- **gated**: forgetting it turns the named test or gate red;
+- **silent**: nothing fails; a reviewer checks it by hand.
+
+Work through "Every suite type" first for an ML-KEM parameter set, a curve, a
+cipher or a hash, then the section for its kind. A change is done when every
+release gate in `CLAUDE.md` is green, `cargo bench` included. The naming
+convention for the new public items is at the end.
+
+Two things hold for the prose a change adds. The crate leads with PQNoise
+over ML-KEM; a classical element is documented as being for peers that speak
+classical Noise, and no curve is called broken. And `hiss` is pre-1.0 and not
+independently audited: new docs make no stronger claim.
+
+## Every suite type (ML-KEM parameter set, curve, cipher or hash)
+
+- **silent**: re-export the marker from `hiss::noise`: a curve through
+  `src/noise/curve.rs` and the `curve` re-export in `src/noise/mod.rs`, a
+  cipher or a hash in `src/noise/mod.rs`. A marker left out is one users
+  cannot name the way they name the others, and nothing below notices it. Once
+  it is re-exported, the next three items are gated.
+- **gated**: add it to `SUITE` in `tests/macro_mirrors.rs`, under its family
+  (`dh`, `kem`, `cipher` or `hash`); an entry compiles only if the type has
+  that family's trait. A cipher's key type goes in `NOT_SUITE` instead.
+  Checked by `the_suite_table_covers_every_root_export` and
+  `not_suite_holds_only_traits_and_cipher_keys`.
+- **gated**: add its name to `HISS_SUITE_TYPES` in
+  `hiss-macros/src/codegen.rs` (checked by
+  `hiss_suite_types_lists_every_suite_type_and_nothing_else`). Without it,
+  every `# Usage` walkthrough `noise!` writes over the type is an uncompiled
+  sketch. This changes `hiss-macros`, which is then released first
+  (`CLAUDE.md`, "Releasing").
+- **gated**: spell it in one `noise!` arm of `scripts/downstream-build.sh`
+  (checked by `the_downstream_arms_spell_every_suite_type`); the Downstream
+  gate then compiles that arm's walkthroughs.
+- **silent**: the arm counts that `CLAUDE.md` states under "Why the
+  downstream gate exists", if an arm was added.
+- **silent**: the list of respellable names in the `noise!` docs in
+  `hiss-macros/src/lib.rs` ("written as `hiss::noise`'s own type names").
+- **silent**: benchmarks: `benches/noise.rs`, and the comparison benches in
+  `hiss-interop/benches/` where `snow` or `clatter` has the type.
+- **silent**: live interop in `hiss-interop/tests/` where `snow` or `clatter`
+  has the type (the Interop workflow; not a gate).
+- **silent**: the documents that list or count the suite: `README.md`
+  ("Supported suite", "How this is tested"), the "Suite and breadth" section
+  of `src/lib.rs`, `SECURITY.md` ("Validated test vectors"),
+  `docs/choosing.md` ("Which suite"), and the site's copy under `site/`
+  where it names the suite (hiss's gates do not build the site).
+- **silent**: a line under `## [Unreleased]` in `CHANGELOG.md`.
+
+## An ML-KEM parameter set
+
+- **gated**: the marker and its key and ciphertext types in
+  `src/curve/mlkem/mod.rs`. `KemCurve` is sealed; read its "Requirement on
+  implementations" in `src/curve/mod.rs` before adding a KEM that is not
+  ML-KEM.
+- **gated**: add it to `KEM_CURVES` in `hiss-macros/src/codegen.rs` (checked
+  by `the_curve_families_match_the_traits`; the wrong-family diagnostics and
+  `tests/ui_pq/kem_over_dh_curve.stderr` must match, as under `DH_CURVES`
+  below).
+- **gated**: an `ephemeral_only_mlkem!` invocation in `src/provider/mod.rs`
+  (one invocation writes every `EphemeralOnly` impl for the parameter set),
+  once any PQNoise handshake test over `EphemeralOnly` uses it.
+- **silent**: `SharedKem` (`src/provider/shared/`) is generic over the
+  parameter set; add the new one to `tests/shared_kem.rs`.
+- **silent**: the private key's wipe tests (`src/curve/mlkem/tests.rs`,
+  `tests/mlkem_heap.rs`) and its `Debug` pin in `tests/private_key_debug.rs`.
+- **silent**: ACVP and Wycheproof vectors under `tests/vectors/mlkem/`, and
+  `tests/vectors/mlkem/PROVENANCE.md`.
+- **silent**: PQNoise suites over it in `tests/pqnoise_handshake.rs` and
+  `tests/pqnoise_kat.rs`. For the frozen clatter corpus, the generator in
+  `hiss-interop/tests/generate_pqnoise_vectors.rs` and the replay in
+  `tests/pqnoise_kat.rs` change together: once either gains a suite,
+  `clatter_corpus_is_the_instantiated_matrix` fails until the other does.
+  New vectors are appended, never inserted (each vector's coins derive from
+  its index): `tests/vectors/pqnoise/PROVENANCE.md`.
+- **silent**: `docs/pqnoise.md` ("Suites and protocol names", "Message
+  sizes"); `tests/guide.rs` reads the size table and assumes two parameter
+  sets.
+- **silent**: `hiss-apple/src/mlkem/`, whose Secure Enclave provider is
+  written per parameter set; hiss's gates do not build it (the Apple
+  workflow does).
+
+## A Diffie–Hellman curve
+
+- **gated**: a module under `src/curve/`, declared in `src/curve/mod.rs`, with
+  a zero-sized marker implementing `Curve` and `DhCurve`. `Curve::NAME` is the
+  protocol-name component, spelled as the Noise specification spells it where
+  it has one (`25519`, `448`).
+- **silent**: `Curve::PublicKey` and `DhCurve::SharedSecret` must be
+  `AsRef<[u8]>` (the wire encoding, and the `DHLEN` bytes mixed). The traits do
+  not require it; a handshake does, so a curve without it compiles until the
+  first handshake over it.
+- **gated**: add it to `DH_CURVES` in `hiss-macros/src/codegen.rs` (checked
+  by `the_curve_families_match_the_traits` in `tests/macro_mirrors.rs`). The
+  wrong-family diagnostics beside it spell the list out by hand:
+  `the_curve_lists_agree_with_each_other_and_the_diagnostics`
+  (`cargo test -p hiss-macros`) fails until they match, and
+  `tests/macro_ui.rs` until the snapshot that prints the list is re-blessed:
+  `tests/ui_pq/dh_over_kem_curve.stderr` for a DH curve,
+  `tests/ui_pq/kem_over_dh_curve.stderr` for an ML-KEM parameter set.
+- **silent**: the curve list in the `CurveFamily` diagnostic note in
+  `src/curve/mod.rs`.
+- **gated**: `EphemeralOnly` implementations of `CryptoKeyProvider` and
+  `DhProvider` in `src/provider/mod.rs`, once any handshake test over
+  `EphemeralOnly` uses the curve.
+- **silent**: `CryptoKeyProviderAsync` and `DhProviderAsync` for it in the
+  same file. No handshake takes the async traits, so nothing fails without
+  them.
+- **silent**: the private key wipes itself on drop, pinned in the module's
+  tests with `expect_wiped_on_drop` (`src/zeroize.rs`).
+- **silent**: the private key's `Debug` is redacted outside `cfg(test)`,
+  pinned in `tests/private_key_debug.rs`: integration tests are the only
+  tests that see the build a consumer gets.
+- **silent**: third-party primitive vectors under `tests/vectors/`, in a
+  directory whose PROVENANCE.md says where they came from (as
+  `tests/vectors/wycheproof/PROVENANCE.md` does), read through
+  `tests/common/vectors.rs`, and their total pinned, as the P-384 and P-521
+  Wycheproof tests do.
+- **silent**: handshake tests over the curve, as `tests/x448_handshake.rs`
+  and `tests/nist_curves_handshake.rs` are for theirs. The third-party
+  `cacophony` corpus (`tests/noise_cacophony.rs`) covers only `25519` and
+  `448`.
+
+## A cipher
+
+- **gated**: a marker implementing `Cipher` in `src/noise/cipher.rs`:
+  `NAME` as the Noise specification spells it (`ChaChaPoly`, `AESGCM`),
+  `TAG_SIZE`, and a `Key` type that `Cipher::key` builds once per key.
+- **silent**: the key type wipes itself on drop, with a test as
+  `chachapoly_key_scrubs_on_drop` does for `ChaChaPolyKey`.
+- **silent**: the nonce encoding is the cipher's own (Noise §12.3 and §12.4:
+  ChaChaPoly's counter little-endian, AESGCM's big-endian), and the two
+  agree at counter 0; `nonces_differ_in_byte_order_from_counter_one` pins
+  the two today. Third-party vectors for a new cipher must reach a counter
+  of 1 or more.
+- **silent**: primitive vectors, as `src/noise/cipher/wycheproof.rs` replays
+  Wycheproof's AES-GCM set.
+- **silent**: the size figures quoted for a cipher state, in
+  `src/noise/cipher.rs`, `src/noise/cipher_state.rs`, `README.md` and
+  `src/lib.rs`.
+- **silent**: the `transport_1KiB` group in `benches/noise.rs`, and suites
+  over the cipher in `tests/noise_cacophony.rs`, `tests/pqnoise_handshake.rs`
+  and `tests/pqnoise_kat.rs`.
+
+## A hash
+
+- **gated**: a marker implementing `Hash` in `src/noise/hash.rs`: `NAME` as
+  the Noise specification spells it (`BLAKE2b`, `SHA256`), `HASH_LEN` 32 or
+  64, and its HMAC.
+- **silent**: primitive vectors for the hash and its HMAC from the relevant
+  standard, as `sha256_matches_nist_vectors` and `sha256_hmac_rfc4231` are
+  for SHA-256.
+- **silent**: suites over the hash in `tests/noise_cacophony.rs`,
+  `tests/pqnoise_handshake.rs` and `tests/pqnoise_kat.rs`.
+
+## A built-in pattern
+
+Classical (Diffie–Hellman):
+
+- **gated**: a marker-mode `hiss_macros::noise!` invocation (no suite) in
+  `src/noise/pattern.rs`. `noise!` checks the Noise rules and the `WellFormed`
+  fold when hiss builds.
+- **silent**: a known-answer test in `tests/noise_kat.rs` and its vector,
+  appended to `tests/vectors/noise/p256_chachapoly_blake2b.json` by
+  `hiss-interop/tests/generate_p256_vectors.rs` (`hiss-interop/README.md`,
+  "Regenerating the frozen P-256 vectors": additions only).
+- **silent**: `PATTERNS` in `tests/noise_cacophony.rs`, if the `cacophony`
+  corpus has the pattern; negative cases in `tests/noise_negative.rs`.
+- **silent**: the "Classical patterns" row of `README.md`'s suite table.
+  Once it lists the pattern, `guide_places_every_shipped_pattern_and_names_no_other`
+  in `tests/guide.rs` fails until `docs/choosing.md` places it and the count
+  in that test moves.
+- **silent**: the pattern counts in prose ("seventeen") in `README.md`,
+  `src/lib.rs` and `SECURITY.md`.
+
+PQNoise:
+
+- **gated**: a marker with its wire name (`as "pq…"`) in the `pq` module of
+  `src/noise/pattern.rs`.
+- **gated**: the same wire name and tokens in `SHIPPED_PQ` in
+  `hiss-macros/src/parse.rs` (checked by
+  `shipped_pq_names_every_pqnoise_marker_and_nothing_else`); a marker left out
+  is a name users can redefine with other tokens.
+- **silent**: `PATTERNS` and a `pq_pattern!` arm in
+  `tests/pqnoise_common/mod.rs`, then the pattern in the suites of
+  `tests/pqnoise_handshake.rs` and `tests/pqnoise_kat.rs`.
+- **silent**: frozen vectors. If `clatter` implements the pattern, a `Shape`
+  in `SHAPES` in `hiss-interop/tests/pq_clatter/mod.rs` and the generator's
+  matrix, appended at the end; if not, a self-generated lock as for `pqN`
+  (`tests/vectors/pqnoise/PROVENANCE.md`).
+- **silent**: `docs/pqnoise.md` ("Patterns", "Message sizes"). Once the size
+  table has the row, `tests/guide.rs` fails until its row count moves.
+- **silent**: the "PQNoise patterns" row of `README.md`'s suite table, then
+  `docs/choosing.md` as for a classical pattern; the PQNoise tables of
+  `README.md` and `SECURITY.md`.
+
+## Naming new public items
+
+New code follows these names. The items listed as exceptions predate the
+convention; renaming them is a breaking change, left for a future 0.x minor
+that ships the new names beside deprecated forwards for one release.
+
+- **Markers** are named for the primitive (`MlKem768`, `ChaChaPoly`,
+  `Blake2b`); `NAME` holds the protocol-name spelling.
+- **Key and ciphertext types** are the marker's name plus `PublicKey`,
+  `PrivateKey` or `Ciphertext` (`MlKem768PrivateKey`). Exceptions:
+  `SoftwareX25519PrivateKey`, `SoftwareX448PrivateKey`,
+  `SoftwareEd25519PrivateKey`, the `P256r1…`, `P384r1…` and `P521r1…` keys,
+  and the Secure Enclave `provider::apple::P256r1PrivateKey`, which shares its
+  name with the software key.
+- **Sizes**: every fixed-size key, ciphertext or secret has `pub const SIZE:
+  usize`. Exceptions: the X25519, X448 and Ed25519 keys, the P-curve public
+  keys and `SharedSecret` have none; ML-KEM private keys have `SEED_SIZE`.
+- **Bytes**: `from_bytes` parses, whether or not it can fail; `as_bytes`
+  borrows the encoding as `&[u8; SIZE]`. Exceptions: `to_bytes` on the
+  P-curve and ML-KEM types (and `P256r1PublicKey::to_bytes` returns a slice);
+  `try_from_bytes` on the Ed25519 and P-256 signatures; `SharedSecret::new`
+  wraps its bytes.
+- **Seeds**: `from_seed` and `seed()` only where the standard defines the
+  private key as a seed (FIPS 203's `d ‖ z`, RFC 8032's Ed25519 seed); every
+  other secret is bytes. Exception: ML-KEM's `to_seed()`.
+- **Public key**: `public_key()`, returning an owned public key. Exceptions:
+  `public()` on the P-curve private keys (a `Result` on the Secure Enclave
+  one); ML-KEM's `public_key()` returns a reference.
+- **Generation**: `generate<R: CryptoRng>(rng: R) -> Result<Self, Error>`,
+  fallible or not, so a later backend can fail without an API change.
+  Exceptions: the X25519, X448 and Ed25519 private keys and `Psk` return
+  `Self`; the Secure Enclave `provider::apple::P256r1PrivateKey` takes no
+  RNG (`generate_ephemeral()`, `generate_secure_enclave_ephemeral()`,
+  `generate_secure_enclave(label)`).
+- **Errors**: one `Error` enum per module; a length error carries the length
+  it got, `InvalidPublicKeyLength(usize)`. Exception: the P-curve and ML-KEM
+  errors' unit `InvalidPublicKeyLength`.
+- **Secret `Debug`**: the type name and `(..)`, from `Formatter::debug_tuple`, outside
+  `cfg(test)`. Exception: the X25519, X448 and Ed25519 private keys print
+  `Name { .. }`.
+- **Records**: an API that sends and receives records in order uses `send`
+  and `receive`, as `Transport` does; a method that takes an explicit
+  counter ends in `_at`. Exceptions: `encrypt` and `decrypt` on
+  `TransportSend` and `TransportRecv`, and `encrypt_next` on `DatagramSend`.

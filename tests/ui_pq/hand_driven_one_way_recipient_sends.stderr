@@ -5,7 +5,7 @@ error[E0080]: evaluation panicked: into_send_only_kem is for a one-way pattern's
   | |             <Proto::Pattern as Pattern>::NUM_MESSAGES == 1 && R::IS_INITIATOR,
   | |             "into_send_only_kem is for a one-way pattern's sender, its initiator (Noise §7.4)",
   | |         )
-  | |_________^ evaluation of `hiss::noise::support::into_send_only_kem::<hiss::noise::Noise<hiss::noise::pattern::pq::PqN, hiss::noise::MlKem768, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Responder, hiss::provider::EphemeralOnly<rand::prelude::StdRng>>::{constant#0}` failed here
+  | |_________^ evaluation of `hiss::noise::support::into_send_only_kem::<hiss::noise::Noise<hiss::noise::pattern::pq::PqN, hiss::noise::MlKem768, hiss::noise::ChaChaPoly, hiss::noise::Sha256>, hiss::noise::Responder, hiss::provider::EphemeralOnly<Rng>>::{constant#0}` failed here
 
 note: erroneous constant encountered
  --> src/noise/support.rs
@@ -18,7 +18,7 @@ note: erroneous constant encountered
   | |     };
   | |_____^
 
-note: the above error was encountered while instantiating `fn hiss::noise::support::into_send_only_kem::<Noise<PqN, MlKem768, ChaChaPoly, Sha256>, Responder, EphemeralOnly<StdRng>>`
+note: the above error was encountered while instantiating `fn hiss::noise::support::into_send_only_kem::<Noise<PqN, MlKem768, ChaChaPoly, Sha256>, Responder, EphemeralOnly<Rng>>`
   --> tests/ui_pq/hand_driven_one_way_recipient_sends.rs:18:22
    |
 18 |     let _transport = into_send_only_kem::<OneWay, Responder, _>(inner);

@@ -72,8 +72,14 @@ pub fn transport() -> Vec<Vec<u8>> {
 
 /// The suites the corpus covers: every pattern over the first two, pqIKpsk1
 /// (which has every token kind: `skem`, `e`, `s`, `psk`, `ekem`) over all
-/// sixteen.
+/// sixteen, and every pattern over [`QUICKSTART_SUITE`].
 pub const FULL_SUITES: [&str; 2] = ["MLKEM768_ChaChaPoly_SHA256", "MLKEM1024_AESGCM_SHA512"];
+/// The suite hiss's README Quickstart recommends, `MlKem768` /
+/// `ChaChaPoly` / `Blake2b`: its other twelve patterns were added after the
+/// first 40 vectors, so they come last in the file. Each vector's coins
+/// derive from its index, so an entry inserted earlier would move every
+/// vector after it; appending keeps the diff to additions only.
+pub const QUICKSTART_SUITE: &str = "MLKEM768_ChaChaPoly_BLAKE2b";
 pub const ALL_SUITES: [&str; 16] = [
     "MLKEM768_ChaChaPoly_SHA256",
     "MLKEM768_ChaChaPoly_SHA512",
@@ -112,6 +118,12 @@ pub fn clatter_matrix() -> Vec<(&'static str, &'static str)> {
     for suite in ALL_SUITES {
         if !FULL_SUITES.contains(&suite) {
             m.push(("pqIKpsk1", suite));
+        }
+    }
+    // pqIKpsk1 over the Quickstart's suite is already above.
+    for sh in SHAPES {
+        if sh.name != "pqIKpsk1" {
+            m.push((sh.name, QUICKSTART_SUITE));
         }
     }
     m
@@ -486,7 +498,15 @@ fn clatter_still_writes_the_frozen_corpus() {
 #[test]
 fn corpus_matrix_is_well_formed() {
     let m = clatter_matrix();
-    assert_eq!(m.len(), 13 * 2 + 14);
+    assert_eq!(m.len(), 13 * 2 + 14 + 12);
+    // The 40 earlier entries keep their place (their coins derive from it);
+    // the Quickstart suite's other patterns follow them.
+    assert_eq!(m[39], ("pqIKpsk1", "MLKEM1024_AESGCM_BLAKE2b"));
+    assert!(m[40..].iter().all(|(_, suite)| *suite == QUICKSTART_SUITE));
+    let mut names: Vec<_> = m.clone();
+    names.sort();
+    names.dedup();
+    assert_eq!(names.len(), m.len(), "duplicate (pattern, suite)");
     for (name, suite) in &m {
         assert!(ALL_SUITES.contains(suite));
         let sh = shape(name);
