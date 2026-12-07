@@ -240,6 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guide, the security documents, the API reference and the examples; the
   only rules it states are quotes of the guide, which `tests/guide.rs`
   checks word for word, along with its length and its links.
+- **`AesGcm` size figures.** A `P256`/`ChaChaPoly`/`SHA256` `IK`
+  `Transport`, given for comparison, is 320 bytes, not 312.
 
 ## [0.5.2] - 2026-12-06
 

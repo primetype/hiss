@@ -2019,7 +2019,8 @@ mod tests {
     /// that datagram only, on a plain and on an epoch-ratcheting half: a
     /// claimed counter of `u64::MAX` fails as `DecryptionFailed`, never as
     /// `NonceOverflow`, whatever the record's bytes; an over-cap record is
-    /// `MessageTooLong`; a record longer than `output` allows is
+    /// `MessageTooLong`, while one of exactly 65535 bytes passes the cap and
+    /// fails only at the tag; a record longer than `output` allows is
     /// `OutputBufferTooSmall`. None of them changes the half: afterwards the
     /// genuine records still open, the epoch half still commits the next
     /// epoch, and the previous epoch's straggler still opens.
@@ -2063,6 +2064,15 @@ mod tests {
                 err,
                 error::HandshakeError::MessageTooLong { len: 65536 }
             ));
+            // One byte less is the largest record Noise allows: it passes the
+            // cap and is refused only by the tag.
+            let err = recv
+                .decrypt_at(3, b"hdr", &vec![0u8; 65535], &mut vec![0u8; 65535])
+                .unwrap_err();
+            assert!(
+                matches!(err, error::HandshakeError::DecryptionFailed),
+                "ratchet={ratchet}: a 65535-byte record gave {err:?}"
+            );
             let err = recv
                 .decrypt_at(1, b"hdr", &sealed[1], &mut pt[..1])
                 .unwrap_err();

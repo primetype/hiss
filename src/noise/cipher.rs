@@ -276,7 +276,7 @@ impl Cipher for ChaChaPoly {
 /// 976 on the portable fixsliced path, so a
 /// [`CipherState`](super::CipherState) holding one is 528 / 992 bytes
 /// against [`ChaChaPoly`]'s 48. Measured over a `P256`/`AESGCM`/`SHA256`
-/// `IK`: a [`Transport`](super::Transport) is 1280 / 2200 bytes against 312
+/// `IK`: a [`Transport`](super::Transport) is 1280 / 2200 bytes against 320
 /// for the same suite over [`ChaChaPoly`], and a ratcheting
 /// [`DatagramRecv`](super::DatagramRecv), which retains two epoch keys,
 /// 1040 / 1992 against 104. Budget for that on a small target before naming
@@ -765,9 +765,31 @@ mod tests {
         /// for what this probe does and does not prove.
         #[test]
         fn key_scrubs_on_drop() {
+            // The probe's no-padding precondition rests on cryptoxide's
+            // private layout, so pin it first: 15 + 15 round keys of 16
+            // bytes plus the 16-byte `H` on a hardware AES backend (AArch64
+            // or x86 AES instructions), 120 `u64` words plus `H` on the
+            // portable one. A size equal to the sum of the fields leaves no
+            // byte for padding.
+            let hardware_aes = cfg!(any(
+                all(target_arch = "aarch64", target_feature = "aes"),
+                all(
+                    any(target_arch = "x86", target_arch = "x86_64"),
+                    target_feature = "aes"
+                ),
+            ));
+            assert_eq!(
+                size_of::<AesGcmKey>(),
+                if hardware_aes {
+                    30 * 16 + 16
+                } else {
+                    120 * 8 + 16
+                },
+                "cryptoxide's AES-GCM layout changed: re-check the probe's no-padding precondition"
+            );
             // SAFETY: `AesGcm256` is round keys plus a 16-byte `H` — arrays
-            // of vector words or `u64`, no padding — and `AesGcm::key`
-            // initialises all of it.
+            // of vector words or `u64`, no padding (its size is pinned just
+            // above) — and `AesGcm::key` initialises all of it.
             let (before, after) = unsafe { super::scrub_probe(|| AesGcm::key(&[0xA5u8; 32])) };
             assert!(
                 before > 32,

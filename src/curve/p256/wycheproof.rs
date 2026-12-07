@@ -120,6 +120,7 @@ fn wycheproof_ecdsa_secp256r1_sha256() {
     }
 
     assert_eq!(total, file.number_of_tests, "consumed every vector");
+    assert_eq!(total, 484, "the pinned file holds 484 vectors");
     assert!(
         mismatches.is_empty(),
         "{} / {} Wycheproof ECDSA mismatches:\n{}",
@@ -218,6 +219,7 @@ fn wycheproof_ecdh_secp256r1() {
     }
 
     assert_eq!(total, file.number_of_tests, "consumed every vector");
+    assert_eq!(total, 355, "the pinned file holds 355 vectors");
     assert!(
         mismatches.is_empty(),
         "{} / {} Wycheproof ECDH mismatches:\n{}",

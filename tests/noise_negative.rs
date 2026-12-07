@@ -553,6 +553,41 @@ fn noncanonical_ephemeral_rejected() {
     );
 }
 
+#[test]
+fn noncanonical_static_rejected() {
+    use hiss::curve::p256::P256r1PublicKey;
+
+    // IX msg1 is `-> e, s` before any key is mixed: the initiator's static
+    // travels in the clear at bytes 65..130, so it can be re-encoded exactly
+    // like the ephemeral above. The static goes through `recv_s`, a separate
+    // check from the ephemeral's `recv_e`.
+    let (msg1, _i_hs) = IX::initiator(
+        EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL])),
+        &[],
+    )
+    .write_message_1(private_key(&INIT_STATIC))
+    .unwrap();
+
+    // The compressed form decodes to the same point, so only the
+    // canonical-encoding check can refuse it.
+    let s_pub = P256r1PublicKey::from_bytes(&msg1[65..]).expect("genuine static decodes");
+    let mut tampered = msg1;
+    tampered[65..].fill(0);
+    tampered[65..65 + 33].copy_from_slice(&s_pub.to_compressed());
+
+    let err = IX::responder(
+        EphemeralOnly::new(ScriptedRng::new(&[&RESP_EPHEMERAL])),
+        &[],
+    )
+    .read_message_1(&tampered)
+    .map(|_| ())
+    .unwrap_err();
+    assert!(
+        matches!(err, HandshakeError::NonCanonicalPublicKey),
+        "non-canonical static must be rejected as NonCanonicalPublicKey, got {err:?}"
+    );
+}
+
 // ── Wrong PSK ────────────────────────────────────────────────────
 
 #[test]
@@ -672,5 +707,11 @@ fn transport_out_of_order_rejected() {
         rt.decrypt(&m1[..n1], &mut pt).is_err(),
         "out-of-order (nonce 1 before nonce 0) not rejected"
     );
-    let _ = n0; // m0 intentionally not delivered
+
+    // The refusal did not advance the receive nonce: m0, sealed under
+    // nonce 0, still opens.
+    let n = rt
+        .decrypt(&m0[..n0], &mut pt)
+        .expect("nonce 0 still opens after a refusal");
+    assert_eq!(&pt[..n], b"first");
 }
