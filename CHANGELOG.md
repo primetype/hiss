@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   every unfinished handshake that holds it completes or is dropped; the
   handle is deliberately not `Clone`, whatever the key type. KEM-only: it
   implements no Diffie–Hellman or signing trait. Additive: no existing
-  item, bound or behaviour changes, and `hiss-macros` is unchanged.
+  item, bound or behaviour changes, and `SharedKem` needs no change to
+  `hiss-macros`.
   `SECURITY.md`'s "Secret handling and zeroization" now says how long a
   reused static key stays in memory.
 - **`Hedged` and `HedgedKem`: opt-in hardening of handshake
@@ -40,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same recipient key; with another inner provider this is not
   established, and a coin drawn in a call made on the inner provider
   directly is not bound to a key. Off unless a caller builds its
-  provider with them; the wire, the frozen vectors, `EphemeralOnly` and
-  the generated code are unchanged.
+  provider with them; the wire, the frozen vectors and `EphemeralOnly`
+  are unchanged, and `Hedged` needs no change to the code `noise!`
+  generates.
   Neither protects a party whose whole state repeats
   (`docs/pqnoise.md`, § Randomness: a state that repeats). Unreviewed,
   and not the paper's SEEC: the paper's theorems are not claimed for
@@ -98,7 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their type name only; on Apple targets, `AppleSecureEnclave` prints its
   keychain namespace and `apple::P256r1PrivateKey` whether it is deletable.
   None prints a key, a counter or generator state. A struct that holds one
-  can now derive `Debug`. Additive.
+  can now derive `Debug`. Additive. The new `SharedKemStatic`,
+  `SharedKemKey`, `Hedged`, `HedgedSeed`, `HedgedKem` and `MlDsaSigner`
+  print their type name only.
 
 ### Changed
 
@@ -151,12 +155,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or renamed and no assertion changed, and `tests/vector_source.rs` pins
   the helper's decision.
 
-- **`P256r1PublicKey::to_point` is deprecated and hidden from the docs.**
-  It returns an `eccoxide` type, which would let a change in that
-  dependency change `hiss`'s public API. It still works, unchanged, and
-  becomes private in a future 0.x minor; for the key's encoding use
-  `to_bytes` or `to_compressed`.
-
 - **The `#[doc(hidden)]` KEM splitters check the pattern and role at
   build time, as the classical ones do.** The one that mints a `Transport`
   and the one that mints a `PendingTransport` fail to build for a one-way
@@ -189,7 +187,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conformant Noise peer accepts. A declaration that compiled before and
   breaks the limit stops compiling: shrink its payload. Declarations
   within the limit, and marker-mode declarations (no suite, so no sizes),
-  are unaffected.
+  are unaffected. The check is in `hiss-macros`, so it ships in the next
+  `hiss-macros` release and reaches every `hiss` 0.5.x whose lockfile
+  updates to it, not only the next `hiss`.
 - **clatter's frozen PQNoise vectors cover every shared pattern over the
   Quickstart's suite.** `tests/vectors/pqnoise/clatter.json` gains twelve
   vectors, the patterns other than `pqIKpsk1` over
@@ -206,6 +206,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still their `source()`, so a reporter that walks the chain prints it once
   instead of twice. Code that looked for the cause's text in `to_string()`
   reads `source()` instead.
+
+### Deprecated
+
+- **`P256r1PublicKey::to_point` is deprecated and hidden from the docs.**
+  It returns an `eccoxide` type, which would let a change in that
+  dependency change `hiss`'s public API. It still works, unchanged, and
+  becomes private in a future 0.x minor; for the key's encoding use
+  `to_bytes` or `to_compressed`.
 
 ### Fixed
 
@@ -309,23 +317,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `AsRef<[u8]>` a handshake needs; the `curve` module leads with
   ML-KEM. The mentions of `docs/pqnoise.md` in `hiss::noise` and
   `hiss::curve` are now links.
-- **`docs/choosing.md`: choosing a handshake and a suite.** One page that
-  starts from `pqXX` over `MlKem768`, `ChaChaPoly` and `Blake2b`, and says
-  when to move off it: a pattern per situation, the suite axis by axis
-  (with a classical peer, the whole suite is the peer's), how to keep and
-  check a static key, the checks an application must write, the limits,
-  and what never to do. Its code runs as a doctest, and `tests/guide.rs`
-  checks that it places every shipped pattern and that its size figures are
-  those of `docs/pqnoise.md`.
-- **`hiss::guide`: the guide in the crate docs.** `docs/choosing.md` is now
+- **`docs/choosing.md` and `hiss::guide`: choosing a handshake and a
+  suite.** One page that starts from `pqXX` over `MlKem768`, `ChaChaPoly`
+  and `Blake2b`, and says when to move off it: a pattern per situation
+  (`pqNX` and `pqXN` among them, as the README's three questions place
+  them), the suite axis by axis (with a classical peer, the whole suite is
+  the peer's), when to move to `MlKem1024`, how to keep and check a static
+  key, the checks an application must write, the limits, and what never to
+  do. It also covers `SharedKem`, the opt-in `Hedged` and `HedgedKem` (in
+  the words of `SECURITY.md` and `docs/pqnoise.md`), and ML-DSA beside the
+  channel, with a compiled example for each of the last two. The page is
   the documentation of an empty public module, `hiss::guide`, linked from
   the end of the Quickstart and from "Suite and breadth"; its examples run
-  as that module's doctests. The guide now also places `pqNX` and `pqXN`,
-  as the README's three questions do, says when to move to `MlKem1024`, and
-  covers `SharedKem`, the opt-in `Hedged` and `HedgedKem` (in the words of
-  `SECURITY.md` and `docs/pqnoise.md`), and ML-DSA beside the channel, with
-  a compiled example for each of the last two. `llms.txt` quotes the new
-  rules.
+  as that module's doctests. `tests/guide.rs` checks that it places every
+  shipped pattern and that its size figures are those of `docs/pqnoise.md`,
+  and `llms.txt` quotes its rules.
+- **README: the suite in short, and three questions that pick a
+  pattern.** "Suite and breadth" opens with a five-line summary of what to
+  declare: the Quickstart's key agreement, cipher and hash, a generator the
+  caller chooses, and a classical suite only for peers that speak classical
+  Noise. "Which pattern?" gains three questions (do you prove who you are,
+  does the peer, and do you already hold its key) that lead to a starting
+  pattern among the interactive ones that need no pre-shared key, and
+  advises a responder whose static key is in the Secure Enclave to prefer
+  `pqXX` to `pqIK`, since every `pqIK` message 1 costs a decapsulation
+  before the initiator is authenticated.
 - **`llms.txt`: an index for agents** at the repository root. It links the
   guide, the security documents, the API reference and the examples; the
   only rules it states are quotes of the guide, which `tests/guide.rs`
@@ -357,6 +373,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `read_message_1_intro` returns, between the intro and `complete()`, as
   the classical staged example already did. Its PSK still goes to
   `complete()`.
+- **`hiss-macros`: a one-way walkthrough seals or opens a record.** The
+  `# Usage` example of a one-way role (`N`, `K`, `Kpsk0`, `X`, `pqN`) now
+  calls `encrypt` on the sender's `TransportSend`, with the buffer size it
+  needs, and `decrypt` on the recipient's `TransportRecv`; it ended at
+  binding the half. The `pqIKpsk1` example on `hiss::noise!` carries an
+  8-byte message-1 payload, read as `Claimed` and released with `vouch`
+  after `confirm`.
+- **README and crate docs.** "When you get it wrong" shows the error
+  `noise!` emits for a pattern that never keys the cipher, pinned by
+  `tests/ui_dh/structure_never_keyed.stderr`, and the test table's counts
+  are current. The docs.rs security posture gains the README's ML-KEM
+  bullet. `hiss::curve` no longer says that Secure Enclave ECDH runs in
+  hardware: handshake ephemerals are software `SecKey`s.
 - **`docs/CONTRIBUTING-suites.md`: extending the suite.** A checklist for
   adding a curve, an ML-KEM parameter set, a cipher, a hash or a built-in
   pattern, naming every file to touch and marking each step gated (a test
