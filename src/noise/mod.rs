@@ -163,9 +163,11 @@
 //!
 //! It takes a synchronous [`KemProvider`](crate::provider::KemProvider)
 //! for a PQNoise pattern, and a synchronous
-//! [`DhProvider`](crate::provider::DhProvider) for a classical one; the
-//! [`DhProviderAsync`](crate::provider::DhProviderAsync) refinement
-//! exists for backends whose work is awaitable.
+//! [`DhProvider`](crate::provider::DhProvider) for a classical one. No
+//! handshake takes the `*Async` provider traits, such as
+//! [`DhProviderAsync`](crate::provider::DhProviderAsync); a backend whose
+//! calls suspend backs a handshake only by blocking inside the synchronous
+//! ones.
 //!
 //! # Usage
 //!

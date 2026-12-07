@@ -16,8 +16,7 @@
 //!   generation (so a sign-only curve can still mint keys).
 //! * [`CryptoKeyProviderAsync`] — the asynchronous mirror of key generation.
 //! * [`DhProvider`] / [`DhProviderAsync`] — synchronous / asynchronous
-//!   Diffie–Hellman over a [`DhCurve`] (the sync surface backs the blocking
-//!   `std::io` handshake).
+//!   Diffie–Hellman over a [`DhCurve`].
 //! * [`SigningProvider`] / [`SigningProviderAsync`] — digital signatures over
 //!   a [`SigningCurve`]. The Noise handshake never
 //!   signs, so these are independent of the DH surface.
@@ -27,6 +26,12 @@
 //! All operation traits are **independent**: a backend implements exactly the
 //! ones its curve and environment support — a DH-only curve has no signing
 //! impl at all.
+//!
+//! A [`noise!`](crate::noise!) handshake takes only synchronous traits:
+//! [`DhProvider`] for a classical pattern, [`KemProvider`] for a PQNoise one.
+//! No handshake takes an `*Async` trait; those are for code of your own that
+//! awaits a backend directly. A backend whose calls suspend can back a
+//! handshake only by blocking inside the synchronous traits.
 //!
 //! [`SharedKem`] wraps any [`KemProvider`] so that PQNoise handshakes share
 //! one static key through a handle, instead of each holding a copy of it.
@@ -305,8 +310,10 @@ pub trait DhProvider<C: DhCurve>: CryptoKeyProvider<C> {
 /// you; a caller who must not block should wrap it in whatever their
 /// runtime offers.
 ///
-/// **Independent of [`DhProvider`]** — a genuinely-async backend need not
-/// (and may be unable to) provide synchronous operations. The future is
+/// **Not a handshake provider.** No [`noise!`](crate::noise!) handshake
+/// takes this trait; a handshake takes [`DhProvider`]. A backend may
+/// implement this without [`DhProvider`], but its supertraits still require
+/// [`CryptoKeyProvider`]'s synchronous key generation. The future is
 /// `Send` so callers can use it in multi-threaded runtimes (`tokio::spawn`).
 /// Suffixed `_async` to avoid clashing with [`DhProvider`] when a backend
 /// implements both.

@@ -605,11 +605,12 @@ needs enclave hardware and a provisioned entitlement.
 A provider is just a pair of traits, so a backend `hiss` has never heard of — an HSM, a
 cloud KMS, a key store you already have — plugs in without touching the Noise core.
 Implement `CryptoKeyProvider` (your key handle, your error type, generate a key, extract a
-public key) and, for the classical patterns, `DhProvider` (one method: `dh`), or their
-`_async` mirrors if the backend genuinely suspends. For [PQNoise](#pqnoise) the second
-trait is `KemProvider` instead (`encapsulate` and `decapsulate`; there is no async
-mirror yet). Signing lives on separate traits (`SigningProvider`, which `MlDsaSigner`
-implements) that the Noise handshake never calls.
+public key) and, for the classical patterns, `DhProvider` (one method: `dh`). For
+[PQNoise](#pqnoise) the second trait is `KemProvider` instead (`encapsulate` and
+`decapsulate`). Signing lives on separate traits (`SigningProvider`, which `MlDsaSigner`
+implements) that the Noise handshake never calls. A handshake takes only these
+synchronous traits; no handshake takes the `*Async` traits, so a backend whose calls
+suspend backs a handshake only by blocking inside the synchronous ones.
 
 One hard requirement, and it is Noise's rather than hiss's: a classical handshake
 key-agrees **only via raw Diffie–Hellman**, so a backend qualifies for it only if it
@@ -675,10 +676,11 @@ are software keys, held in your process.
   classical handshakes); for post-quantum handshakes, Secure Enclave custody of static
   ML-KEM keys is the companion crate `hiss-apple` (macOS and iOS 26 or later).
 
-`hiss` depends on **no async runtime** on any platform. The `*Async` provider traits exist
-for backends that genuinely await I/O; where the underlying calls are blocking — as
-Apple's Security-framework calls are — those futures do the work on the thread that polls
-them. Keeping that off your executor is the application's call, not the library's.
+`hiss` depends on **no async runtime** on any platform. The `*Async` provider traits are
+for code of your own that awaits a backend directly; no handshake takes them. Where the
+underlying calls are blocking — as Apple's Security-framework calls are — those futures
+do the work on the thread that polls them. Keeping that off your executor is the
+application's call, not the library's.
 
 ## Cargo features
 

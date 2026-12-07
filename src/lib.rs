@@ -396,18 +396,21 @@
 //! without touching the Noise core:
 //!
 //! * [`CryptoKeyProvider<C: Curve>`](provider::CryptoKeyProvider) is the
-//!   key-generation base, refined for awaitable backends by
-//!   [`CryptoKeyProviderAsync`](provider::CryptoKeyProviderAsync).
-//! * [`DhProvider<C: DhCurve>`](provider::DhProvider) (and
-//!   [`DhProviderAsync`](provider::DhProviderAsync)) add the ECDH the
+//!   key-generation base.
+//! * [`DhProvider<C: DhCurve>`](provider::DhProvider) adds the ECDH the
 //!   classical handshake actually consumes.
 //! * [`KemProvider<C: KemCurve>`](provider::KemProvider) (`encapsulate`,
 //!   `decapsulate`) is what a PQNoise handshake's `ekem`/`skem` tokens
-//!   call instead; there is no async mirror yet.
-//! * [`SigningProvider`](provider::SigningProvider) (and
-//!   [`SigningProviderAsync`](provider::SigningProviderAsync)) cover
-//!   identity signing, which lives *around* the channel rather than
-//!   inside the Noise handshake.
+//!   call instead.
+//! * [`SigningProvider`](provider::SigningProvider) covers identity
+//!   signing, which lives *around* the channel rather than inside the
+//!   Noise handshake.
+//!
+//! A handshake takes only these synchronous traits. The `*Async` traits
+//! ([`DhProviderAsync`](provider::DhProviderAsync) and its siblings) are
+//! for code of your own that awaits a backend directly; no handshake takes
+//! them, so a backend whose calls suspend backs a handshake only by
+//! blocking inside the synchronous ones.
 //!
 //! A classical handshake key-agrees **only via raw Diffie–Hellman**, so a
 //! backend can carry the channel only if it will hand back the shared

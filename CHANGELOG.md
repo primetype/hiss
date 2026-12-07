@@ -284,6 +284,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `h` after the final handshake message, the value `snow` returns from
   `get_handshake_hash()`, usable as channel binding; the docs said only
   "derived from" it.
+- **The `*Async` provider traits are documented as not backing a
+  handshake.** The README, the crate docs, `hiss::provider` and
+  `hiss::noise` offered `DhProviderAsync` and its siblings as a way to back
+  a handshake; no `noise!` handshake takes them. They now say that a
+  handshake takes only `DhProvider` or `KemProvider`, that a backend whose
+  calls suspend must block inside those, and that `DhProviderAsync` still
+  requires synchronous key generation through its supertraits.
 - **ML-KEM static keys: persisting and sharing.** The `mlkem` module and
   `to_seed` say how to persist a static key (store the seed as a secret,
   rebuild it with `from_seed`, compare the public key and a digest of the
