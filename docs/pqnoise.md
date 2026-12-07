@@ -309,9 +309,11 @@ order, and nothing else:
 - writing `ekem` or `skem`: `m` (32 bytes).
 
 Static keys are generated or imported by the caller before the handshake
-(generation draws `d` then `z`; a `duplicate` of a key the caller already
-holds, the way to reuse one long-lived static across handshakes, draws
-nothing). Nothing else in a handshake draws: hiss assigns each handshake
+(generation draws `d` then `z`). Reusing one long-lived static across
+handshakes draws nothing either way: a `duplicate` of the key, or a
+`SharedKemStatic::handle` to it, which keeps a single copy of the secret
+for every handshake (`provider::SharedKem`). Nothing else in a handshake
+draws: hiss assigns each handshake
 an identifier for `vouch` from a process-wide counter, not from the
 generator. Drawing in this order, with the same coins, hiss's messages
 are byte-identical to clatter 2.3.0's for the same protocol name (see

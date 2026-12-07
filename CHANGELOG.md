@@ -361,6 +361,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DatagramSend::encrypt_next`, and every method of `CryptoKeyProvider`,
   `DhProvider`, `SigningProvider`, `KemProvider`, their async mirrors and
   `ProviderExt` say which errors they return and when.
+- **README and `SECURITY.md`: choosing a pattern, and keeping a key.** The
+  README's "Which pattern?" gains a `pqKK` row, for peers that exchanged
+  public keys in advance; says that a `pqIKpsk1` responder looks the PSK
+  up by the initiator's claimed key, that one PSK shared by every device
+  lets any holder in under a key of its own, and that the PSK does not hide
+  the initiator's key; and says that in the patterns whose message 1 starts
+  with `skem` every message 1 costs the responder a static-key
+  decapsulation, so an exposed server rate-limits it or prefers `pqXX`.
+  `SECURITY.md`'s "Which pattern" says the same. The README also says when
+  to use `MlKem1024`; that with a classical peer the whole suite is the
+  peer's, with the wire names mapped to the suite types; that a classical
+  "proven" peer is not a trusted one; how to persist a static ML-KEM key;
+  that `SharedKem` keeps one copy of a reused one; and that `session_id()`
+  is the handshake hash. Its testing table gains the ML-KEM primitive
+  vectors and the `Hedged` generator's locks, its security section the
+  ML-KEM key checks, and both files give the clatter corpus as 52 vectors.
+  The README's `duplicate()` example and the `hiss-macros` README's example
+  gain their `use` lines. The MSRV section no longer names the current
+  stable.
 
 ## [0.5.2] - 2026-12-06
 
