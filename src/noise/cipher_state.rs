@@ -552,4 +552,19 @@ mod tests {
         assert_eq!(cs.encrypt_with_ad(&[], b"four", &mut out).unwrap(), 4);
         assert_eq!(&out, b"four", "the emptied state is in plaintext mode");
     }
+
+    #[test]
+    fn cipher_state_unkeyed_passthrough() {
+        let mut cs = CipherState::<ChaChaPoly>::empty();
+        assert!(!cs.has_key());
+
+        let plaintext = b"plaintext passthrough";
+        let mut out = [0u8; 64];
+        let len = cs.encrypt_with_ad(b"ad", plaintext, &mut out).unwrap();
+        assert_eq!(&out[..len], plaintext);
+
+        let mut pt = [0u8; 64];
+        let len = cs.decrypt_with_ad(b"ad", &out[..len], &mut pt).unwrap();
+        assert_eq!(&pt[..len], plaintext);
+    }
 }

@@ -279,6 +279,55 @@ where
 //  DH tokens — synchronous provider calls, no wire bytes
 // ═══════════════════════════════════════════════════════════════
 
+/// Which of a party's keys a DH token takes: its ephemeral or its static.
+#[derive(Clone, Copy)]
+enum DhKey {
+    Ephemeral,
+    Static,
+}
+
+/// The body every DH token shares: take our `local` private key and the
+/// peer's `remote` public key, run the provider's DH over them and mix the
+/// result into the chaining key. A key the state does not hold yet is the
+/// matching `Missing*` error, our own checked before the peer's; a provider
+/// fault is [`HandshakeError::Crypto`].
+fn mix_dh<Cu, Ci, H, CP>(
+    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
+    local: DhKey,
+    remote: DhKey,
+) -> Result<(), HandshakeError>
+where
+    Cu: DhCurve,
+    Cu::SharedSecret: AsRef<[u8]>,
+    Ci: Cipher,
+    H: Hash,
+    CP: DhProvider<Cu>,
+{
+    let local = match local {
+        DhKey::Ephemeral => inner
+            .e
+            .as_ref()
+            .ok_or(HandshakeError::MissingEphemeralKey)?,
+        DhKey::Static => inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?,
+    };
+    let remote = match remote {
+        DhKey::Ephemeral => inner
+            .re
+            .as_ref()
+            .ok_or(HandshakeError::MissingRemoteEphemeral)?,
+        DhKey::Static => inner
+            .rs
+            .as_ref()
+            .ok_or(HandshakeError::MissingRemoteStatic)?,
+    };
+    let shared = inner
+        .provider
+        .dh(local, remote)
+        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
+    inner.symmetric.mix_key(shared.as_ref());
+    Ok(())
+}
+
 /// Initiator `es`: mix `DH(e, rs)`.
 #[doc(hidden)]
 pub fn es_initiator<Cu, Ci, H, CP>(
@@ -291,20 +340,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let e = inner
-        .e
-        .as_ref()
-        .ok_or(HandshakeError::MissingEphemeralKey)?;
-    let rs = inner
-        .rs
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteStatic)?;
-    let ss = inner
-        .provider
-        .dh(e, rs)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Ephemeral, DhKey::Static)
 }
 
 /// Responder `es`: mix `DH(s, re)`.
@@ -319,17 +355,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
-    let re = inner
-        .re
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteEphemeral)?;
-    let ss = inner
-        .provider
-        .dh(s, re)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Static, DhKey::Ephemeral)
 }
 
 /// `ee`: mix `DH(e, re)` (role-independent).
@@ -342,20 +368,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let e = inner
-        .e
-        .as_ref()
-        .ok_or(HandshakeError::MissingEphemeralKey)?;
-    let re = inner
-        .re
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteEphemeral)?;
-    let ss = inner
-        .provider
-        .dh(e, re)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Ephemeral, DhKey::Ephemeral)
 }
 
 /// Initiator `se`: mix `DH(s, re)`.
@@ -370,17 +383,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
-    let re = inner
-        .re
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteEphemeral)?;
-    let ss = inner
-        .provider
-        .dh(s, re)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Static, DhKey::Ephemeral)
 }
 
 /// Responder `se`: mix `DH(e, rs)`.
@@ -395,20 +398,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let e = inner
-        .e
-        .as_ref()
-        .ok_or(HandshakeError::MissingEphemeralKey)?;
-    let rs = inner
-        .rs
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteStatic)?;
-    let ss = inner
-        .provider
-        .dh(e, rs)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Ephemeral, DhKey::Static)
 }
 
 /// `ss`: mix `DH(s, rs)` (role-independent).
@@ -421,17 +411,7 @@ where
     H: Hash,
     CP: DhProvider<Cu>,
 {
-    let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
-    let rs = inner
-        .rs
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteStatic)?;
-    let ss = inner
-        .provider
-        .dh(s, rs)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
+    mix_dh(inner, DhKey::Static, DhKey::Static)
 }
 
 /// `psk`: mix the pre-shared key (no wire bytes).
@@ -1112,4 +1092,70 @@ where
         )
     };
     process::to_recv_only::<Proto, R, CP>(inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise::{Blake2b, ChaChaPoly, Noise, X25519, pattern};
+    use crate::provider::EphemeralOnly;
+    use core::mem::discriminant;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    type Proto = Noise<pattern::KK, X25519, ChaChaPoly, Blake2b>;
+    type Inner = HandshakeInner<X25519, ChaChaPoly, Blake2b, EphemeralOnly<StdRng>>;
+    type Token = fn(&mut Inner) -> Result<(), HandshakeError>;
+
+    /// A state holding both of our keys (`e`, `s`) when `ours`, and both of
+    /// the peer's (`re`, `rs`) when `theirs`.
+    fn state(ours: bool, theirs: bool) -> Inner {
+        let mut inner =
+            new_handshake::<Proto, _>(EphemeralOnly::new(StdRng::seed_from_u64(7)), b"");
+        let key = |inner: &mut Inner| {
+            CryptoKeyProvider::<X25519>::generate_ephemeral_key(&mut inner.provider).unwrap()
+        };
+        if ours {
+            inner.e = Some(key(&mut inner));
+            inner.s = Some(key(&mut inner));
+        }
+        if theirs {
+            let (re, rs) = (key(&mut inner), key(&mut inner));
+            inner.re = Some(CryptoKeyProvider::<X25519>::public_key(&inner.provider, &re).unwrap());
+            inner.rs = Some(CryptoKeyProvider::<X25519>::public_key(&inner.provider, &rs).unwrap());
+        }
+        inner
+    }
+
+    /// Each DH token reaches for the two keys its name says: lacking one,
+    /// it names that key, our own checked before the peer's; holding both,
+    /// it mixes. The six share one body, so what tells them apart is only
+    /// the pair each passes it.
+    #[test]
+    fn dh_tokens_name_the_key_they_lack() {
+        use HandshakeError::{
+            MissingEphemeralKey as E, MissingRemoteEphemeral as RE, MissingRemoteStatic as RS,
+            MissingStaticKey as S,
+        };
+        let tokens: [(&str, Token, HandshakeError, HandshakeError); 6] = [
+            ("es_initiator", es_initiator, E, RS),
+            ("es_responder", es_responder, S, RE),
+            ("ee", ee, E, RE),
+            ("se_initiator", se_initiator, S, RE),
+            ("se_responder", se_responder, E, RS),
+            ("ss", ss, S, RS),
+        ];
+        for (name, token, ours, theirs) in tokens {
+            for (have_ours, have_theirs) in [(false, false), (false, true), (true, false)] {
+                let want = if have_ours { &theirs } else { &ours };
+                let got = token(&mut state(have_ours, have_theirs)).unwrap_err();
+                assert_eq!(
+                    discriminant(&got),
+                    discriminant(want),
+                    "{name} with ours={have_ours}, theirs={have_theirs}: got {got:?}, want {want:?}"
+                );
+            }
+            token(&mut state(true, true)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        }
+    }
 }

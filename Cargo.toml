@@ -174,6 +174,12 @@ hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with
 # it, so it is a required (build-time-only) dependency.
 hiss-macros = { version = "0.4.2", path = "hiss-macros" }
+# Public API: hiss implements `packtool::Packed` on the classical public key
+# types and on the Ed25519 and P-256 signatures, so a packtool major release
+# is a hiss breaking change. The ML-KEM keys have no `Packed` impl. On the
+# NIST curves (P-256, P-384, P-521) `Packed` is the SEC1 *compressed*
+# encoding, where `to_bytes`, `AsRef<[u8]>` and the handshake use the
+# uncompressed one.
 packtool = "0.6"
 rand_core = "0.10"
 thiserror = "2"
@@ -210,7 +216,10 @@ rand = "0.10"
 # still compile against these).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1.50", features = ["macros", "rt", "rt-multi-thread", "net", "signal", "time", "sync", "io-util", "fs"] }
+# `examples/tcp_xx_channel.rs` and `tcp_pqxx_channel.rs` (`#[tokio::main]`,
+# `net`, `io-util`) and the `#[tokio::test]` / `tokio::spawn` tests; nothing
+# else.
+tokio = { version = "1.50", features = ["macros", "rt", "rt-multi-thread", "net", "io-util"] }
 # Compile-fail (UI) harness for the `noise!` parser diagnostics
 # (`tests/macro_ui.rs` + `tests/ui/`), and for the type-level rules of the
 # later groups (`tests/ui_dh/`, `tests/ui_pq/`, `tests/ui_mldsa/`). Test-only; hosted in the root crate

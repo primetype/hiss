@@ -523,6 +523,142 @@ mod tests {
         );
     }
 
+    // ── ChaChaPoly AEAD unit tests ────────────────────────────────
+
+    #[test]
+    fn chacha_encrypt_decrypt_round_trip() {
+        let key = [0x42u8; 32];
+        let plaintext = b"the quick brown fox";
+        let ad = b"associated data";
+
+        let mut ct = [0u8; 128];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, ad, plaintext, &mut ct).unwrap();
+        assert_eq!(ct_len, plaintext.len() + 16);
+
+        let mut pt = [0u8; 128];
+        let pt_len =
+            ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, ad, &ct[..ct_len], &mut pt).unwrap();
+        assert_eq!(&pt[..pt_len], plaintext);
+    }
+
+    #[test]
+    fn chacha_decrypt_corrupted_tag() {
+        let key = [0x42u8; 32];
+        let plaintext = b"test data";
+
+        let mut ct = [0u8; 64];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], plaintext, &mut ct).unwrap();
+
+        // Corrupt the last byte (part of the tag).
+        ct[ct_len - 1] ^= 0xFF;
+
+        let mut pt = [0u8; 64];
+        let err = ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, &[], &ct[..ct_len], &mut pt)
+            .unwrap_err();
+        assert!(
+            matches!(err, HandshakeError::DecryptionFailed),
+            "expected DecryptionFailed, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn chacha_decrypt_too_short() {
+        let key = [0u8; 32];
+        let mut pt = [0u8; 64];
+        // Less than TAG_SIZE bytes — must fail.
+        let err =
+            ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, &[], &[0u8; 15], &mut pt).unwrap_err();
+        assert!(matches!(err, HandshakeError::DecryptionFailed));
+    }
+
+    #[test]
+    fn chacha_wrong_nonce_fails() {
+        let key = [0x42u8; 32];
+        let plaintext = b"nonce matters";
+
+        let mut ct = [0u8; 64];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], plaintext, &mut ct).unwrap();
+
+        // Decrypt with nonce 1 instead of 0.
+        let mut pt = [0u8; 64];
+        let err = ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 1, &[], &ct[..ct_len], &mut pt)
+            .unwrap_err();
+        assert!(matches!(err, HandshakeError::DecryptionFailed));
+    }
+
+    #[test]
+    fn chacha_wrong_key_fails() {
+        let key = [0x42u8; 32];
+        let wrong_key = [0x43u8; 32];
+        let plaintext = b"key matters";
+
+        let mut ct = [0u8; 64];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], plaintext, &mut ct).unwrap();
+
+        let mut pt = [0u8; 64];
+        let err = ChaChaPoly::decrypt(&ChaChaPoly::key(&wrong_key), 0, &[], &ct[..ct_len], &mut pt)
+            .unwrap_err();
+        assert!(matches!(err, HandshakeError::DecryptionFailed));
+    }
+
+    #[test]
+    fn chacha_wrong_ad_fails() {
+        let key = [0x42u8; 32];
+        let plaintext = b"ad matters";
+
+        let mut ct = [0u8; 64];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, b"correct", plaintext, &mut ct).unwrap();
+
+        let mut pt = [0u8; 64];
+        let err = ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, b"wrong", &ct[..ct_len], &mut pt)
+            .unwrap_err();
+        assert!(matches!(err, HandshakeError::DecryptionFailed));
+    }
+
+    #[test]
+    fn chacha_empty_plaintext() {
+        let key = [0x42u8; 32];
+        let mut ct = [0u8; 16]; // tag only
+        let ct_len = ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], &[], &mut ct).unwrap();
+        assert_eq!(ct_len, 16);
+
+        let mut pt = [0u8; 0];
+        let pt_len =
+            ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, &[], &ct[..ct_len], &mut pt).unwrap();
+        assert_eq!(pt_len, 0);
+    }
+
+    #[test]
+    fn chacha_encrypt_output_buffer_too_small() {
+        let key = [0u8; 32];
+        let plaintext = b"hello world";
+        let mut output = [0u8; 10]; // needs 11 + 16 = 27
+        let err = ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], plaintext, &mut output)
+            .unwrap_err();
+        assert!(matches!(err, HandshakeError::OutputBufferTooSmall { .. }));
+    }
+
+    #[test]
+    fn chacha_decrypt_output_buffer_too_small() {
+        let key = [0u8; 32];
+        // First encrypt something.
+        let plaintext = b"hello world";
+        let mut ct = [0u8; 64];
+        let ct_len =
+            ChaChaPoly::encrypt(&ChaChaPoly::key(&key), 0, &[], plaintext, &mut ct).unwrap();
+
+        // Try to decrypt into a too-small buffer.
+        let mut output = [0u8; 5]; // needs 11 bytes
+        let err = ChaChaPoly::decrypt(&ChaChaPoly::key(&key), 0, &[], &ct[..ct_len], &mut output)
+            .unwrap_err();
+        assert!(matches!(err, HandshakeError::OutputBufferTooSmall { .. }));
+    }
+
     /// The AESGCM-specific tests. The corpus and live-interop legs prove the
     /// cipher against foreign implementations; these pin the properties of
     /// *this* adapter that no vector reaches — the failure path, the buffer
