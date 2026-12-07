@@ -734,7 +734,10 @@ pub use rand_core;
 /// (message 2 proves the hub), the hub into a
 /// [`PendingTransport`](noise::PendingTransport), and
 /// [`confirm`](noise::PendingTransport::confirm) on the device's first
-/// record proves the device and hands the hub a `Transport`. The hub could
+/// record proves the device and hands the hub a `Transport`. Message 1
+/// carries an 8-byte request (`[8]`), which the hub reads as a
+/// [`Claimed`](noise::Claimed) value and releases with
+/// [`vouch`](noise::Transport::vouch) only after `confirm`. The hub could
 /// also read message 1 in two calls, `read_message_1_intro` and
 /// `complete(&psk)`, to choose the PSK across turns of its own event loop;
 /// that proves nothing more than the one-shot read.
@@ -749,7 +752,7 @@ pub use rand_core;
 ///     pub Ceremony as "pqIKpsk1"<MlKem768, ChaChaPoly, Blake2b> {
 ///         <- s
 ///         ...
-///         -> skem, e, s, psk
+///         -> skem, e, s, psk [8]
 ///         <- ekem, skem
 ///     }
 /// }
@@ -770,13 +773,15 @@ pub use rand_core;
 ///
 /// // The device — initiator. It knows `hub_public` up front (`<- s`).
 /// let device = Ceremony::initiator(device_keys, PROLOGUE, hub_public);
-/// let (msg1, device) = device.write_message_1(device_static, &psk)?;
+/// // Its payload has no forward secrecy: nothing confidential goes there.
+/// let (msg1, device) = device.write_message_1(device_static, &psk, b"get-time")?;
 ///
 /// // The hub — responder. The closure runs once msg1's `s` decrypts and
 /// // picks the PSK by the identity the device *claims*; a wrong PSK fails
-/// // the handshake. The claim is not proof: nothing here trusts it.
+/// // the handshake. The claim is not proof: nothing here trusts it, and the
+/// // request it sent is a claim too.
 /// let hub = Ceremony::responder(hub_keys, PROLOGUE, hub_static)?;
-/// let hub = hub.read_message_1_with(&msg1, |claimed| {
+/// let (request, hub) = hub.read_message_1_with(&msg1, |claimed| {
 ///     let device = claimed.into_unverified();
 ///     enrolment
 ///         .iter()
@@ -799,6 +804,9 @@ pub use rand_core;
 /// let (m, hub) = hub.confirm(&wire[..n], &mut got)?;
 /// assert_eq!(&got[..m], b"hello");
 /// assert_eq!(hub.remote_static(), Some(&device_public));
+/// // Only now is the request released, and acted on.
+/// let request = hub.vouch(request)?;
+/// assert_eq!(&request, b"get-time");
 /// # Ok(())
 /// # }
 /// ```

@@ -882,8 +882,15 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
     if ctx.input.has_psk() {
         out.push_str("#     psk: ::hiss::psk::Psk,\n");
     }
-    if flow.completion(ctx.input, role) == Completion::Pending {
-        out.push_str("#     first_record: &[u8],\n#     buf: &mut [u8],\n");
+    match flow.completion(ctx.input, role) {
+        Completion::Pending => {
+            out.push_str("#     first_record: &[u8],\n#     buf: &mut [u8],\n");
+        }
+        // A one-way half's first record: what the sender seals, or the
+        // record the recipient opens, and the buffer it writes into.
+        Completion::SendOnly => out.push_str("#     plaintext: &[u8],\n#     buf: &mut [u8],\n"),
+        Completion::RecvOnly => out.push_str("#     record: &[u8],\n#     buf: &mut [u8],\n"),
+        Completion::Transport => {}
     }
     out.push_str("# ) -> Result<(), ::hiss::noise::HandshakeError>\n");
     out.push_str(&format!(
@@ -1105,11 +1112,14 @@ fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> String
         Completion::SendOnly => out.push_str(&format!(
             "// One-way: a send-only transport. Its `remote_static()` is the key it\n\
              // encrypted to — configured, never confirmed.\n\
-             let transport: hiss::noise::TransportSend<{name}> = transport;\n"
+             let mut transport: hiss::noise::TransportSend<{name}> = transport;\n\
+             // `buf` holds at least `plaintext.len() + TransportSend::<{name}>::OVERHEAD` bytes.\n\
+             let n = transport.encrypt(plaintext, buf)?; // the record is `&buf[..n]`\n"
         )),
         Completion::RecvOnly => out.push_str(&format!(
             "// One-way: a receive-only transport — the recipient must never send.\n\
-             let transport: hiss::noise::TransportRecv<{name}> = transport;\n"
+             let mut transport: hiss::noise::TransportRecv<{name}> = transport;\n\
+             let n = transport.decrypt(record, buf)?; // the plaintext is `&buf[..n]`\n"
         )),
     }
     if matches!(completion, Completion::Pending | Completion::Transport) {
