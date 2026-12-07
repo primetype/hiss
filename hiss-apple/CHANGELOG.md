@@ -9,6 +9,30 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+### Changed
+
+- Cross-compiling for macOS or iOS from a host that is not a Mac now fails
+  with a message that names the build-script override
+  (`[target.<triple>.hiss_apple_shim]`, which builds software-only), instead
+  of advising to install Xcode. The README's build requirements say so.
+- The plain-clang staticlib link check is `ci/staticlib-link.sh`, which
+  ships in the package; the Apple workflow runs it, and the release check of
+  the packaged crate runs the same script.
+
+### Documentation
+
+- The end-to-end example in the `mlkem` module no longer accepts any
+  initiator: its pqIK identity hook accepts only an enrolled client key and
+  returns `HandshakeError::PeerRejected` otherwise, and says that a hook
+  returning `Ok(())` for every claim accepts anyone.
+
+### Fixed
+
+- A unit test compares the Swift shim's status codes with the Rust table
+  that maps them, by reading both sources: a code renumbered on one side only
+  (for example an enclave failure landing on `OS_TOO_OLD`, which falls back
+  to software under `PreferEnclave`) now fails `cargo test` on every target.
+
 ## [0.1.0] - 2026-12-05
 
 Requires `hiss` `>=0.5.0, <0.6`.

@@ -52,7 +52,7 @@
 //! Secure Enclave, or in software where none is available.
 //!
 //! ```rust
-//! use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+//! use hiss::noise::{Blake2b, ChaChaPoly, HandshakeError, MlKem768};
 //! use hiss::provider::{EphemeralOnly, ProviderExt};
 //! use hiss_apple::mlkem::{
 //!     AppleMlKem768PrivateKey, Custody, Error, Operation, Policy, SecureEnclaveKem, Unavailable,
@@ -96,6 +96,11 @@
 //!     let enrolled_public = key.public_key().clone();
 //!     let enrolled_fingerprint = record.fingerprint();
 //!     drop(key);
+//!     // The client's static key, generated on the client; its public key reaches
+//!     // the server out of band and is kept in the server's list of enrolled clients.
+//!     let mut client_keys = EphemeralOnly::new(rand::rng());
+//!     let client = client_keys.generate::<MlKem768>()?;
+//!     let enrolled_clients = [client_keys.public(&client)?];
 //!
 //!     // ---- Start-up: only the record, the deployment's policy, the pinned values.
 //!     // Compare the record's fingerprint before loading it, so a rewritten record
@@ -113,14 +118,21 @@
 //!
 //!     // ---- Per connection. Rate-limit BEFORE reading message 1: it costs one
 //!     // enclave decapsulation. Keep this off the main thread.
-//!     let client = EphemeralOnly::new(rand::rng()).generate::<MlKem768>()?;
 //!     let (msg1, initiator) =
 //!         PqIK::initiator(EphemeralOnly::new(rand::rng()), b"prologue", server.public_key().clone())
 //!             .write_message_1(client)?;
 //!     let responder = PqIK::responder(
 //!         SecureEnclaveKem::with_policy(rand::rng(), KEM_POLICY), b"prologue", server.duplicate(),
 //!     )?
-//!     .read_message_1_with(&msg1, |_claimed_initiator| Ok(()))?;
+//!     // Your trust policy goes here: a hook that returns `Ok(())` for every claim
+//!     // accepts ANY initiator. The key is only a claim until `confirm` below.
+//!     .read_message_1_with(&msg1, |claimed| {
+//!         if enrolled_clients.contains(claimed.into_unverified()) {
+//!             Ok(())
+//!         } else {
+//!             Err(HandshakeError::PeerRejected { reason: "client not enrolled".into() })
+//!         }
+//!     })?;
 //!     let (msg2, pending) = responder.write_message_2()?;
 //!     let mut initiator = initiator.read_message_2(&msg2)?;
 //!     let (mut wire, mut out) = ([0u8; 64], [0u8; 64]);

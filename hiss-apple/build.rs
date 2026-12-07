@@ -82,6 +82,16 @@ fn main() {
         _ => return,
     };
 
+    // The shim is compiled with Xcode's swiftc and SDKs, which exist only on a
+    // Mac. Cross-compiling from another host fails here rather than at the
+    // `xcrun` lookup below, whose advice (install Xcode) cannot apply.
+    let host = env::var("HOST").unwrap_or_default();
+    if !host.contains("-apple-darwin") {
+        panic!(
+            "hiss-apple: building the Secure Enclave shim for {target} needs a macOS host with Xcode; this host is {host:?}. To build software-only (no Secure Enclave) from this host, override this crate's build script with an empty `[target.{target}.hiss_apple_shim]` table in .cargo/config.toml"
+        );
+    }
+
     let arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let swift_arch = match arch.as_str() {
         "aarch64" => "arm64",

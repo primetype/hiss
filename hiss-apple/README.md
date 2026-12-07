@@ -209,6 +209,10 @@ diagnostics.
   slice is built for 11.0 or later (rustc raises a lower value to 11.0), so
   one `MACOSX_DEPLOYMENT_TARGET=10.15` is accepted for both slices of a
   universal app. (The x86_64 slice has not been linked here.)
+- A Mac host. Cross-compiling for a macOS or iOS target from another host
+  fails with a message that names the override below: an empty
+  `[target.<triple>.hiss_apple_shim]` table in `.cargo/config.toml` builds
+  that target software-only instead.
 - Linking from Xcode: the static library needs no Swift sources in the app
   target and no extra library search paths.
 - A `[target.<triple>.hiss_apple_shim]` override, `DOCS_RS`, Mac Catalyst

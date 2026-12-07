@@ -684,8 +684,81 @@ pub(crate) mod fake {
     }
 }
 
-// ---- the numeric codes, pinned against the shim -------------------------------
+// ---- the status-code tables, compared as source text ---------------------------
 
+/// `code` above and the Swift shim's constants are two copies of one table.
+/// A code that moves in one of them alone would be mapped to the wrong error,
+/// and `OS_TOO_OLD` or `NO_ENCLAVE` falls back to software under
+/// `PreferEnclave`. This reads both sources, so it needs no shim and no
+/// CryptoKit and runs on every target (and in the packaged crate, which ships
+/// `swift/`).
+#[cfg(test)]
+mod code_tables {
+    use std::collections::BTreeMap;
+
+    use super::code;
+
+    const SWIFT: &str = include_str!("../../swift/mlkem.swift");
+    const RUST: &str = include_str!("ffi.rs");
+
+    /// Every `{prefix}NAME: {ty} = N` line of `source`, as `NAME -> N`.
+    fn constants(source: &str, prefix: &str, ty: &str) -> BTreeMap<String, i32> {
+        let mut table = BTreeMap::new();
+        for line in source.lines() {
+            let Some(rest) = line.trim().strip_prefix(prefix) else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once(&format!(": {ty} = ")) else {
+                continue;
+            };
+            let value = value.trim().trim_end_matches(';');
+            let value = value
+                .parse()
+                .unwrap_or_else(|_| panic!("{name}: {value:?} is not a number"));
+            assert!(
+                table.insert(name.to_owned(), value).is_none(),
+                "{name} is defined twice"
+            );
+        }
+        table
+    }
+
+    #[test]
+    fn swift_and_rust_status_codes_match() {
+        let swift = constants(SWIFT, "private let ", "Int32");
+        let rust = constants(RUST, "pub(crate) const ", "i32");
+        // The parsed Rust table is the `code` module, value for value.
+        let expected: BTreeMap<String, i32> = [
+            ("OK", code::OK),
+            ("OS_TOO_OLD", code::OS_TOO_OLD),
+            ("NO_ENCLAVE", code::NO_ENCLAVE),
+            ("BAD_ARGUMENT", code::BAD_ARGUMENT),
+            ("BUFFER_TOO_SMALL", code::BUFFER_TOO_SMALL),
+            ("ACCESS_CONTROL", code::ACCESS_CONTROL),
+            ("GENERATE_FAILED", code::GENERATE_FAILED),
+            ("KEY_REJECTED", code::KEY_REJECTED),
+            ("DECAPSULATE_FAILED", code::DECAPSULATE_FAILED),
+            ("BAD_SECRET_LENGTH", code::BAD_SECRET_LENGTH),
+            ("BAD_PUBLIC_KEY_LENGTH", code::BAD_PUBLIC_KEY_LENGTH),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+        assert_eq!(rust, expected, "ffi.rs's `code` module");
+        assert_eq!(swift, rust, "swift/mlkem.swift and ffi.rs's `code` module");
+        // Distinct values: one code cannot stand for two failures.
+        let mut values: Vec<i32> = rust.values().copied().collect();
+        values.sort_unstable();
+        values.dedup();
+        assert_eq!(values.len(), rust.len(), "two status codes share a value");
+    }
+}
+
+// ---- argument checks, called on the shim directly ------------------------------
+
+/// Calls the shim's exported functions with arguments it must refuse before
+/// any CryptoKit call, and pins the code it returns for them, `BAD_ARGUMENT`.
+/// The other codes are compared with the Swift source by `code_tables`.
 #[cfg(all(test, hiss_apple_shim))]
 mod abi_pin {
     use std::ptr;

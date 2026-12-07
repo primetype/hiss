@@ -133,28 +133,11 @@ jobs:
           done
 
       # A plain-clang link of a staticlib consumer, the way a non-Swift app
-      # links it: no Swift driver, no extra library search paths. The native
-      # libraries rustc reports are split into an array, one word per
-      # argument. `--color never` because that line is a rustc note: with
-      # CARGO_TERM_COLOR=always its last word carries a colour reset.
+      # links it, for iOS 13.0 and macOS 11.0. The script is in the crate (and
+      # in its package), so the release check of the packaged crate runs the
+      # same commands rather than a copy of this step.
       - name: plain-clang staticlib links (iOS 13.0, macOS 11.0)
-        run: |
-          link() {
-            local target="$1" sdk="$2" triple="$3" out="$4" line
-            line="$(cargo rustc --color never --release --example staticlib --target "$target" -- --print native-static-libs 2>&1 \
-              | sed -n 's/.*native-static-libs: //p' | tail -1)"
-            echo "$target: $line"
-            # Swift's autolink entries let the link succeed even with no
-            # libraries at all, so a missing line must fail here.
-            [ -n "$line" ] || { echo "::error::no native-static-libs line for $target"; exit 1; }
-            read -ra LIBS <<< "$line"
-            xcrun --sdk "$sdk" clang -target "$triple" ci/staticlib-main.c \
-              "${CARGO_TARGET_DIR:-target}/$target/release/examples/libstaticlib.a" "${LIBS[@]}" -o "$out"
-          }
-          IPHONEOS_DEPLOYMENT_TARGET=13.0 \
-            link aarch64-apple-ios iphoneos arm64-apple-ios13.0 "$RUNNER_TEMP/staticlib-ios"
-          link aarch64-apple-darwin macosx arm64-apple-macos11.0 "$RUNNER_TEMP/staticlib-macos"
-          "$RUNNER_TEMP/staticlib-macos"
+        run: bash -eo pipefail ci/staticlib-link.sh
 
       # Lockstep with hiss's rust-version and check.yml's `msrv` job.
       - uses: dtolnay/rust-toolchain@master
