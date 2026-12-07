@@ -19,8 +19,8 @@
 #     dev graph; a consumer gets none of that, and a feature that only ever
 #     arrives via a dev-dependency shows up as a build failure only here.
 #   * The README quickstart (PQNoise `pqXX`) is compiled *and executed*
-#     against the exact dependency pairing the README advertises (`hiss` +
-#     `rand = "0.10"`), so the advertised snippets cannot silently rot.
+#     against the dependency pairing the README advertises (`hiss` + the
+#     `rand` line of its Quickstart's ```toml block, taken verbatim), so the advertised snippets cannot silently rot.
 #     Beside it, a classical `XX` over X25519 is compiled and executed too
 #     (the quickstart this README showed before it moved to `pqXX`), so the
 #     X25519 backend each consumer selects is run, not only built.
@@ -47,7 +47,10 @@
 # What it does:
 #   1. Generates a crate in a temp dir (outside this repo, so no ancestor
 #      workspace and no inherited lockfile) that depends on `hiss` by path
-#      plus `rand = "0.10"` — the dependency set the README advertises.
+#      plus the `rand` line of the README Quickstart's ```toml block, taken
+#      verbatim — the dependency set the README advertises. That block must
+#      list exactly `hiss` and `rand`; its `hiss` version is not asserted
+#      here, since hiss is built by path.
 #   2. Stitches the four ```rust blocks of README.md's "## Quickstart" into
 #      its main.rs, so the advertised snippets are compiled and executed
 #      against the advertised dependency set, and adds a second binary,
@@ -126,7 +129,7 @@ trap cleanup EXIT
 
 # ── 1. Extract the README quickstart ────────────────────────────────
 #
-# Same section-slicing recipe as .claude/skills/goal/check-quickstart-sync.sh:
+# Same section-slicing recipe as scripts/check-quickstart-sync.sh:
 # everything between "## Quickstart" and the next "## " heading. Here the
 # ```rust blocks are kept separate (block1..blockN) because block 1 is
 # file-scope items and the rest are statements.
@@ -151,6 +154,20 @@ if [ "$nblocks" -ne 4 ]; then
     echo "downstream-build: the extraction recipe is out of sync with the README — fix one or the other" >&2
     exit 1
 fi
+
+# The Quickstart's dependency block. It must name exactly `hiss` and `rand`
+# (a third crate would be one this script does not build against), and the
+# `rand` line is written into the generated manifest as the README has it.
+readme_deps=$(
+    awk '/^## Quickstart$/{f=1;next} /^## /{if(f)exit} f' "$readme" \
+      | awk '/^```toml$/{b=1;next} /^```/{if(b)exit} b'
+)
+readme_dep_names=$(sed -n 's/^\([A-Za-z0-9_-][A-Za-z0-9_-]*\) *=.*/\1/p' <<<"$readme_deps" | sort | tr '\n' ' ')
+if [ "$readme_dep_names" != "hiss rand " ]; then
+    echo "downstream-build: README.md's '## Quickstart' \`\`\`toml block must list exactly \`hiss\` and \`rand\`, found: ${readme_dep_names:-nothing}" >&2
+    exit 1
+fi
+rand_dep=$(grep -E '^rand *=' <<<"$readme_deps")
 if ! grep -q 'hiss::noise!' "$blocks/block1"; then
     echo "downstream-build: block 1 of the quickstart no longer declares a \`hiss::noise!\` pattern" >&2
     echo "downstream-build: block 1 must be the file-scope items (use + noise!); the stitching assumes it" >&2
@@ -427,7 +444,8 @@ RS
 # by `XX` and by `INpsk2`. The sketch-degrade guard below only fires for a type some
 # arm actually writes, so this is what makes it total rather than
 # per-suite. Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm
-# spells is guarded by nothing.
+# spells is caught by tests/macro_mirrors.rs (`cargo test`), which reads the
+# `pub Name… <A, B, C> {` lines of this script; keep that form.
 lib_rs="$work/lib.rs"
 {
     cat "$blocks/block1"
@@ -688,7 +706,7 @@ edition = "2024"
 
 [dependencies]
 $hiss_dep
-rand = "0.10"
+$rand_dep
 EOF
 
     if [ -e "$dir/Cargo.lock" ]; then
@@ -726,9 +744,22 @@ EOF
     echo "── $name: checking every arm carries its walkthrough doctests ──"
     local listed arm want got
     listed=$(cd "$dir" && cargo test --doc --quiet -- --list 2>/dev/null)
-    for arm in PqXX:2 arms::XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3 arms::INpsk2:2 \
-               arms::X:3 arms::I1N:2 pq_arms::PqIK:3 pq_arms::PqXX:2 pq_arms::PqNX:2 \
-               pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:3; do
+    local arms_counted=(PqXX:2 arms::XX:2 arms::IKpsk1:3 arms::IKpsk0:3 arms::K:2 arms::IK:3
+                        arms::INpsk2:2 arms::X:3 arms::I1N:2 pq_arms::PqIK:3 pq_arms::PqXX:2
+                        pq_arms::PqNX:2 pq_arms::PqKK:2 pq_arms::PqN:2 pq_arms::PqIKpsk1:3)
+    # The list is typed by hand: every `noise!` pattern the generated lib
+    # declares must be in it, and nothing else, or an arm whose walkthroughs
+    # vanish is counted by nobody.
+    local declared counted
+    declared=$(sed -nE 's/^ *pub ([A-Za-z0-9_]+)( as "[^"]*")? *<.*> *\{$/\1/p' "$lib_rs" | sort)
+    counted=$(for arm in "${arms_counted[@]}"; do arm=${arm%:*}; echo "${arm##*:}"; done | sort)
+    if [ "$declared" != "$counted" ]; then
+        echo "downstream-build: the per-arm doctest count list and the \`noise!\` arms of the generated lib differ" >&2
+        echo "downstream-build: declared: $(tr '\n' ' ' <<<"$declared")" >&2
+        echo "downstream-build: counted:  $(tr '\n' ' ' <<<"$counted")" >&2
+        exit 1
+    fi
+    for arm in "${arms_counted[@]}"; do
         want=${arm##*:}
         arm=${arm%:*}
         got=$(grep -cE "^src/lib\.rs - ${arm} \(line [0-9]+\)" <<<"$listed" || true)
@@ -856,4 +887,4 @@ build_downstream hiss-downstream-nodefault \
 
 echo
 echo "DOWNSTREAM OK — hiss builds, and the README quickstart and ML-DSA snippet run,"
-echo "from a fresh resolve of \`hiss\` + \`rand = \"0.10\"\`, with no lockfile."
+echo "from a fresh resolve of \`hiss\` + \`$rand_dep\`, with no lockfile."
