@@ -2,8 +2,9 @@
 //! suite-mode code generation.
 //!
 //! A pattern built from `ekem`/`skem` is checked here against the rules of
-//! hiss's PQNoise specification (`docs/pqnoise.md` in the `hiss` crate),
-//! in both marker and suite mode, before anything is generated:
+//! hiss's PQNoise specification (`docs/pqnoise.md` in the `hiss` crate,
+//! which the generated docs link as [`PQNOISE_SPEC`]), in both marker and
+//! suite mode, before anything is generated:
 //!
 //! * **alternation** — messages alternate, starting with the initiator
 //!   (the reading of Noise §7.1 notation every PQNoise pattern follows);
@@ -45,6 +46,12 @@ use super::{
     static_keying_note, tail_keying, verify_on_read, with_ident,
 };
 use crate::parse::{Dir, Line, NoiseInput, Suite, Tok};
+
+/// hiss's PQNoise specification, as a Markdown link for the generated docs.
+/// The file sits in the `hiss` repository and package but not in its
+/// rustdoc, so a reader on docs.rs needs a URL to reach it.
+const PQNOISE_SPEC: &str =
+    "[`docs/pqnoise.md`](https://github.com/primetype/hiss/blob/main/docs/pqnoise.md)";
 
 // ═══════════════════════════════════════════════════════════════
 //  Roles and the per-role flow of a KEM pattern
@@ -628,7 +635,7 @@ pub(super) fn marker_doc(input: &NoiseInput, diagram: &str) -> String {
          suite-pinned handshake with its own sans-io state machine by invoking \
          `noise!` with a suite (e.g. `noise! {{ pub PqXX as \"pqXX\"<MlKem768, \
          ChaChaPoly, Sha512> {{ … }} }}`). The rules this pattern satisfies, and \
-         what each step authenticates, are in hiss's `docs/pqnoise.md`.",
+         what each step authenticates, are in hiss's {PQNOISE_SPEC}.",
         input.wire_name()
     )
 }
@@ -778,7 +785,7 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
          that depends on a secret encapsulated to it, so authentication is deferred \
          and visible in the types:\n{auth}\n\nThe token rules, the validity rules \
          this pattern satisfies and what each message authenticates are specified \
-         in hiss's `docs/pqnoise.md`.\n\n# Usage\n\n{}",
+         in hiss's {PQNOISE_SPEC}.\n\n# Usage\n\n{}",
         usage_note(ctx, flow)
     );
     quote! {
@@ -850,7 +857,7 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
     let hash = doctest_suite_path(ctx.hash)?;
     let name = ctx.name;
     let wire = ctx.input.wire_name();
-    let privkey = format!("<CP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
+    let privkey = format!("<__HissCP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
     let pubkey = format!("<{curve} as ::hiss::curve::Curve>::PublicKey");
     let claimed = format!("::hiss::noise::Claimed<&{pubkey}>");
 
@@ -871,7 +878,7 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
         out.push_str(&format!("#         {}\n", line.render()));
     }
     out.push_str(
-        "#     }\n# }\n# fn walkthrough<CP>(\n#     provider: CP,\n#     prologue: &[u8],\n",
+        "#     }\n# }\n# fn walkthrough<__HissCP>(\n#     provider: __HissCP,\n#     prologue: &[u8],\n",
     );
 
     let mut static_key_bound = false;
@@ -919,7 +926,7 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
     }
     out.push_str("# ) -> Result<(), ::hiss::noise::HandshakeError>\n");
     out.push_str(&format!(
-        "# where\n#     CP: ::hiss::provider::KemProvider<{curve}>,\n# {{\n"
+        "# where\n#     __HissCP: ::hiss::provider::KemProvider<{curve}>,\n# {{\n"
     ));
     out.push_str(&usage_snippet(ctx, flow, role, staged));
     out.push_str("# Ok(())\n# }\n");
@@ -1203,19 +1210,19 @@ fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
         let body = quote! {
             #[allow(unused_mut)]
             let mut __hiss_inner =
-                ::hiss::noise::support::new_handshake_kem::<#name, CP>(provider, prologue);
+                ::hiss::noise::support::new_handshake_kem::<#name, __HissCP>(provider, prologue);
             #setup
         };
         let f = if fallible {
             quote! {
                 #[doc = #doc]
-                pub fn #fn_name<CP>(
-                    provider: CP,
+                pub fn #fn_name<__HissCP>(
+                    provider: __HissCP,
                     prologue: &[u8]
                     #args
-                ) -> ::core::result::Result<#first<CP>, ::hiss::noise::HandshakeError>
+                ) -> ::core::result::Result<#first<__HissCP>, ::hiss::noise::HandshakeError>
                 where
-                    CP: ::hiss::provider::KemProvider<#curve>,
+                    __HissCP: ::hiss::provider::KemProvider<#curve>,
                 {
                     #body
                     ::core::result::Result::Ok(#first { inner: __hiss_inner })
@@ -1224,13 +1231,13 @@ fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
         } else {
             quote! {
                 #[doc = #doc]
-                pub fn #fn_name<CP>(
-                    provider: CP,
+                pub fn #fn_name<__HissCP>(
+                    provider: __HissCP,
                     prologue: &[u8]
                     #args
-                ) -> #first<CP>
+                ) -> #first<__HissCP>
                 where
-                    CP: ::hiss::provider::KemProvider<#curve>,
+                    __HissCP: ::hiss::provider::KemProvider<#curve>,
                 {
                     #body
                     #first { inner: __hiss_inner }
@@ -1360,9 +1367,9 @@ fn gen_key_accessors(
         }
     }
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             #fns
         }
@@ -1375,31 +1382,35 @@ fn next_state(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> (TokenStrea
     let name = ctx.name;
     if msg + 1 < ctx.input.messages.len() {
         let id = ctx.state_ident(role, msg + 1);
-        return (quote!(#id<CP>), quote!(#id { inner: self.inner }));
+        return (quote!(#id<__HissCP>), quote!(#id { inner: self.inner }));
     }
     let role_ty = role.hiss_ty();
     let support = quote!(::hiss::noise::support);
     match flow.completion(ctx.input, role) {
         Completion::Transport => (
             quote!(::hiss::noise::Transport<#name>),
-            quote!(#support::into_transport_kem::<#name, #role_ty, CP>(self.inner)?),
+            quote!(#support::into_transport_kem::<#name, #role_ty, __HissCP>(self.inner)?),
         ),
         Completion::Pending => (
             quote!(::hiss::noise::PendingTransport<#name>),
-            quote!(#support::into_pending_kem::<#name, #role_ty, CP>(self.inner)?),
+            quote!(#support::into_pending_kem::<#name, #role_ty, __HissCP>(self.inner)?),
         ),
         Completion::SendOnly => (
             quote!(::hiss::noise::TransportSend<#name>),
-            quote!(#support::into_send_only_kem::<#name, #role_ty, CP>(self.inner)?),
+            quote!(#support::into_send_only_kem::<#name, #role_ty, __HissCP>(self.inner)?),
         ),
         Completion::RecvOnly => (
             quote!(::hiss::noise::TransportRecv<#name>),
-            quote!(#support::into_recv_only_kem::<#name, #role_ty, CP>(self.inner)),
+            quote!(#support::into_recv_only_kem::<#name, #role_ty, __HissCP>(self.inner)),
         ),
     }
 }
 
-fn token_bullet(tok: Tok, sending: bool) -> &'static str {
+/// One token's bullet in a message method's doc. `one_way` is whether the
+/// pattern is one-way (Noise §7.4): its recipient never sends, so nothing it
+/// does proves its static key, and the received-`skem` bullet must not say
+/// that its next message will.
+fn token_bullet(tok: Tok, sending: bool, one_way: bool) -> &'static str {
     match (tok, sending) {
         (Tok::E, true) => {
             "`e` — generates a fresh ephemeral KEM key pair and writes its public \
@@ -1435,6 +1446,13 @@ fn token_bullet(tok: Tok, sending: bool) -> &'static str {
              secret into the key schedule: from here on only the holder of that \
              static key can follow the handshake"
         }
+        (Tok::Skem, false) if one_way => {
+            "`skem` — reads (and decrypts) the ciphertext and decapsulates it with \
+             our static key, mixing the secret into the key schedule. A ciphertext \
+             the key rejects is not detected here (a later tag in this message \
+             fails, `DecryptionFailed`); an error from the provider itself is \
+             `HandshakeError::Crypto`"
+        }
         (Tok::Skem, false) => {
             "`skem` — reads (and decrypts) the ciphertext and decapsulates it with \
              our static key, mixing the secret into the key schedule; the next \
@@ -1460,7 +1478,7 @@ fn payload_doc(ctx: &Ctx<'_>, msg: usize, n: usize, sending: bool) -> String {
              authenticated under a key derived from a secret (a KEM shared secret \
              or the PSK), readable only by a peer that can follow this handshake's \
              key schedule. Its exact security is that of this message's position \
-             in the handshake — see the pattern tables in hiss's `docs/pqnoise.md` \
+             in the handshake — see the pattern tables in hiss's {PQNOISE_SPEC} \
              (authentication, and forward secrecy against a later key compromise) \
              before trusting it with secrets."
         ),
@@ -1514,7 +1532,7 @@ fn payload_doc(ctx: &Ctx<'_>, msg: usize, n: usize, sending: bool) -> String {
                     "\n\nThe message also carries a {n}-byte application payload, \
                      returned by value on success. {integrity} Its properties are \
                      those of this message's position in the handshake (see hiss's \
-                     `docs/pqnoise.md`)."
+                     {PQNOISE_SPEC})."
                 )
             }
         }
@@ -1543,7 +1561,10 @@ fn message_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize, sending: bool
         )
     };
     for (k, (tok, _)) in line.tokens.iter().enumerate() {
-        doc.push_str(&format!("\n* {}", token_bullet(*tok, sending)));
+        doc.push_str(&format!(
+            "\n* {}",
+            token_bullet(*tok, sending, flow.one_way)
+        ));
         if *tok == Tok::S {
             doc.push_str(static_keying_note(ctx.input, msg, k));
         }
@@ -1623,9 +1644,9 @@ fn gen_write_message(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> Toke
     };
 
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::KemProvider<#curve>,
+            __HissCP: ::hiss::provider::KemProvider<#curve>,
         {
             #[doc = #doc]
             pub fn #method(
@@ -1666,9 +1687,9 @@ fn gen_read_message(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> Token
         methods.extend(gen_read_method(ctx, flow, role, msg, ReadStyle::Verify));
     }
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::KemProvider<#curve>,
+            __HissCP: ::hiss::provider::KemProvider<#curve>,
         {
             #methods
         }
@@ -1992,7 +2013,7 @@ fn gen_split_read(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenSt
                  on the mid-state via `claimed_static()`",
             );
         } else {
-            intro_doc.push_str(&format!("\n* {}", token_bullet(*tok, false)));
+            intro_doc.push_str(&format!("\n* {}", token_bullet(*tok, false, flow.one_way)));
         }
     }
     intro_doc.push_str(&format!(
@@ -2060,16 +2081,16 @@ fn gen_split_read(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenSt
     }
 
     quote! {
-        impl<CP> #state<CP>
+        impl<__HissCP> #state<__HissCP>
         where
-            CP: ::hiss::provider::KemProvider<#curve>,
+            __HissCP: ::hiss::provider::KemProvider<#curve>,
         {
             #[doc = #intro_doc]
             pub fn #intro_method(
                 mut self,
                 message: &[u8; #size]
                 #intro_args
-            ) -> ::core::result::Result<(::hiss::noise::Claimed<#pubkey>, #mid<CP>), ::hiss::noise::HandshakeError>
+            ) -> ::core::result::Result<(::hiss::noise::Claimed<#pubkey>, #mid<__HissCP>), ::hiss::noise::HandshakeError>
             {
                 let __hiss_cursor = 0usize;
                 #intro_stmts
@@ -2088,17 +2109,17 @@ fn gen_split_read(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenSt
         #[allow(dead_code)]
         #[doc = #mid_doc]
         #[must_use = "dropping this abandons the handshake; call `complete()` to finish reading message 1"]
-        #vis struct #mid<CP>
+        #vis struct #mid<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             inner: #inner_ty,
             tail: [u8; #name::#tail_const],
         }
 
-        impl<CP> #mid<CP>
+        impl<__HissCP> #mid<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             #[doc = #claimed_doc]
             pub fn claimed_static(&self) -> ::hiss::noise::Claimed<&#pubkey> {
@@ -2107,9 +2128,9 @@ fn gen_split_read(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize) -> TokenSt
             }
         }
 
-        impl<CP> #mid<CP>
+        impl<__HissCP> #mid<__HissCP>
         where
-            CP: ::hiss::provider::KemProvider<#curve>,
+            __HissCP: ::hiss::provider::KemProvider<#curve>,
         {
             #[doc = #complete_doc]
             pub fn complete(
@@ -2333,5 +2354,62 @@ mod tests {
             xx.find("The payload of message 2") < xx.find("The payload of message 3"),
             "bullets in message order"
         );
+    }
+
+    #[test]
+    fn a_one_way_recipient_is_not_promised_a_message_it_never_sends() {
+        const PROMISE: &str = "the next thing we send proves our static key to the peer";
+        // pqN's recipient reads the `skem` and never sends (Noise §7.4).
+        let n =
+            expanded("pub PqN as \"pqN\"<MlKem768, ChaChaPoly, Blake2b> { <- s ... -> skem [8] }");
+        let b = bullet(&n, "`skem` — reads (and decrypts)");
+        assert!(b.contains("decapsulates it with our static key"), "{b}");
+        assert!(b.contains("`HandshakeError::Crypto`"), "{b}");
+        assert!(!n.contains(PROMISE), "{n}");
+        assert!(n.contains("must never send"), "{n}");
+        // An interactive reader of an `skem` sends next, under a key that
+        // depends on it: there the promise holds, staged read included.
+        for body in [PQ_IK, PQ_XX, PQ_KX] {
+            let docs = expanded(body);
+            let b = bullet(&docs, "`skem` — reads (and decrypts)");
+            assert!(b.contains(PROMISE), "{body}: {b}");
+        }
+    }
+
+    #[test]
+    fn every_mention_of_the_spec_is_a_link() {
+        const LINKED: &str =
+            "[`docs/pqnoise.md`](https://github.com/primetype/hiss/blob/main/docs/pqnoise.md)";
+        assert_eq!(PQNOISE_SPEC, LINKED);
+        let marker: NoiseInput =
+            syn::parse_str("pub PqNN as \"pqNN\" { -> e <- ekem }").expect("pattern parses");
+        let marker = super::super::expand(&marker).to_string();
+        // pqXX: a payload sent under a secret, a claimed one read; pqNN: one
+        // read from an anonymous sender, which names the spec.
+        let xx = expanded(PQ_XX);
+        let nn = expanded(
+            "pub PqNN as \"pqNN\"<MlKem768, ChaChaPoly, Blake2b> { -> e [8] <- ekem [8] }",
+        );
+        for (docs, sentence) in [
+            (&marker, "what each step authenticates, are in hiss's "),
+            (&xx, "are specified in hiss's "),
+            (&xx, "see the pattern tables in hiss's "),
+            (
+                &nn,
+                "those of this message's position in the handshake (see hiss's ",
+            ),
+        ] {
+            assert!(
+                docs.contains(&format!("{sentence}{LINKED}")),
+                "{sentence}: {docs}"
+            );
+        }
+        for docs in [&marker, &xx, &nn] {
+            assert_eq!(
+                docs.matches("`docs/pqnoise.md`").count(),
+                docs.matches(LINKED).count(),
+                "an unlinked mention: {docs}"
+            );
+        }
     }
 }

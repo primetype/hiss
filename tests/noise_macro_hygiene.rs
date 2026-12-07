@@ -7,9 +7,15 @@
 //! generators (DH and KEM; plain, verifying, PSK-lookup and staged reads;
 //! payloads; one-way and pending completions).
 //!
-//! Parameter names (`message`, `payload`, `psk`, `static_key`, …) are part of
-//! the documented signatures and stay as they are: a constant of that name in
-//! the invoking module is still a conflict.
+//! Parameter names (`message`, `payload`, `psk`, `static_key`, `verify`, …)
+//! are part of the documented signatures and stay as they are: a constant of
+//! that name in the invoking module (`const verify: u8 = 0;`, say) is still a
+//! conflict.
+//!
+//! The generic every generated state takes for its key provider is
+//! `__HissCP`, so a pattern or a suite type the caller names `CP` (which the
+//! generic, when it was `CP`, shadowed inside the generated impls) expands;
+//! [`named_cp`] holds those.
 
 #[allow(dead_code, unused_macros, non_upper_case_globals, non_camel_case_types)]
 mod shadowed {
@@ -94,6 +100,24 @@ mod shadowed {
     }
 }
 
+/// Patterns and a suite type named `CP`, each in a module of its own so the
+/// names do not collide.
+#[allow(dead_code)]
+mod named_cp {
+    pub mod dh {
+        use hiss::noise::{ChaChaPoly, Sha256, X25519};
+        hiss::noise! { pub CP<X25519, ChaChaPoly, Sha256> { -> e [4] <- e, ee, s, es [4] -> s, se } }
+    }
+    pub mod kem {
+        use hiss::noise::{ChaChaPoly, MlKem768, Sha256};
+        hiss::noise! { pub CP as "pqNN"<MlKem768, ChaChaPoly, Sha256> { -> e [4] <- ekem [4] } }
+    }
+    pub mod suite {
+        use hiss::noise::{ChaChaPoly, MlKem768 as CP, Sha256};
+        hiss::noise! { pub PqNN as "pqNN"<CP, ChaChaPoly, Sha256> { -> e [4] <- ekem [4] } }
+    }
+}
+
 #[test]
 fn generated_code_ignores_shadowed_names() {
     assert!(shadowed::xx_round_trip());
@@ -138,4 +162,21 @@ fn mldsa_context_expands_under_shadowed_names() {
     let e = d; // `Copy`
     assert_eq!(format!("{d:?}"), "Domain");
     assert!(d == e);
+}
+
+#[test]
+fn a_pattern_or_suite_type_named_cp_expands() {
+    use hiss::provider::EphemeralOnly;
+    let (m1, _) = named_cp::dh::CP::initiator(EphemeralOnly::new(rand::rng()), &[])
+        .write_message_1(b"ping")
+        .unwrap();
+    assert_eq!(m1.len(), named_cp::dh::CP::MSG1_SIZE);
+    let (m1, _) = named_cp::kem::CP::initiator(EphemeralOnly::new(rand::rng()), &[])
+        .write_message_1(b"ping")
+        .unwrap();
+    assert_eq!(m1.len(), named_cp::kem::CP::MSG1_SIZE);
+    let (m1, _) = named_cp::suite::PqNN::initiator(EphemeralOnly::new(rand::rng()), &[])
+        .write_message_1(b"ping")
+        .unwrap();
+    assert_eq!(m1.len(), named_cp::suite::PqNN::MSG1_SIZE);
 }

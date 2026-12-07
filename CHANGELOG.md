@@ -163,6 +163,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classical guards, these are post-monomorphisation errors, raised by
   `cargo build`, not by `cargo check`.
 
+### Fixed
+
+- **`hiss-macros`: a `#[cfg(…)]` on a pattern gates everything `noise!`
+  generates for it.** Outer attributes inside the invocation went on the
+  pattern type alone, so a false `cfg` removed the type and left its
+  impls and state machines behind, failing to build ("cannot find type").
+  A `cfg` now goes on every generated item; every other attribute,
+  `cfg_attr` included, still goes on the type alone, as the macro's
+  Limitations section now says. An invocation without a `cfg` expands
+  exactly as before. `tests/noise_macro_cfg.rs` builds every arm of both
+  generators under a false `cfg` and runs one under a true one.
+- **`hiss-macros`: a pattern or suite type named `CP` expands.** The
+  generated states and constructors took their key provider as a generic
+  named `CP`, which shadowed a caller's `CP` inside them. The generic is now
+  `__HissCP`, the name rustdoc shows on the generated items. A generic's
+  name cannot be written from outside the item, so no caller changes.
+
 ### Security
 
 - **Security note: no constant-time claim for the software P-256, P-384 and
@@ -259,6 +276,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pattern the docs show rejected is followed by the same type checked as a
   `Pattern` alone, which compiles, so an example cannot pass by failing for
   an unrelated reason.
+- **`hiss-macros`: two generated sentences that were false in some
+  patterns.** The received-`skem` bullet told every reader that "the next
+  thing we send proves our static key to the peer", including the recipient
+  of a one-way pattern such as `pqN`, which never sends; a one-way
+  recipient's bullet now leaves that out. The classical identity hook said
+  that in a pattern whose `s` precedes every DH token the key "arrives
+  unencrypted", which a `psk` ahead of it (`-> psk, e, s`) makes false; the
+  clause is gone, and the `s` bullet, which derives the keying from the
+  tokens, is where the docs say how the key travels.
+- **`hiss-macros`: `verify` is listed among the generated parameter
+  names**, beside `message`, `payload`, `psk` and the rest: a constant
+  named `verify` in scope at the invocation breaks the expansion, as one of
+  those names does. The mentions of `docs/pqnoise.md` in the docs `noise!`
+  generates for a PQNoise pattern, and in the macro's own docs, are now
+  links.
 
 ## [0.5.2] - 2026-12-06
 

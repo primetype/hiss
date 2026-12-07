@@ -40,7 +40,7 @@ use syn::parse_macro_input;
 /// `hiss::noise::{MlKem768, ChaChaPoly, Blake2b}`. The name after `as` is
 /// the wire name (see PQNoise patterns below); `pqIKpsk1` is an extension
 /// the PQNoise paper does not define, and it has no security proof (see
-/// `docs/pqnoise.md` in `hiss`).
+/// [`docs/pqnoise.md`][pqnoise] in `hiss`).
 /// The suite types must be concrete: that is what lets every handshake message be
 /// a fixed-size `[u8; N]` computed at compile time. Lines before `...`
 /// are pre-messages (keys known before the handshake); lines after it
@@ -186,8 +186,8 @@ use syn::parse_macro_input;
 /// can also be read in two calls, `read_message_1_intro` (which returns
 /// the claimed static) and `complete`; and the one-way `pqN` yields a
 /// send-only and a receive-only transport. The token processing, rules
-/// and per-pattern properties are specified in `docs/pqnoise.md`, shipped
-/// with the `hiss` crate.
+/// and per-pattern properties are specified in
+/// [`docs/pqnoise.md`][pqnoise], shipped with the `hiss` crate.
 ///
 /// # Limitations
 ///
@@ -195,15 +195,22 @@ use syn::parse_macro_input;
 ///   renamed in `Cargo.toml` (`h = { package = "hiss", … }`) does not
 ///   expand; keep the name `hiss`.
 /// * The generated methods' parameters are named `message`, `payload`,
-///   `provider`, `prologue`, `static_key`, `remote_static` and `psk` — the
-///   names their docs use. A parameter name is a pattern, and a pattern
+///   `provider`, `prologue`, `static_key`, `remote_static`, `psk` and
+///   `verify` (the identity hook of a `_with` read) — the names their docs
+///   use. A parameter name is a pattern, and a pattern
 ///   naming a constant in scope refers to that constant: a lowercase
 ///   `const`, `static` or unit struct of one of those names, visible at
 ///   the invocation site, makes the expansion fail to compile. Rename it
 ///   or invoke `noise!` in a module that does not import it. The
-///   generated bodies' own locals are `__hiss_`-prefixed and every
-///   prelude item is named by absolute path, so shadowing those is
-///   harmless.
+///   generated bodies' own locals are `__hiss_`-prefixed, the key-provider
+///   generic of every generated state is `__HissCP`, and every prelude
+///   item is named by absolute path, so shadowing those is harmless.
+/// * Outer attributes on the pattern (inside the invocation) go on the
+///   generated pattern type, except `#[cfg(…)]`, which goes on every item
+///   the invocation generates: the type, its impls and its state machines.
+///   Any other attribute, `#[cfg_attr(…)]` included, reaches the pattern
+///   type alone; to apply one to everything, put the invocation in a module
+///   that carries it.
 /// * A token appears at most once per message, `psk` included: two PSK
 ///   modifiers that land on the same message (Noise allows a `psk` token
 ///   "one or more times" in a pattern) are not expressible.
@@ -241,6 +248,7 @@ use syn::parse_macro_input;
 /// walkthrough.
 ///
 /// [`hiss::noise!`]: https://docs.rs/hiss/latest/hiss/macro.noise.html
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 #[proc_macro]
 pub fn noise(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as parse::NoiseInput);

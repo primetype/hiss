@@ -1,4 +1,4 @@
-error[E0599]: no method named `read_message_1_intro` found for struct `PqINResponderMsg1<CP>` in the current scope
+error[E0599]: no method named `read_message_1_intro` found for struct `PqINResponderMsg1<__HissCP>` in the current scope
   --> tests/ui_pq/kem_staged_read_surface.rs:25:16
    |
  8 | / hiss::noise! {
@@ -18,7 +18,7 @@ help: there is a method `read_message_1` with a similar name
 25 +     let _ = hs.read_message_1(m);
    |
 
-error[E0599]: no method named `clone` found for struct `PqIKResponderMsg1Intro<CP>` in the current scope
+error[E0599]: no method named `clone` found for struct `PqIKResponderMsg1Intro<__HissCP>` in the current scope
   --> tests/ui_pq/kem_staged_read_surface.rs:29:17
    |
 15 | / hiss::noise! {

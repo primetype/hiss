@@ -67,9 +67,9 @@
 mod dh;
 mod kem;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use quote::{format_ident, quote};
-use syn::{Ident, Path};
+use syn::{Attribute, Ident, Path};
 
 use crate::parse::{Dir, Family, Line, NoiseInput, Suite, Tok};
 
@@ -113,15 +113,21 @@ struct Ctx<'a> {
     suite: String,
 }
 
+// Every generated state and constructor is generic over the key provider,
+// named `__HissCP` in both generators (and in the walkthroughs' hidden
+// scaffolding). Inside those items a generic parameter shadows any type of
+// the same name, so it must not be a name the caller can plausibly give the
+// pattern or a suite type: a pattern called `CP` broke the expansion when
+// the parameter was `CP`.
 impl Ctx<'_> {
     fn inner_ty(&self) -> TokenStream {
         let (curve, cipher, hash) = (self.curve, self.cipher, self.hash);
-        quote!(::hiss::noise::support::HandshakeInner<#curve, #cipher, #hash, CP>)
+        quote!(::hiss::noise::support::HandshakeInner<#curve, #cipher, #hash, __HissCP>)
     }
 
     fn privkey_ty(&self) -> TokenStream {
         let curve = self.curve;
-        quote!(<CP as ::hiss::provider::CryptoKeyProvider<#curve>>::PrivateKey)
+        quote!(<__HissCP as ::hiss::provider::CryptoKeyProvider<#curve>>::PrivateKey)
     }
 
     fn pubkey_ty(&self) -> TokenStream {
@@ -275,7 +281,7 @@ pub(crate) fn expand(input: &NoiseInput) -> TokenStream {
     if let Err(error) = rules {
         return error.to_compile_error();
     }
-    match &input.suite {
+    let items = match &input.suite {
         Some(suite) => {
             if let Err(error) = check_curve_family(input.family, suite) {
                 return error.to_compile_error();
@@ -286,7 +292,60 @@ pub(crate) fn expand(input: &NoiseInput) -> TokenStream {
             }
         }
         None => expand_marker(input),
+    };
+    cfg_every_item(&input.attrs, items)
+}
+
+/// Copies the invocation's `#[cfg(…)]` attributes onto every generated
+/// item. The other outer attributes go on the pattern type alone, where the
+/// generators put them; a `cfg` left there alone would remove the type and
+/// leave its impls and state machines naming it. Without a `cfg` the
+/// expansion is returned untouched.
+fn cfg_every_item(attrs: &[Attribute], items: TokenStream) -> TokenStream {
+    let cfgs: Vec<&Attribute> = attrs.iter().filter(|a| a.path().is_ident("cfg")).collect();
+    if cfgs.is_empty() {
+        return items;
     }
+    split_items(items)
+        .into_iter()
+        .map(|item| quote!(#(#cfgs)* #item))
+        .collect()
+}
+
+/// Splits the generators' output into its top-level items. The generators
+/// emit only items whose first keyword, after attributes and visibility, is
+/// `const`, `static`, `type` or `use` — which end at their `;`, whatever
+/// blocks their initialiser holds — or another item (`struct`, `impl`,
+/// `fn`, …), which ends at its brace-delimited body or its `;`.
+fn split_items(stream: TokenStream) -> Vec<TokenStream> {
+    let mut items = Vec::new();
+    let mut item = TokenStream::new();
+    // `None` until the item's first keyword is seen; then whether only a
+    // `;` ends it.
+    let mut semi_only: Option<bool> = None;
+    for tree in stream {
+        let ends = match &tree {
+            TokenTree::Punct(p) => p.as_char() == ';',
+            TokenTree::Group(g) => g.delimiter() == Delimiter::Brace && semi_only == Some(false),
+            TokenTree::Ident(id) if semi_only.is_none() && id != "pub" => {
+                semi_only = Some(matches!(
+                    id.to_string().as_str(),
+                    "const" | "static" | "type" | "use"
+                ));
+                false
+            }
+            TokenTree::Ident(_) | TokenTree::Literal(_) => false,
+        };
+        item.extend([tree]);
+        if ends {
+            items.push(std::mem::take(&mut item));
+            semi_only = None;
+        }
+    }
+    if !item.is_empty() {
+        items.push(item);
+    }
+    items
 }
 
 /// The curve markers `hiss` exports, by family — for a precise diagnostic
@@ -676,19 +735,19 @@ fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
         let body = quote! {
             #[allow(unused_mut)]
             let mut __hiss_inner =
-                ::hiss::noise::support::new_handshake::<#name, CP>(provider, prologue);
+                ::hiss::noise::support::new_handshake::<#name, __HissCP>(provider, prologue);
             #setup
         };
         let f = if fallible {
             quote! {
                 #[doc = #doc]
-                pub fn #fn_name<CP>(
-                    provider: CP,
+                pub fn #fn_name<__HissCP>(
+                    provider: __HissCP,
                     prologue: &[u8]
                     #args
-                ) -> ::core::result::Result<#first<CP>, ::hiss::noise::HandshakeError>
+                ) -> ::core::result::Result<#first<__HissCP>, ::hiss::noise::HandshakeError>
                 where
-                    CP: ::hiss::provider::DhProvider<#curve>,
+                    __HissCP: ::hiss::provider::DhProvider<#curve>,
                 {
                     #body
                     ::core::result::Result::Ok(#first { inner: __hiss_inner })
@@ -697,13 +756,13 @@ fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
         } else {
             quote! {
                 #[doc = #doc]
-                pub fn #fn_name<CP>(
-                    provider: CP,
+                pub fn #fn_name<__HissCP>(
+                    provider: __HissCP,
                     prologue: &[u8]
                     #args
-                ) -> #first<CP>
+                ) -> #first<__HissCP>
                 where
-                    CP: ::hiss::provider::DhProvider<#curve>,
+                    __HissCP: ::hiss::provider::DhProvider<#curve>,
                 {
                     #body
                     #first { inner: __hiss_inner }
@@ -848,9 +907,9 @@ fn gen_key_accessors(
         });
     }
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             #fns
         }
@@ -880,9 +939,9 @@ fn gen_state_struct(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
     );
     quote! {
         #[doc = #doc]
-        #vis struct #id<CP>
+        #vis struct #id<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             inner: #inner_ty,
         }
@@ -920,20 +979,20 @@ fn next_state(ctx: &Ctx<'_>, role: Role, msg: usize) -> (TokenStream, TokenStrea
             // send (Noise §7.4).
             Some(OneWayEnd::Sender) => (
                 quote!(::hiss::noise::TransportSend<#name>),
-                quote!(#support::into_send_only::<#name, #role_ty, CP>(self.inner)),
+                quote!(#support::into_send_only::<#name, #role_ty, __HissCP>(self.inner)),
             ),
             Some(OneWayEnd::Recipient) => (
                 quote!(::hiss::noise::TransportRecv<#name>),
-                quote!(#support::into_recv_only::<#name, #role_ty, CP>(self.inner)),
+                quote!(#support::into_recv_only::<#name, #role_ty, __HissCP>(self.inner)),
             ),
             None => (
                 quote!(::hiss::noise::Transport<#name>),
-                quote!(#support::into_transport::<#name, #role_ty, CP>(self.inner)),
+                quote!(#support::into_transport::<#name, #role_ty, __HissCP>(self.inner)),
             ),
         }
     } else {
         let id = ctx.state_ident(role, msg + 1);
-        (quote!(#id<CP>), quote!(#id { inner: self.inner }))
+        (quote!(#id<__HissCP>), quote!(#id { inner: self.inner }))
     }
 }
 
@@ -1200,9 +1259,9 @@ fn gen_write_message(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
     };
 
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::DhProvider<#curve>,
+            __HissCP: ::hiss::provider::DhProvider<#curve>,
         {
             #[doc = #doc]
             pub fn #method(
@@ -1345,9 +1404,9 @@ fn gen_read_message(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
     }
 
     quote! {
-        impl<CP> #id<CP>
+        impl<__HissCP> #id<__HissCP>
         where
-            CP: ::hiss::provider::DhProvider<#curve>,
+            __HissCP: ::hiss::provider::DhProvider<#curve>,
         {
             #methods
         }
@@ -1420,9 +1479,8 @@ fn gen_read_method(ctx: &Ctx<'_>, role: Role, msg: usize, style: ReadStyle) -> T
                  produced for an unverified peer. At that point the \
                  identity is **claimed, not yet proven**, so rejecting is \
                  always safe, but side effects in the closure must not \
-                 treat the key as authenticated — and in a pattern whose \
-                 `s` precedes every DH token it arrives unencrypted. What \
-                 the completed read proves about it is below.",
+                 treat the key as authenticated. What the completed read \
+                 proves about it is below.",
             );
         }
         ReadStyle::Verify => {
@@ -1437,9 +1495,8 @@ fn gen_read_method(ctx: &Ctx<'_>, role: Role, msg: usize, style: ReadStyle) -> T
                  next state is produced for an unverified peer. At that \
                  point the identity is **claimed, not yet proven**, so \
                  rejecting is always safe, but side effects in the closure \
-                 must not treat the key as authenticated — and in a pattern \
-                 whose `s` precedes every DH token it arrives unencrypted. \
-                 What the completed read proves about it is below.",
+                 must not treat the key as authenticated. What the \
+                 completed read proves about it is below.",
             );
         }
         ReadStyle::Plain => {}
@@ -1827,16 +1884,16 @@ fn gen_split_read(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
     }
 
     quote! {
-        impl<CP> #state<CP>
+        impl<__HissCP> #state<__HissCP>
         where
-            CP: ::hiss::provider::DhProvider<#curve>,
+            __HissCP: ::hiss::provider::DhProvider<#curve>,
         {
             #[doc = #intro_doc]
             pub fn #intro_method(
                 mut self,
                 message: &[u8; #size]
                 #intro_args
-            ) -> ::core::result::Result<(#pubkey, #mid<CP>), ::hiss::noise::HandshakeError>
+            ) -> ::core::result::Result<(#pubkey, #mid<__HissCP>), ::hiss::noise::HandshakeError>
             {
                 let __hiss_cursor = 0usize;
                 #intro_stmts
@@ -1857,17 +1914,17 @@ fn gen_split_read(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
         #[allow(dead_code)]
         #[doc = #mid_doc]
         #[must_use = "dropping this abandons the handshake; call `complete()` to finish reading message 1"]
-        #vis struct #mid<CP>
+        #vis struct #mid<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             inner: #inner_ty,
             tail: [u8; #name::#tail_const],
         }
 
-        impl<CP> #mid<CP>
+        impl<__HissCP> #mid<__HissCP>
         where
-            CP: ::hiss::provider::CryptoKeyProvider<#curve>,
+            __HissCP: ::hiss::provider::CryptoKeyProvider<#curve>,
         {
             #[doc = #claimed_doc]
             pub fn claimed_static(&self) -> &#pubkey {
@@ -1876,9 +1933,9 @@ fn gen_split_read(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
             }
         }
 
-        impl<CP> #mid<CP>
+        impl<__HissCP> #mid<__HissCP>
         where
-            CP: ::hiss::provider::DhProvider<#curve>,
+            __HissCP: ::hiss::provider::DhProvider<#curve>,
         {
             #[doc = #complete_doc]
             pub fn complete(
@@ -1990,7 +2047,7 @@ fn usage_doctest(ctx: &Ctx<'_>, role: Role, staged: bool) -> Option<String> {
     let cipher = doctest_suite_path(ctx.cipher)?;
     let hash = doctest_suite_path(ctx.hash)?;
     let name = ctx.name;
-    let privkey = format!("<CP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
+    let privkey = format!("<__HissCP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
     let pubkey = format!("<{curve} as ::hiss::curve::Curve>::PublicKey");
 
     // `extern crate hiss;` is what makes this work on a 2015-edition
@@ -2012,7 +2069,7 @@ fn usage_doctest(ctx: &Ctx<'_>, role: Role, staged: bool) -> Option<String> {
         out.push_str(&format!("#         {}\n", line.render()));
     }
     out.push_str(
-        "#     }\n# }\n# fn walkthrough<CP>(\n#     provider: CP,\n#     prologue: &[u8],\n",
+        "#     }\n# }\n# fn walkthrough<__HissCP>(\n#     provider: __HissCP,\n#     prologue: &[u8],\n",
     );
 
     // Every placeholder the snippet names, at the type the generated API
@@ -2074,7 +2131,7 @@ fn usage_doctest(ctx: &Ctx<'_>, role: Role, staged: bool) -> Option<String> {
 
     out.push_str("# ) -> Result<(), ::hiss::noise::HandshakeError>\n");
     out.push_str(&format!(
-        "# where\n#     CP: ::hiss::provider::DhProvider<{curve}>,\n# {{\n"
+        "# where\n#     __HissCP: ::hiss::provider::DhProvider<{curve}>,\n# {{\n"
     ));
     out.push_str(&usage_snippet(ctx, role, staged));
     out.push_str("# Ok(())\n# }\n");
@@ -2569,6 +2626,98 @@ mod tests {
             assert!(
                 !docs(shipped).contains("Sketches rather than doctests"),
                 "{shipped}"
+            );
+        }
+    }
+
+    /// The whole expansion of a `noise!` body, as one string.
+    fn expanded(body: &str) -> String {
+        let input: NoiseInput = syn::parse_str(body).expect("pattern parses");
+        expand(&input).to_string()
+    }
+
+    #[test]
+    fn an_identity_hook_leaves_how_the_static_travels_to_its_bullet() {
+        // The hook's text once said that in a pattern whose `s` precedes
+        // every DH token the key "arrives unencrypted": false where a `psk`
+        // keys the cipher first (`-> psk, e, s`). How the key travels is the
+        // `s` bullet's to say, from the tokens.
+        const ENDS: &str = "must not treat the key as authenticated. What the \
+                            completed read proves about it is below.";
+        for body in [
+            // A non-final read (msg 2) and a final one (msg 3).
+            "pub XX<X25519, ChaChaPoly, Sha256> { -> e <- e, ee, s, es -> s, se }",
+            // An `s` ahead of every DH token: in the clear.
+            "pub IN<X25519, ChaChaPoly, Sha256> { -> e, s <- e, ee, se }",
+            // The same, under a PSK: encrypted.
+            "pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se -> ss }",
+        ] {
+            let docs = expanded(body);
+            assert!(!docs.contains("unencrypted"), "{body}");
+            assert!(docs.contains(ENDS), "{body}");
+        }
+        assert!(
+            expanded("pub IN<X25519, ChaChaPoly, Sha256> { -> e, s <- e, ee, se }")
+                .contains("here the cipher is not keyed yet, so the key travels in the clear")
+        );
+        // Under the PSK the `s` bullet says it is decrypted, and nothing
+        // says it travels in the clear.
+        let psk0 =
+            expanded("pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se -> ss }");
+        assert!(psk0.contains("`s` — reads (and decrypts) the peer's static public key"));
+        assert!(!psk0.contains("travels in the clear"), "{psk0}");
+    }
+
+    #[test]
+    fn a_cfg_reaches_every_generated_item() {
+        // Splitting is lossless and cuts at item boundaries only: each piece
+        // opens with an attribute, a visibility or an item keyword, and
+        // closes with a `;` or a body.
+        for body in [
+            "pub NN { -> e <- e, ee }",
+            "pub PqNN as \"pqNN\" { -> e <- ekem }",
+            "pub XX<X25519, ChaChaPoly, Sha256> { -> e [4] <- e, ee, s, es [4] -> s, se }",
+            "pub IKpsk1<P256, ChaChaPoly, Sha256> \
+             { <- s ... -> e, es, s, ss, psk [8] <- e, ee, se [8] }",
+            "pub N<X25519, ChaChaPoly, Sha256> { <- s ... -> e, es [8] }",
+            "pub PqIKpsk1 as \"pqIKpsk1\"<MlKem768, ChaChaPoly, Blake2b> \
+             { <- s ... -> skem, e, s, psk [8] <- ekem, skem }",
+            "pub PqN as \"pqN\"<MlKem768, ChaChaPoly, Blake2b> { <- s ... -> skem [8] }",
+        ] {
+            let input: NoiseInput = syn::parse_str(body).expect("pattern parses");
+            let whole = expand(&input);
+            let items = split_items(whole.clone());
+            assert!(items.len() > 1, "{body}");
+            let rejoined: TokenStream = items.iter().cloned().collect();
+            assert_eq!(rejoined.to_string(), whole.to_string(), "{body}");
+            for item in &items {
+                let first = item.clone().into_iter().next().expect("non-empty item");
+                let opens = match &first {
+                    TokenTree::Punct(p) => p.as_char() == '#',
+                    TokenTree::Ident(id) => {
+                        ["pub", "impl", "const", "struct"].iter().any(|k| id == k)
+                    }
+                    _ => false,
+                };
+                assert!(opens, "{body}: {item}");
+                let closes = match item.clone().into_iter().last() {
+                    Some(TokenTree::Punct(p)) => p.as_char() == ';',
+                    Some(TokenTree::Group(g)) => g.delimiter() == Delimiter::Brace,
+                    _ => false,
+                };
+                assert!(closes, "{body}: {item}");
+            }
+
+            // With a `cfg`, every item carries it; without one, the
+            // expansion is untouched.
+            let gated: NoiseInput =
+                syn::parse_str(&format!("#[cfg(feature = \"x\")] {body}")).expect("parses");
+            let out = expand(&gated).to_string();
+            let cfg = quote!(#[cfg(feature = "x")]).to_string();
+            assert!(out.matches(&cfg).count() >= items.len(), "{body}: {out}");
+            assert_eq!(
+                cfg_every_item(&[], whole.clone()).to_string(),
+                whole.to_string()
             );
         }
     }
