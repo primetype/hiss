@@ -71,8 +71,14 @@
 //!   returned. This is defence in depth, not a fix: a parsed public key cannot
 //!   hold the identity under *either* backend, so the state is unreachable
 //!   through the public API.
-//! * Private keys are zeroised on drop — they are raw scalars held in process
-//!   memory, which is exactly why it matters here and not on the enclave.
+//! * Elliptic-curve private keys are zeroised on drop — they are raw scalars
+//!   held in process memory, which is exactly why it matters here and not on
+//!   the enclave.
+//! * ML-KEM decapsulation rejects implicitly, as FIPS 203 specifies: a wrong
+//!   ciphertext yields an unrelated secret, so the handshake fails at the next
+//!   tag rather than with an error of its own. An ML-KEM private key's 64-byte
+//!   seed and expanded decapsulation key sit in a heap allocation of their
+//!   own, wiped before it is freed (what is not wiped is in `SECURITY.md`).
 //!
 //! P-384 and P-521 (software only, over `eccoxide`'s `secp384r1` and
 //! `secp521r1`) share P-256's point validation (plus an exact-length check on
@@ -81,8 +87,8 @@
 //! claim for either.
 //!
 //! **`AppleSecureEnclave` — macOS, iOS.** Its P-256 arithmetic is the
-//! platform's, so none of the four above are `hiss`'s to promise, and `hiss`
-//! does not verify them.
+//! platform's, so none of the four elliptic-curve bullets above are `hiss`'s
+//! to promise, and `hiss` does not verify them.
 //!
 //! * ECDSA is **randomized, not RFC 6979, and not low-S**: the Security
 //!   framework derives its own per-signature nonce, and `hiss` decodes the DER

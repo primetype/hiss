@@ -44,8 +44,10 @@
 //! * **Apple Secure Enclave**
 //!   (`AppleSecureEnclave`,
 //!   `cfg(any(target_os = "macos", target_os = "ios"))`) — delegates to
-//!   Apple's Security framework. Private keys never leave the Secure
-//!   Enclave; signing and ECDH are performed in hardware.
+//!   Apple's Security framework. A static key generated in the Secure
+//!   Enclave never leaves it, and signing and ECDH with it run there.
+//!   Handshake ephemerals are software-backed `SecKey`s, not enclave
+//!   keys.
 //!
 //! Both backends share the same [`p256::P256r1PublicKey`] and
 //! [`p256::P256Signature`] types, and their DH results are compatible —

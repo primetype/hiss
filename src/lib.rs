@@ -61,7 +61,7 @@
 //! This one is `pqXX`: four messages, key agreement by ML-KEM-768,
 //! nothing arranged in advance. Both sides end up authenticated, but not
 //! at the same moment: the responder is proven by message 4, the
-//! initiator by the first transport message it sends afterwards (step 4).
+//! initiator by the first transport record it sends afterwards (step 4).
 //! ML-KEM keys and ciphertexts are large, so its messages are 1184, 2304,
 //! 2320 and 1120 bytes. The wire name, after `as`, must start with `pq`
 //! for a post-quantum pattern; it goes on the wire as part of the protocol
@@ -147,7 +147,7 @@
 //! the key your check already matched to the one you expect: Alice's read
 //! of message 4 proves Bob's; Bob finishes first, holding a
 //! [`PendingTransport`](noise::PendingTransport), and Alice's first
-//! transport message proves hers (step 4).
+//! transport record proves hers (step 4).
 //!
 //! ```rust
 //! # use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
@@ -251,6 +251,11 @@
 //! # }
 //! ```
 //!
+//! For channel binding or an out-of-band comparison,
+//! [`session_id()`](noise::Transport::session_id) on either transport is
+//! exactly the Noise handshake hash `h` after the final handshake message:
+//! public, and the same on both peers.
+//!
 //! The repository's `tcp_pqxx_channel` example runs the same `pqXX` over
 //! a real socket, and `tcp_pqikpsk1_ceremony` an enrolment ceremony over
 //! `pqIKpsk1`. For a peer that speaks classical Noise, declare a classical
@@ -296,8 +301,9 @@
 //! clatter's frozen vectors pin every pattern `hiss` and clatter share
 //! (`MlKem768` / `ChaChaPoly`, over `Sha256` and over the Quickstart's
 //! `Blake2b`), and it is what every frozen P-256 vector was generated over;
-//! [`AesGcm`](noise::AesGcm) (§12.4) is pinned by the same
-//! third-party `cacophony` corpus over `25519` and `448`, and is over five
+//! [`AesGcm`](noise::AesGcm) (§12.4) is pinned by the third-party
+//! `cacophony` corpus over `25519` and `448` and, with `MlKem1024` and
+//! `Sha512`, by clatter's frozen vectors, and is over five
 //! times as fast on Apple Silicon, where `cryptoxide` reaches the ARMv8 AES
 //! and `pmull` instructions — on every other target its AES-GCM is portable
 //! software, and `ChaChaPoly` stays the performance default. The speed has a
@@ -344,8 +350,8 @@
 //! `Transport`; payloads from a peer not yet proven come as
 //! [`Claimed`](noise::Claimed). There is no standard for PQNoise and no
 //! standard test vectors; the wire format hiss implements, its own validity
-//! rules and what is unproven are in `docs/pqnoise.md`, shipped with the
-//! crate. Randomness hardening is off by default: a handshake draws every
+//! rules and what is unproven are in [`docs/pqnoise.md`][pqnoise], shipped
+//! with the crate. Randomness hardening is off by default: a handshake draws every
 //! coin from the provider's generator, so a predictable RNG costs
 //! authentication as well as confidentiality. An opt-in hedged generator
 //! ([`provider::Hedged`], with [`provider::HedgedKem`] for PQNoise) is
@@ -462,8 +468,9 @@
 //!   state checks every field it encrypts or decrypts, transport records
 //!   included.
 //! * Peer public keys are parsed and validated by `hiss` before a
-//!   provider sees them; operations on attacker-supplied points return
-//!   `Result` rather than panicking.
+//!   provider sees them — an ML-KEM encapsulation key by FIPS 203's length
+//!   and modulus checks (§7.2); operations on attacker-supplied keys and
+//!   points return `Result` rather than panicking.
 //! * Secret material is zeroised on drop (see [`zeroize`]) — pre-shared
 //!   keys, shared secrets, cipher and symmetric state, and the datagram
 //!   receive ratchet — and no provider is required to make its private
@@ -541,6 +548,7 @@
 //!   than raw `(r, s)` bytes.
 //!
 //! [noise]: https://noiseprotocol.org/
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 //!
 
 #![warn(missing_docs)]
@@ -590,8 +598,9 @@ mod test_vectors;
 /// `rand = "0.10"` carries.
 pub use rand_core;
 
-/// Define a Noise handshake in the specification's own pattern notation
-/// — the DSL is under [Syntax](#syntax) and the generated API under
+/// Define a Noise handshake in the specification's own pattern notation.
+///
+/// The DSL is under [Syntax](#syntax) and the generated API under
 /// [What is generated](#what-is-generated), below the examples.
 ///
 /// Naming a suite generates a documented, sans-io state machine with
@@ -715,7 +724,7 @@ pub use rand_core;
 ///
 /// `pqIKpsk1` is `pqIK` with a `psk` after the device's `s`. It is an
 /// extension the PQNoise paper does not define, and it has no security
-/// proof (see `docs/pqnoise.md`). The hub's
+/// proof (see [`docs/pqnoise.md`](https://github.com/primetype/hiss/blob/main/docs/pqnoise.md)). The hub's
 /// `read_message_1_with` takes a lookup over the identity the device
 /// *claims*: it returns the PSK enrolled for that key, or an `Err` that
 /// aborts the handshake. The claim is not proof. The key that encrypts the
