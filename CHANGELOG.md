@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **SHA-384 as a hash: `hiss::noise::Sha384`.** For a policy that requires
+  SHA-384. Name `SHA384`, HASHLEN 48, usable with every KEM, curve and
+  cipher, in PQNoise and classical patterns. It is **not** one of the
+  Noise specification's hashes, and its HASHLEN is outside the
+  specification's 32 or 64: `hiss` runs the specification's functions with
+  HASHLEN 48 — `h`, the chaining key and every HKDF output are 48 bytes, a
+  protocol name of up to 48 bytes is padded and a longer one hashed — and
+  extends the truncation rule the specification writes for 64 only: each
+  cipher key is the first 32 bytes of its HKDF output. A suite over it
+  interoperates only with an implementation that makes the same choices
+  (`hiss::noise::hash`). `Blake2b` stays the recommendation. HMAC-SHA-384
+  is `cryptoxide`'s; the requirement is unchanged. Pinned by NIST SHA-384
+  digests and RFC 4231's seven HMAC-SHA-384 cases, and by frozen
+  handshakes that `snow` (P-256: `N`, `IKpsk1`, `XX`) and clatter (26
+  PQNoise vectors) wrote through a SHA-384 adapter written in
+  `hiss-interop`, since neither ships it (`snow` driven outside the
+  surface it supports); `hiss-interop` also runs both live. The
+  self-generated `pqN` lock gains one vector over SHA-384, appended; no
+  existing vector changed. No third-party Noise vectors over SHA-384 are
+  known. Additive: no existing item changes, and nothing on the wire moves
+  for any existing suite.
+
+  `hiss-macros`: `Sha384` joins the suite names a `# Usage` walkthrough can
+  respell, so a walkthrough over it compiles as a doctest instead of
+  degrading to a sketch.
+
 ## [0.5.3] - 2026-12-07
 
 A static ML-KEM key shared between handshakes (`SharedKem`), opt-in hardening

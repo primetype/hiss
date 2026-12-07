@@ -61,7 +61,7 @@ handshake, ephemeral and static alike:
 The protocol name is
 
 ```text
-Noise_pq<PATTERN>[pskN]_<MLKEM768|MLKEM1024>_<ChaChaPoly|AESGCM>_<SHA256|SHA512|BLAKE2s|BLAKE2b>
+Noise_pq<PATTERN>[pskN]_<MLKEM768|MLKEM1024>_<ChaChaPoly|AESGCM>_<SHA256|SHA384|SHA512|BLAKE2s|BLAKE2b>
 ```
 
 for example `Noise_pqIK_MLKEM768_ChaChaPoly_SHA256` or
@@ -71,6 +71,11 @@ emit; it is an **unofficial convention**, as hiss's `P256` token is. A name
 longer than `HASHLEN` is hashed by `InitializeSymmetric`, as Noise requires.
 Mixed parameter sets (an ephemeral of one set and a static of another) are
 not supported.
+
+`SHA384` is not a Noise hash name, and clatter does not ship it; its
+HASHLEN is 48, and hiss extends Noise's rules to it as the
+`hiss::noise::hash` module docs say. Every PQNoise name hiss ships is
+at most 42 bytes over `SHA384`, so it is padded.
 
 `noise!` takes the pattern part of the name from an explicit wire name,
 `pub PqIK as "pqIK"<…>`, because a Rust type named `pqIK` fails the
@@ -837,6 +842,14 @@ that record on this path, so it is the application that releases the
   under the name `pqKN`. The tokens and wire layout are the same.
 - **The protocol-name tokens** `MLKEM768` and `MLKEM1024` are an
   unofficial convention.
+- **`SHA384`** is not one of the Noise specification's hashes, and its
+  HASHLEN, 48, is outside the specification's 32 or 64. hiss extends
+  the rules as written for 64: each cipher key is the first 32 bytes
+  of a 48-byte HKDF output. clatter agrees when given SHA-384 through
+  its `Hash` trait, but it does not ship it, and no implementation is
+  known to ship a PQNoise suite over it or to publish vectors for one.
+  It interoperates only with an implementation that makes the same
+  choices.
 - **`skem` → `MixKeyAndHash`** differs from the paper's Algorithm 1 and is
   outside its proof.
 - **`pqIKpsk1`** is not in the paper and has no security proof.

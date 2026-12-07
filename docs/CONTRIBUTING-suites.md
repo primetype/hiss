@@ -42,12 +42,16 @@ independently audited: new docs make no stronger claim.
   gate then compiles that arm's walkthroughs.
 - **silent**: the arm counts that `CLAUDE.md` states under "Why the
   downstream gate exists", if an arm was added.
-- **silent**: the list of respellable names in the `noise!` docs in
-  `hiss-macros/src/lib.rs` ("written as `hiss::noise`'s own type names").
+- **gated**: the list of respellable names in the `noise!` docs in
+  `hiss-macros/src/lib.rs` ("written as `hiss::noise`'s own type names"),
+  checked by `the_noise_docs_name_exactly_the_suite_types`
+  (`cargo test -p hiss-macros`).
 - **silent**: benchmarks: `benches/noise.rs`, and the comparison benches in
   `hiss-interop/benches/` where `snow` or `clatter` has the type.
-- **silent**: live interop in `hiss-interop/tests/` where `snow` or `clatter`
-  has the type (the Interop workflow; not a gate).
+- **silent**: live interop in `hiss-interop/tests/` where `snow` or
+  `clatter` has the type, or can be given it through its own trait (an
+  adapter in `hiss-interop/tests/`, as `hiss-interop/tests/pq_clatter/mod.rs`
+  does for SHA-384) (the Interop workflow; not a gate).
 - **silent**: the documents that list or count the suite: `README.md`
   ("Supported suite", "How this is tested"), the "Suite and breadth" section
   of `src/lib.rs`, `SECURITY.md` ("Validated test vectors"),
@@ -235,13 +239,48 @@ each, and few of them fail anything when left out.
 ## A hash
 
 - **gated**: a marker implementing `Hash` in `src/noise/hash.rs`: `NAME` as
-  the Noise specification spells it (`BLAKE2b`, `SHA256`), `HASH_LEN` 32 or
-  64, and its HMAC.
+  the Noise specification spells it where it has one (`BLAKE2b`, `SHA256`),
+  otherwise an unofficial spelling the docs call unofficial (`SHA384`);
+  `HASH_LEN` of at least 32, since every cipher key is the first 32 bytes
+  of an HKDF output (the specification allows 32 or 64; a length outside
+  that, as `Sha384`'s 48, extends its truncation rule, and the module docs
+  of `src/noise/hash.rs` say so); and its HMAC.
 - **silent**: primitive vectors for the hash and its HMAC from the relevant
   standard, as `sha256_matches_nist_vectors` and `sha256_hmac_rfc4231` are
   for SHA-256.
 - **silent**: suites over the hash in `tests/noise_cacophony.rs`,
-  `tests/pqnoise_handshake.rs` and `tests/pqnoise_kat.rs`.
+  `tests/pqnoise_handshake.rs` and `tests/pqnoise_kat.rs`. The `cacophony`
+  corpus has only the specification's four hashes; for any other, the
+  frozen vectors come from `hiss-interop/tests/generate_p256_vectors.rs`
+  and `hiss-interop/tests/generate_pqnoise_vectors.rs`, through an adapter
+  where `snow` or `clatter` does not ship the hash
+  (`hiss-interop/tests/snow_adapter/mod.rs`,
+  `hiss-interop/tests/pq_clatter/mod.rs`), and are replayed by a module in
+  `tests/noise_kat.rs` (classical) and by `tests/pqnoise_kat.rs` (PQNoise);
+  new vectors are added, never moved.
+- **silent**: a `HASH_LEN` other than 32 or 64 also pins the engine at
+  that length against values computed outside `hiss`, as
+  `hashlen_48_matches_a_reference_outside_hiss` and
+  `hashlen_48_cipher_key_is_the_first_32_bytes` in
+  `src/noise/symmetric_state.rs` and `symmetric_state_sha384_name_boundary`
+  in `src/noise/mod.rs` do for 48, and names the length in the truncation
+  comments of `src/noise/symmetric_state.rs`.
+- **silent**: an HMAC taken from `cryptoxide` needs the `cryptoxide`
+  requirement in `Cargo.toml` to reach the release that ships its
+  `Algorithm` impl; the comment above that requirement says which release
+  brought what.
+- **silent**: a `pqN` vector over the hash, appended to
+  `tests/vectors/pqnoise/pqn_hiss.json` by `generate_pqnoise_pqn_vectors`;
+  for a hash the `cacophony` corpus lacks, a classical round trip as well,
+  as `tests/sha384_handshake.rs` is for `Sha384`.
+- **silent**: each new or grown vector file recorded beside its siblings:
+  `tests/vectors/pqnoise/PROVENANCE.md`, and the file table and the
+  regeneration commands in `hiss-interop/README.md`.
+- **silent**: every hash list and hash count: the module docs of
+  `src/noise/hash.rs`, the protocol-name grammar in `docs/pqnoise.md`, the
+  Hash rows of `docs/choosing.md` and of the Scope table in `SECURITY.md`,
+  and `TODO.md`. A hash outside the specification is said to be so wherever
+  the hash list appears: those, `README.md` and `src/lib.rs`.
 
 ## A built-in pattern
 

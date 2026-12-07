@@ -25,6 +25,9 @@ instead.
   illustrative building block, and unnecessary for the use cases `hiss` targets.
   `snow` omits it for the same reason.
 - **Hashes beyond the specification's four.** BLAKE2b, BLAKE2s, SHA-256 and SHA-512
-  all ship; SHA-3/SHAKE, KangarooTwelve, MarsupilamiFourteen and BLAKE3 are not
+  ship, and SHA-384 ships for a policy that requires it (outside the specification:
+  HASHLEN 48). SHA-3/SHAKE, KangarooTwelve, MarsupilamiFourteen and BLAKE3 are not
   planned. No Noise-level vectors exist for any of them, nothing deploys them, and
-  the Noise wiki's unofficial list disclaims its own contents.
+  the Noise wiki's unofficial list disclaims its own contents. SHA-384 ships because
+  a policy requires it, not because Noise vectors or deployments over it are known;
+  the same bar applies to the others.

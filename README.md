@@ -218,12 +218,12 @@ This release targets a narrow suite matrix and a fixed set of patterns:
 | Classical patterns | `N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`, `NX`, `XN`, `KN`, `KK`, `KX`, `IN` |
 | Curves (classical patterns) | **X25519** (Curve25519, the Noise `25519` curve), **X448** (the Noise `448` curve), and NIST **P-256** (secp256r1), **P-384** (secp384r1) and **P-521** (secp521r1) |
 | Cipher  | **ChaCha20-Poly1305** and **AES-256-GCM** — the Noise specification's two (§12.3 `ChaChaPoly`, §12.4 `AESGCM`) |
-| Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four |
+| Hash    | **BLAKE2b**-512, **SHA-512**, **SHA-256**, **BLAKE2s** — the Noise specification's four — and **SHA-384**, which is not (see below) |
 | Signatures (beside the channel, never in the handshake) | **ML-DSA-87** and ML-DSA-65 (FIPS 204); Ed25519 and P-256 ECDSA for systems that use classical signatures — see [Signatures](#signatures) |
 
 The PQNoise rows are handshakes whose key agreement is ML-KEM instead of
 Diffie–Hellman: the thirteen patterns of the PQNoise paper and `pqIKpsk1`, which the
-paper does not define, over either cipher and any of the four hashes. **There is no
+paper does not define, over either cipher and any hash `hiss` ships. **There is no
 standard for PQNoise and no standard test vectors**; the wire format `hiss` implements
 (clatter's), its own validity rules and what is unproven are in
 [docs/pqnoise.md](docs/pqnoise.md). Authentication in PQNoise is deferred — in most
@@ -279,8 +279,9 @@ With a classical peer, every part of the suite is the peer's: copy its protocol 
 `Noise_XX_25519_ChaChaPoly_BLAKE2s` is `XX<X25519, ChaChaPoly, Blake2s>`: `25519` and
 `448` are `X25519` and `X448`; `ChaChaPoly` and `AESGCM` are `ChaChaPoly` and `AesGcm`;
 `BLAKE2b`, `BLAKE2s`, `SHA256` and `SHA512` are `Blake2b`, `Blake2s`, `Sha256` and
-`Sha512`. A mismatch in any part fails the handshake. The cipher and hash advice below is
-for when the choice is yours.
+`Sha512`; `SHA384`, which the specification does not name, is `Sha384`. A mismatch in
+any part fails the handshake. The cipher and hash advice below is for when the choice is
+yours.
 
 For the cipher, **use `ChaChaPoly`**, as the Quickstart does: it is in the two PQNoise
 suites on which clatter's frozen vectors pin every pattern `hiss` and clatter share
@@ -301,10 +302,22 @@ clatter's frozen vectors pin the Quickstart's suite (`MlKem768` / `ChaChaPoly` /
 `Blake2b`) for every pattern the two implementations share, as they do `MlKem768` /
 `ChaChaPoly` / `Sha256` and `MlKem1024` / `AesGcm` / `Sha512`; `hiss`'s own round trips
 run all fourteen patterns on it. SHA-256, SHA-512 and BLAKE2s are covered by
-primitive vectors from the relevant standard (BLAKE2b has none in-tree), and all four by
-frozen **third-party** (`cacophony`) Noise vectors over `25519` and `448` across all
-seventeen classical patterns, plus live `snow` interop on `XX` in `hiss-interop`. With
-`X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`).
+primitive vectors from the relevant standard (BLAKE2b has none in-tree), and the
+specification's four by frozen **third-party** (`cacophony`) Noise vectors over `25519`
+and `448` across all seventeen classical patterns, plus live `snow` interop on `XX` in
+`hiss-interop`. With `X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or
+`Sha512`).
+
+`Sha384` is for a policy that requires SHA-384. It is not one of the Noise
+specification's hashes: their HASHLEN is 32 or 64, and SHA-384's is 48. `hiss` runs the
+specification's functions with HASHLEN 48 and extends its truncation rule, which is
+written for 64 only. `h` and the chaining key are 48 bytes. A protocol name of up to 48
+bytes is zero-padded and a longer one hashed. Each cipher key is the first 32 bytes of
+its HKDF output. A suite over `Sha384` interoperates only with an implementation that
+makes the same choices. It is pinned by NIST SHA-384 digests and RFC 4231 vectors and by
+frozen handshakes that `snow` and clatter wrote through a SHA-384 adapter written in
+`hiss-interop`: neither ships SHA-384, `snow` is driven outside the surface it supports,
+and no third-party Noise vectors over it are known.
 
 ## Which pattern?
 
@@ -427,7 +440,7 @@ PQNoise (Angel, Dowling, Hülsing, Schwabe and Weber, CCS 2022) replaces Noise's
 Diffie–Hellman with a key-encapsulation mechanism: `ekem` encapsulates to the peer's
 ephemeral key, `skem` to its static key. `hiss` ships the paper's thirteen patterns and
 `pqIKpsk1` (not in the paper) in `hiss::noise::pattern::pq`, over **ML-KEM-768** or
-**ML-KEM-1024** (FIPS 203), either cipher and any of the four hashes. Declare one like any
+**ML-KEM-1024** (FIPS 203), either cipher and any hash `hiss` ships. Declare one like any
 other pattern; the wire name, which must start with `pq`, goes after `as`:
 
 ```rust
@@ -742,8 +755,8 @@ files these rows replay (known-answer, Wycheproof, CAVP) live in the repository,
 
 | Check | What it establishes |
 |-------|---------------------|
-| **Interoperability with [`snow`](https://crates.io/crates/snow)** | 28 tests over P-256 and 5 over X25519, plus 40 over X25519 with `AESGCM` across all four hashes, run one side of a handshake with `hiss` and the other with `snow`, then require each side to accept the other's messages and decrypt its transport traffic — both directions for the interactive patterns (four each way under `AESGCM`), one way for the one-way seals; most of the ChaChaPoly interactive tests also require both sides to derive the same handshake hash. A one-byte disagreement between the two implementations fails the suite. These live in the separate `hiss-interop` crate and run monthly, on pushes to `main`, and on demand — **not** on every `cargo test`, and not as a release gate; what runs per-commit is the frozen vectors below. |
-| **Frozen known-answer vectors (P-256, `snow`-generated)** | 20 tests replay byte-for-byte expectations — all seventeen patterns over `BLAKE2b`, plus `N`, `IKpsk1` and `XX` over `SHA256` — with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
+| **Interoperability with [`snow`](https://crates.io/crates/snow)** | 28 tests over P-256 and 5 over X25519, plus 40 over X25519 with `AESGCM` across the specification's four hashes, and 4 over SHA-384 through an adapter written in `hiss-interop` (snow does not ship it: `XX` in both role assignments and `IKpsk1` over X25519, `N` over P-256), run one side of a handshake with `hiss` and the other with `snow`, then require each side to accept the other's messages and decrypt its transport traffic — both directions for the interactive patterns (four each way under `AESGCM`), one way for the one-way seals; most of the ChaChaPoly interactive tests also require both sides to derive the same handshake hash. A one-byte disagreement between the two implementations fails the suite. These live in the separate `hiss-interop` crate and run monthly, on pushes to `main`, and on demand — **not** on every `cargo test`, and not as a release gate; what runs per-commit is the frozen vectors below. |
+| **Frozen known-answer vectors (P-256, `snow`-generated)** | 23 tests replay byte-for-byte expectations — all seventeen patterns over `BLAKE2b`, plus `N`, `IKpsk1` and `XX` over `SHA256` and over `SHA384` (the latter through a SHA-384 adapter written in `hiss-interop`, which drives snow outside the surface it supports: snow does not ship SHA-384 and its name parser refuses `SHA384`) — with ephemerals pinned by a scripted RNG, checking every handshake ciphertext, the final handshake hash, and the transport ciphertexts. **These were generated from `snow`, not from a standards body** — P-256 is not in the Noise specification, so no third-party vectors exist for it. Treat them as a regression lock, not independent conformance. |
 | **Frozen third-party vectors (`cacophony`)** | 672 tests replay a 320-vector subset of the community `cacophony` corpus — the seventeen supported patterns plus three test-only `psk` placements (`NNpsk0`, `NNpsk2`, `XXpsk3`), in both roles, over `{25519, 448} × {ChaChaPoly, AESGCM} × {BLAKE2b, BLAKE2s, SHA256, SHA512}`, plus the staged `IK` and `IKpsk1` responder reads on each of the sixteen suites — checking every handshake ciphertext, every recovered payload, revealed statics, the final handshake hash, and every transport message. Neither hiss nor `snow` produced these vectors, they are the only cross-implementation check `448` has (snow's own harness skips its `448` vectors), they exercise the macro's `psk` token at every position, `psk0`–`psk3`, and their six-message shape is what pins `AESGCM`'s big-endian nonce, which first differs from a little-endian one at counter 1 — inside the handshake for the three-message patterns (msg3's `s`), otherwise at the second transport message for one-way patterns and the third for two-message interactive ones, whose senders alternate. Provenance and licence chain: `tests/vectors/cacophony/PROVENANCE.md`. |
 | **Wycheproof** | 484 ECDSA and 355 ECDH `secp256r1` vectors, 790 ECDH `secp384r1` and 661 ECDH `secp521r1` vectors, and the 66 AES-256-GCM vectors with a 96-bit nonce and 128-bit tag (Noise §12.4's parameters), and the 72 HKDF-SHA-512 vectors with an output of at most 64 bytes, which pin the HKDF core of the opt-in `Hedged` generator, from Google's Project Wycheproof, vendored verbatim at one pinned commit and run as library unit tests. Third-party and adversarial: malformed points, edge-case scalars, signature malleability, forged tags. |
 | **ML-KEM primitive** | ML-KEM-768 and ML-KEM-1024: 1137 Wycheproof vectors (key generation from the seed, encapsulation including malformed or unreduced public keys, decapsulation including modified ciphertexts and wrong-length inputs), 1097 of them replayed through `hiss`'s API, pinning every field a vector carries and deciding every invalid one, the other 40 being wrong-length private keys that the API's fixed-size seed cannot express; and 220 NIST ACVP vectors (key generation, encapsulation, encapsulation-key check, seed-format decapsulation). Both vendored at one pinned commit and run as library unit tests. A heap probe (`tests/mlkem_heap.rs`) checks that a dropped private key's seed and expanded decapsulation key are wiped before their memory is freed, a duplicate's included. |
@@ -753,7 +766,7 @@ files these rows replay (known-answer, Wycheproof, CAVP) live in the repository,
 | **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
 | **Negative tests** | 27 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a non-canonical static, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
 | **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 22 more pin Noise §7.1's message order, the order of pre-messages, the §7.3 structure rules, §7.3 rule 4, §9.3, the 65535-byte message limit and the one-way transports, 38 the PQNoise rules (the same message limit among them), wire names and API misuse, and 5 the ML-DSA conventions — each of those 65 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case, three ML-DSA cases whose message differs between machines, and nine on `SharedKem`'s handles and five on the `Hedged` types (not `Clone`, among other rules), each beside a compiling twin; no ML-DSA private key implements `SecretKey`, which the crate checks when it builds. |
-| **PQNoise** | Round trips of all fourteen patterns over nine suites (both parameter sets, both ciphers, all four hashes, the Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b` among them), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 52 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over three suites, the Quickstart's among them, and `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
+| **PQNoise** | Round trips of all fourteen patterns over eleven suites (both parameter sets, both ciphers, all five hashes, the Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b` among them), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 52 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over three suites, the Quickstart's among them, and `pqIKpsk1` over all sixteen suites of the specification's four hashes), and 26 more over `SHA384`, written by clatter on both sides through a SHA-384 adapter in `hiss-interop` (clatter does not ship it; the thirteen shared patterns over two suites), and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
 | **`Hedged` generator (opt-in, unreviewed)** | Its HKDF core is run against the Wycheproof HKDF-SHA-512 vectors above. Above that core, derivation rows (each purpose, a zero and a non-zero offset, context and binding, the binding chain over both parameter sets) and a `pqIKpsk1` handshake through `HedgedKem` over both parameter sets, its messages pinned by digest, lock `hiss`'s own output; the derivation rows were checked once by a computation that does not use `cryptoxide`. `tests/hedged.rs` runs real handshakes over `Hedged` and `HedgedKem` through the public API. A lock, not conformance: no other implementation of this construction is known. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
 

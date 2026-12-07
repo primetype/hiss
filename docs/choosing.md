@@ -206,7 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 |---|---|---|
 | KEM | **`MlKem768`** (ML-KEM-768, NIST security category 3), for its smaller messages | `MlKem1024` (ML-KEM-1024, category 5), the larger parameter set, when a peer or a policy requires it. With empty payloads a whole handshake is 37% to 44% larger, pattern by pattern (a single message, 31% to 44%): `pqXX` sends 9520 bytes in all, against 6928 ([docs/pqnoise.md], § Message sizes). |
 | Cipher | **`ChaChaPoly`** | `AesGcm` when a peer requires it or you have measured it faster on your hardware. |
-| Hash | **`Blake2b`** | `Sha256`, `Sha512` or `Blake2s` when a peer requires it. With `X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`). |
+| Hash | **`Blake2b`** | `Sha256`, `Sha512` or `Blake2s` when a peer requires it. With `X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`). `Sha384` when a policy requires SHA-384: it is SHA-512's compression function with a 48-byte output, it is not one of the Noise specification's hashes, and it interoperates only with a peer that makes the same choices (the `hiss::noise::hash` module docs). |
 | Randomness | a CSPRNG you choose: `hiss` never picks one | Where the process can be forked, read the system at every draw, `hiss::rand_core::UnwrapErr(SysRng)`, or reseed in the child; that is for the generator only: a handshake or a session copied by the fork is in each copy what it was, with the same keys and nonce counters ([SECURITY.md], § Adversary). A generator seeded earlier and kept in the process, such as `rand::rng()` or a `StdRng`, continues from the same state in a forked child, a restored snapshot or a cloned image and draws the same values again, and a party that draws the same values again has no protection from `hiss` ([SECURITY.md], § Randomness requirements). |
 | Curve (classical peers only) | the peer's | `X25519` and `X448` are the Noise specification's own curves (`25519`, `448`); `P256` is the one curve `AppleSecureEnclave` speaks; `P384` and `P521` are for a peer or a policy that requires a NIST curve above P-256, and no other Noise implementation is known to speak them. |
 | Wire name | the pattern's own name | After `as` for a PQNoise pattern, where it must start with `pq`; for a classical pattern, as the identifier or after `as`. Any other classical name interoperates with nothing but itself. |
@@ -215,7 +215,8 @@ With a classical peer, every part of the suite is the peer's: copy its protocol 
 `Noise_XX_25519_ChaChaPoly_BLAKE2s` is `XX<X25519, ChaChaPoly, Blake2s>`:
 `25519` and `448` are `X25519` and `X448`; `ChaChaPoly` and `AESGCM` are
 `ChaChaPoly` and `AesGcm`; `BLAKE2b`, `BLAKE2s`, `SHA256` and `SHA512` are
-`Blake2b`, `Blake2s`, `Sha256` and `Sha512`. A mismatch in any part fails the
+`Blake2b`, `Blake2s`, `Sha256` and `Sha512`; `SHA384`, which the
+specification does not name, is `Sha384`. A mismatch in any part fails the
 handshake.
 
 ## Keys and providers
