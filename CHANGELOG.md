@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-07
+
+One addition: SHA-384 as a fifth hash, for a policy that requires it. Nothing
+existing changes, and nothing on the wire moves for any existing suite.
+Requires `hiss-macros` 0.4.4, whose list of suite names gains `Sha384`.
+
 ### Added
 
 - **SHA-384 as a hash: `hiss::noise::Sha384`.** For a policy that requires
