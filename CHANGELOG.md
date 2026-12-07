@@ -228,6 +228,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `AsRef<[u8]>` a handshake needs; the `curve` module leads with
   ML-KEM. The mentions of `docs/pqnoise.md` in `hiss::noise` and
   `hiss::curve` are now links.
+- **`docs/choosing.md`: choosing a handshake and a suite.** One page that
+  starts from `pqXX` over `MlKem768`, `ChaChaPoly` and `Blake2b`, and says
+  when to move off it: a pattern per situation, the suite axis by axis
+  (with a classical peer, the whole suite is the peer's), how to keep and
+  check a static key, the checks an application must write, the limits,
+  and what never to do. Its code runs as a doctest, and `tests/guide.rs`
+  checks that it places every shipped pattern and that its size figures are
+  those of `docs/pqnoise.md`.
+- **`llms.txt`: an index for agents** at the repository root. It links the
+  guide, the security documents, the API reference and the examples; the
+  only rules it states are quotes of the guide, which `tests/guide.rs`
+  checks word for word, along with its length and its links.
 
 ## [0.5.2] - 2026-12-06
 

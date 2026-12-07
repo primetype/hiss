@@ -1,0 +1,51 @@
+# hiss
+
+> Rust implementation of the Noise Protocol Framework with post-quantum
+> handshakes: PQNoise, whose key agreement is ML-KEM alone, with no hybrid
+> mode. Handshakes are declared with the `noise!` macro and checked at compile
+> time; the state machines are sans-io over fixed-size buffers; keys live in
+> providers you choose. Pre-1.0, not independently audited. PQNoise is a
+> published design (ACM CCS 2022), not yet a standard. The classical Noise
+> suites are for peers that speak classical Noise.
+
+This file is an index: the rules live in the documents it links, and where
+this file and one of them disagree, the document is right. Each quoted line
+below is copied word for word from the guide, docs/choosing.md.
+
+## Start here
+
+- [Choosing a handshake and a suite](https://github.com/primetype/hiss/blob/main/docs/choosing.md): which pattern, which suite, keys, the checks you must write, limits, what never to do.
+  - "There is no default suite: every `noise!` declaration names its own."
+  - "Start with `pqXX` over `MlKem768`, `ChaChaPoly` and `Blake2b`, with `EphemeralOnly` over a CSPRNG you supply."
+  - "Move off it only when a row under Which pattern describes your situation better."
+  - "With a classical peer, every part of the suite is the peer's: copy its protocol name."
+  - "Read every message that reveals a peer key with `read_message_N_with`, and return `Err` unless the key is one your trust policy expects."
+  - "A `Claimed` value is a claim: reject on it, never act on it."
+  - "If `confirm` rejects the record, tear the session down."
+- [Quickstart](https://docs.rs/hiss/latest/hiss/#quickstart): `pqXX` end to end, in four compiled steps.
+- [`noise!`](https://docs.rs/hiss/latest/hiss/macro.noise.html): the pattern notation, wire names, and the API it generates.
+
+## Security
+
+- [SECURITY.md](https://github.com/primetype/hiss/blob/main/SECURITY.md): threat model, per-pattern properties (who is proven when, `Claimed` payloads, forward secrecy), randomness, limitations.
+- [docs/pqnoise.md](https://github.com/primetype/hiss/blob/main/docs/pqnoise.md): the PQNoise wire specification, deviations from the paper, deferred authentication, `PendingTransport`, `Claimed`, `vouch`.
+
+## API reference (docs.rs)
+
+- [`hiss::noise`](https://docs.rs/hiss/latest/hiss/noise/): `Transport`, `PendingTransport`, `Claimed`, `HandshakeError`, the cipher and hash types.
+- [`hiss::noise::pattern::pq`](https://docs.rs/hiss/latest/hiss/noise/pattern/pq/): the fourteen PQNoise patterns.
+- [`hiss::provider`](https://docs.rs/hiss/latest/hiss/provider/): `EphemeralOnly`, and the provider traits for a backend of your own.
+- [`hiss::curve::mlkem`](https://docs.rs/hiss/latest/hiss/curve/mlkem/): ML-KEM keys, `to_seed` / `from_seed`, `duplicate`.
+- [`hiss::psk`](https://docs.rs/hiss/latest/hiss/psk/): `Psk`, for `pqIKpsk1`, `IKpsk1` and `Kpsk0`.
+
+## Examples (repository)
+
+- [examples/quickstart.rs](https://github.com/primetype/hiss/blob/main/examples/quickstart.rs): `pqXX` in one process.
+- [examples/tcp_pqxx_channel.rs](https://github.com/primetype/hiss/blob/main/examples/tcp_pqxx_channel.rs): `pqXX` over TCP with a trust store.
+- [examples/tcp_pqikpsk1_ceremony.rs](https://github.com/primetype/hiss/blob/main/examples/tcp_pqikpsk1_ceremony.rs): an enrolment ceremony over `pqIKpsk1` with a PSK per device.
+
+## Optional
+
+- [hiss-apple](https://github.com/primetype/hiss/tree/main/hiss-apple): Secure Enclave custody of static ML-KEM keys on macOS and iOS 26 or later, with a software fallback.
+- [README.md](https://github.com/primetype/hiss/blob/main/README.md): overview, the comparison with snow, how this is tested.
+- Classical examples, for peers that speak classical Noise: [examples/tcp_xx_channel.rs](https://github.com/primetype/hiss/blob/main/examples/tcp_xx_channel.rs), [examples/tcp_ikpsk1_ceremony.rs](https://github.com/primetype/hiss/blob/main/examples/tcp_ikpsk1_ceremony.rs).
