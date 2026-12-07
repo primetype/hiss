@@ -243,6 +243,16 @@ There is no default suite — every `noise!` declaration names its key agreement
 parameter set or a curve), cipher and hash, and one that omits them generates a bare
 pattern marker rather than a working protocol.
 
+In short, with the reasons below:
+
+<!-- site:suite -->
+- **Key agreement:** `MlKem768`, the Quickstart's, with smaller messages. `MlKem1024` is the larger parameter set.
+- **Cipher:** `ChaChaPoly`. `AesGcm` when a peer requires it or you have measured.
+- **Hash:** `Blake2b`.
+- **Randomness:** A CSPRNG you choose: `hiss` never picks one.
+- **Classical:** A classical suite, for peers that speak classical Noise.
+<!-- /site:suite -->
+
 For key agreement, **use ML-KEM** with a PQNoise pattern: `MlKem768`, as the Quickstart
 does, or `MlKem1024`, the larger parameter set, whose keys and ciphertexts are larger
 again (see the sizes under [PQNoise](#pqnoise)). Either way the handshake is pure ML-KEM,
@@ -308,8 +318,29 @@ weak forward secrecy against an active attacker; a payload in message 1 of `pqIK
 `pqIKpsk1`, `pqXK` or `pqNK` has none against a later compromise of the recipient's static
 key (and the pre-shared key, for `pqIKpsk1`); a payload in message 1 of `pqXX`, `pqNN` or
 `pqIX` is not encrypted at all. [docs/pqnoise.md](docs/pqnoise.md) lists all three pattern
-by pattern, and the patterns not shown here (`pqNX`, `pqKN`, `pqKK`, `pqKX`, `pqXN`,
-`pqIN`). Identity hiding is not analysed for any PQNoise pattern.
+by pattern, and the patterns not in the table above (`pqNX`, `pqKN`, `pqKK`, `pqKX`,
+`pqXN`, `pqIN`). Identity hiding is not analysed for any PQNoise pattern.
+
+**Three questions** point to a starting pattern among the interactive ones that need no
+pre-shared key: do you, the initiator, prove who you are; does the peer, the responder,
+prove who it is; and, if it does, do you already hold its public key? A "—" is a question
+that does not apply.
+
+<!-- site:pick -->
+| You prove who you are? | The peer proves who it is? | You hold the peer's key? | Pattern |
+|:----------------------:|:--------------------------:|:------------------------:|---------|
+| no  | no  | —   | `pqNN` |
+| no  | yes | yes | `pqNK` |
+| no  | yes | no  | `pqNX` |
+| yes | no  | —   | `pqXN` |
+| yes | yes | no  | `pqXX` |
+| yes | yes | yes | `pqIK` |
+<!-- /site:pick -->
+
+When the responder is exposed and keeps its static key in the Secure Enclave through
+[`hiss-apple`](https://github.com/primetype/hiss/tree/main/hiss-apple#operational-advice),
+prefer `pqXX` to `pqIK`: every `pqIK` message 1 costs an enclave decapsulation before the
+initiator is authenticated.
 
 **One-way.** `pqN` seals a message to a known public key; the sender is anonymous, and the
 recipient's key is never confirmed to it. Nothing `pqN` carries — the message or the
