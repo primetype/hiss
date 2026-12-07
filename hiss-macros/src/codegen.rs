@@ -2743,6 +2743,21 @@ mod tests {
     }
 
     #[test]
+    fn the_noise_docs_name_exactly_the_suite_types() {
+        // `noise!`'s docs list, by hand, the suite names a walkthrough
+        // compiles over; that list must be HISS_SUITE_TYPES.
+        let lib = include_str!("lib.rs");
+        let open = "written as `hiss::noise`'s own type names (";
+        let start = lib.find(open).expect("the type list in noise!'s docs") + open.len();
+        let span = &lib[start..start + lib[start..].find(')').expect("the list closes")];
+        let mut named: Vec<&str> = span.split('`').skip(1).step_by(2).collect();
+        named.sort_unstable();
+        let mut types = HISS_SUITE_TYPES.to_vec();
+        types.sort_unstable();
+        assert_eq!(named, types);
+    }
+
+    #[test]
     fn the_sketch_note_opens_with_the_downstream_sentinel() {
         // `scripts/downstream-build.sh` greps the rendered docs for exactly
         // these words to catch a walkthrough degraded to a sketch;

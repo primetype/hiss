@@ -2272,6 +2272,25 @@ mod tests {
         ));
     }
 
+    /// Every generated `claimed_static()`, on a handshake state (pqXX) and on
+    /// a staged read's mid-state (pqIK), says its key is a claim, never an
+    /// authenticated identity.
+    #[test]
+    fn claimed_static_doc_says_the_key_is_a_claim() {
+        for body in [PQ_XX, PQ_IK] {
+            let expansion = expanded(body);
+            let mut seen = 0;
+            for (at, _) in expansion.match_indices("pub fn claimed_static") {
+                let before = &expansion[..at];
+                let doc = &before[before.rfind("# [doc =").expect("a doc attribute")..];
+                assert!(doc.contains("a **claim**"), "{doc}");
+                assert!(doc.contains("never as an authenticated identity."), "{doc}");
+                seen += 1;
+            }
+            assert!(seen > 0, "{expansion}");
+        }
+    }
+
     /// One Authentication bullet (or one sentence's tail) of the expansion
     /// string: the text from `start` to the end of its line — the next
     /// escaped newline or the end of the doc literal, whichever comes first —

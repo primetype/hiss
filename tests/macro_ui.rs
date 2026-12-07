@@ -158,7 +158,7 @@ fn ui_cases_are_not_vacuous() {
 #[test]
 fn ui_snapshots_name_no_rand_path() {
     let mut snapshots = 0;
-    for dir in ["tests/ui", "tests/ui_pq", "tests/ui_dh"] {
+    for dir in ["tests/ui", "tests/ui_pq", "tests/ui_dh", "tests/ui_mldsa"] {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

@@ -3,7 +3,7 @@ error[E0080]: evaluation panicked: PQNoise handshake message 1 exceeds the Noise
   |
 4 | / hiss::noise! {
 5 | |     pub PqNN as "pqNN"<MlKem768, ChaChaPoly, Sha256> {
-6 | |         -> e [64400]
+6 | |         -> e [64352]
 7 | |         <- ekem
 8 | |     }
 9 | | }
