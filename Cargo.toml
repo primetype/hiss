@@ -182,7 +182,7 @@ eccoxide = { version = ">=0.6.0, <0.7", default-features = false, features = ["p
 hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with
 # it, so it is a required (build-time-only) dependency.
-hiss-macros = { version = "0.4.3", path = "hiss-macros" }
+hiss-macros = { version = "0.4.4", path = "hiss-macros" }
 # Public API: hiss implements `packtool::Packed` on the classical public key
 # types and on the Ed25519 and P-256 signatures, so a packtool major release
 # is a hiss breaking change. The ML-KEM keys have no `Packed` impl. On the
