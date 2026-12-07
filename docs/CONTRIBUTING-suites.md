@@ -1,14 +1,16 @@
 # Extending the suite: a contributor checklist
 
-Adding an ML-KEM parameter set, a Diffie–Hellman curve, a cipher, a hash or a
-built-in pattern touches files across the workspace. Some of them fail a test
-when forgotten; others fail nothing and ship a gap. Every item below is marked:
+Adding an ML-KEM parameter set, an ML-DSA parameter set, a Diffie–Hellman
+curve, a cipher, a hash or a built-in pattern touches files across the
+workspace. Some of them fail a test when forgotten; others fail nothing and
+ship a gap. Every item below is marked:
 
 - **gated**: forgetting it turns the named test or gate red;
 - **silent**: nothing fails; a reviewer checks it by hand.
 
 Work through "Every suite type" first for an ML-KEM parameter set, a curve, a
-cipher or a hash, then the section for its kind. A change is done when every
+cipher or a hash, then the section for its kind. An ML-DSA parameter set is
+not a suite type: its section stands alone. A change is done when every
 release gate in `CLAUDE.md` is green, `cargo bench` included. The naming
 convention for the new public items is at the end.
 
@@ -85,6 +87,89 @@ independently audited: new docs make no stronger claim.
 - **silent**: `hiss-apple/src/mlkem/`, whose Secure Enclave provider is
   written per parameter set; hiss's gates do not build it (the Apple
   workflow does).
+
+## An ML-DSA parameter set
+
+An ML-DSA marker is not a suite type: it stays out of `SUITE` and
+`HISS_SUITE_TYPES`, and `tests/ui_mldsa/noise_suite.rs` pins that `noise!`
+refuses one. The shipped sets are written side by side, by macros that take
+one set's names and lengths, so a new set is mostly one more invocation of
+each, and few of them fail anything when left out.
+
+- **gated**: an `mldsa_set!` invocation in `src/curve/mldsa/mod.rs`, which
+  writes the marker, the public key, private key and signature types, and
+  their `Curve` and `SigningCurve` impls. It names `cryptoxide`'s
+  verifying-key, signing-key and signature types and key-pair function for
+  the set, and gives the public-key, signature and expanded signing-key
+  lengths; assertions at the top of the macro compare each length with
+  `cryptoxide`'s, so a wrong one does not build.
+- **silent**: the rest of that invocation is checked by nothing: the
+  protocol-name spelling `NAME` (`MLDSA87`), the security strength in bits
+  that `generate`'s docs quote, and the marker's doc comment.
+  `the_two_sets_differ_everywhere` in `src/curve/mldsa/tests.rs` pins the
+  names and sizes of the shipped sets against literals; add the new one.
+- **silent**: the private key in the `const _` item at the end of
+  `src/curve/mldsa/mod.rs`, which stops the crate from building if an
+  ML-DSA private key implements `SecretKey`. A key it does not name is not
+  checked.
+- **gated**: an `mldsa_signer!` invocation in `src/provider/mldsa/mod.rs`
+  (`MlDsaSigner`'s `CryptoKeyProvider` and `SigningProvider` impls and
+  their async mirrors, under every domain), once the set has a `per_set!`
+  invocation in `src/provider/mldsa/tests.rs`: that module does not build
+  without it.
+- **silent**: the unit tests: a `per_set!` invocation in
+  `src/curve/mldsa/tests.rs`, which takes a second set's public key,
+  signature and lengths for its cross-set refusals, and one in
+  `src/provider/mldsa/tests.rs`; `one_seed_two_unrelated_keys` compares two
+  sets.
+- **silent**: Wycheproof: the set's verification and sign-from-seed files
+  under `tests/vectors/mldsa/wycheproof/`, verbatim at the pinned commit,
+  and a `wycheproof_set!` invocation in `src/curve/mldsa/wycheproof.rs`,
+  with tests that pin its counts as `verify_87` and `sign_seed_87` do. The
+  files are read by name: a file no invocation names is never read.
+- **silent**: ACVP: the parameter-set list in
+  `tests/vectors/mldsa/acvp/filter.py`, and the three files it rewrites;
+  then, in `src/curve/mldsa/acvp.rs`, a `run_set!` invocation, an arm and a
+  slot in `run`, the counts in `acvp_keygen`, `acvp_siggen` and
+  `acvp_sigver`, and `public_path!` cases in
+  `acvp_hedged_siggen_through_the_public_path`. The filter and the replay
+  change together: once the files hold the set's groups, the three count
+  tests panic until `run` has its arm.
+- **silent**: the C2SP/CCTV accumulated test in
+  `src/curve/mldsa/accumulated.rs`, which folds each shipped set into a
+  published value of its own, where that source publishes one for the set.
+- **silent**: `tests/vectors/mldsa/PROVENANCE.md`: the files, their sizes,
+  test counts and sha256, the per-set tables, what the filter drops, and
+  the accumulated values.
+- **silent**: a `check_set!` line, with the set's expanded signing-key
+  length (FIPS 204 Table 2), in `tests/mldsa_heap.rs`, which pins the
+  allocations and the wipe of the secret block.
+- **silent**: the private key's `Debug` pin in `tests/private_key_debug.rs`
+  (`mldsa_private_key_debug_is_redacted`).
+- **silent**: `tests/ui_mldsa/` and `tests/ui_mldsa_pass/ok.rs`. The cases
+  are written over ML-DSA-87, and `tests/ui_mldsa/wrong_set.rs` hands one
+  shipped set's key to the other's provider impl. No snapshot lists the
+  ML-DSA markers, so a new set moves none of them; a wrong-set case for it,
+  with its compiling twin, is blessed with `TRYBUILD=overwrite`.
+- **silent**: `scripts/downstream-build.sh`, whose ML-DSA arm runs
+  `README.md`'s ML-DSA-87 snippet and the ML-DSA-65 choice in both
+  consumers. A new set runs downstream only if the arm gains it.
+- **silent**: the documents that name the sets or their sizes:
+  `README.md` (the "Signatures" row of "Supported suite", the
+  `MlDsaSigner` row under "Providers", "Signatures", the ML-DSA rows of
+  "How this is tested"); `SECURITY.md` ("Scope", "In scope", "Out of
+  scope", the ML-DSA rows of "Validated test vectors", "Signature
+  malleability and encoding", "Randomness requirements", "Secret handling
+  and zeroization", "Known limitations and non-goals"); `docs/choosing.md`
+  ("Signatures beside the channel"); `docs/pqnoise.md`'s introduction; the
+  module docs of `src/curve/mldsa/mod.rs` (the table under "Which set",
+  the lengths in `Error`'s variants); `MlDsaSigner`'s docs,
+  `src/provider/mod.rs`, `src/curve/mod.rs` and `src/lib.rs` where they
+  list the sets; and the comment on `cryptoxide`'s features in
+  `Cargo.toml`. `llms.txt` quotes `docs/choosing.md`'s ML-DSA sentences:
+  once one of them changes, `llms_txt_quotes_the_guide_word_for_word` in
+  `tests/guide.rs` fails until the quote follows.
+- **silent**: a line under `## [Unreleased]` in `CHANGELOG.md`.
 
 ## A Diffie–Hellman curve
 
