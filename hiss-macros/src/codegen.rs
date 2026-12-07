@@ -101,6 +101,39 @@ impl Role {
             Role::Responder => quote!(::hiss::noise::Responder),
         }
     }
+
+    /// The role's slot in a per-party `[initiator, responder]` array.
+    fn idx(self) -> usize {
+        match self {
+            Role::Initiator => 0,
+            Role::Responder => 1,
+        }
+    }
+
+    /// The other party.
+    fn peer(self) -> Role {
+        match self {
+            Role::Initiator => Role::Responder,
+            Role::Responder => Role::Initiator,
+        }
+    }
+
+    /// The role in prose, for diagnostics and docs.
+    fn word(self) -> &'static str {
+        match self {
+            Role::Initiator => "initiator",
+            Role::Responder => "responder",
+        }
+    }
+
+    /// The party that writes a message (or pre-message): `->` is the
+    /// initiator's, `<-` the responder's.
+    fn writer_of(line: &Line) -> Role {
+        match line.dir {
+            Dir::ToResponder => Role::Initiator,
+            Dir::ToInitiator => Role::Responder,
+        }
+    }
 }
 
 /// Everything the per-state generators need, precomputed once.
@@ -173,6 +206,21 @@ fn psk_after_s(line: &Line) -> bool {
     let s = line.tokens.iter().position(|(t, _)| *t == Tok::S);
     let psk = line.tokens.iter().position(|(t, _)| *t == Tok::Psk);
     matches!((s, psk), (Some(s), Some(p)) if s < p)
+}
+
+/// The identity hook a `# Usage` walkthrough takes for a received message
+/// that reveals the peer's `s`, and what the hook returns — one rule for
+/// both generators. A one-shot read whose `s` precedes its `psk` routes the
+/// decision through the PSK lookup (`psk_for_peer`). A staged read
+/// (`staged_here`) never does: the walkthrough calls `accept_peer` on the
+/// identity `intro` returns and hands the PSK to whichever half takes it.
+/// Every other read takes `accept_peer`.
+fn walkthrough_hook(line: &Line, staged_here: bool) -> (&'static str, &'static str) {
+    if psk_after_s(line) && !staged_here {
+        ("psk_for_peer", "::hiss::psk::Psk")
+    } else {
+        ("accept_peer", "()")
+    }
 }
 
 fn has_tok(line: &Line, tok: Tok) -> bool {
@@ -1416,17 +1464,16 @@ fn gen_read_message(ctx: &Ctx<'_>, role: Role, msg: usize) -> TokenStream {
 fn gen_read_method(ctx: &Ctx<'_>, role: Role, msg: usize, style: ReadStyle) -> TokenStream {
     let line = &ctx.input.messages[msg];
     let size = ctx.size_path(msg);
-    let base = method_ident(false, msg);
     let method = match style {
-        ReadStyle::Plain => base.clone(),
-        ReadStyle::Lookup | ReadStyle::Verify => format_ident!("{base}_with"),
+        ReadStyle::Plain => method_ident(false, msg),
+        ReadStyle::Lookup | ReadStyle::Verify => with_ident(msg),
     };
     let (next_ty, next_expr) = next_state(ctx, role, msg);
     let final_msg = msg + 1 == ctx.input.messages.len();
     let mut doc = message_doc(ctx, role, msg, false);
     match style {
         ReadStyle::Plain if psk_after_s(line) => {
-            let with = format_ident!("{base}_with");
+            let with = with_ident(msg);
             doc.push_str(&format!(
                 "\n\nThe PSK is supplied up front. When it must instead be \
                  selected by the identity this message reveals (per-peer \
@@ -1434,7 +1481,7 @@ fn gen_read_method(ctx: &Ctx<'_>, role: Role, msg: usize, style: ReadStyle) -> T
             ));
         }
         ReadStyle::Plain if verify_on_read(line) && final_msg => {
-            let with = format_ident!("{base}_with");
+            let with = with_ident(msg);
             doc.push_str(&format!(
                 "\n\nThis final message reveals the peer's static identity; \
                  afterwards it is only observable via \
@@ -1445,7 +1492,7 @@ fn gen_read_method(ctx: &Ctx<'_>, role: Role, msg: usize, style: ReadStyle) -> T
             ));
         }
         ReadStyle::Plain if verify_on_read(line) => {
-            let with = format_ident!("{base}_with");
+            let with = with_ident(msg);
             doc.push_str(&format!(
                 "\n\nThis message reveals the peer's static identity; it \
                  becomes observable via `remote_static()` on the returned \
@@ -2109,12 +2156,7 @@ fn usage_doctest(ctx: &Ctx<'_>, role: Role, staged: bool) -> Option<String> {
                 // The staged walkthrough replaces the lookup closure with
                 // a plain accept/reject: the PSK it would have returned is
                 // handed to `complete()` instead, after the decision.
-                let staged_here = staged && split_read_on(i, line);
-                let (arg, ret) = if psk_after_s(line) && !staged_here {
-                    ("psk_for_peer", "::hiss::psk::Psk")
-                } else {
-                    ("accept_peer", "()")
-                };
+                let (arg, ret) = walkthrough_hook(line, staged && split_read_on(i, line));
                 // Prelude names, not `::core::…`: an edition-2015
                 // doctest has no `core` at its crate root, and unlike
                 // the generated code this text is not macro-expanded.
@@ -2499,6 +2541,92 @@ mod tests {
     }
 
     #[test]
+    fn a_structurally_broken_dh_pattern_is_named_at_its_fault() {
+        let parse = |body: &str| -> NoiseInput {
+            syn::parse_str(&format!("pub P {{ {body} }}")).expect("parses")
+        };
+        // What the `WellFormed` fold accepts, the mirror accepts: a DH on a
+        // key sent earlier in the same message, a static from a
+        // pre-message, a cipher keyed by a `psk` alone.
+        for body in ["<- s ... -> e, es", "-> e, psk", "-> e <- e, ee, s, es"] {
+            assert!(dh::structurally_valid(&parse(body)).is_ok(), "{body}");
+        }
+        for (body, starts, contains) in [
+            (
+                "-> e, es <- e, ee",
+                "`es` at msg 1 (`->`): the responder's static key is not known yet",
+                "add `<- s` as a pre-message or have the responder send `s` earlier",
+            ),
+            (
+                "-> e <- e, ee, se",
+                "`se` at msg 2 (`<-`): the initiator's static key is not known yet",
+                "add `-> s` as a pre-message",
+            ),
+            (
+                "<- s ... -> es, e",
+                "`es` at msg 1 (`->`): the initiator's ephemeral key is not known yet",
+                "Noise §7.3 rule 1",
+            ),
+            (
+                "-> e, ee <- e",
+                "`ee` at msg 1 (`->`): the responder's ephemeral key is not known yet",
+                "have the responder send `e` earlier",
+            ),
+            (
+                "<- s ... -> e, es <- e, ee, s",
+                "the responder sends its static key `s` again at msg 2 (`<-`), after a \
+                 pre-message",
+                "Noise §7.3 rule 2",
+            ),
+            (
+                "-> e <- e, ee -> e",
+                "the initiator sends its ephemeral key `e` again at msg 3 (`->`), after msg 1",
+                "at most once per handshake",
+            ),
+            (
+                "-> e <- e",
+                "`P` never keys the cipher",
+                "no DH token (`ee`, `es`, `se`, `ss`) and no `psk`",
+            ),
+        ] {
+            let input = parse(body);
+            let error = dh::structurally_valid(&input).expect_err(body).to_string();
+            assert!(error.starts_with(starts), "{body}: {error}");
+            assert!(error.contains(contains), "{body}: {error}");
+            // `check_rules` reports the structural fault, not a rule-4 or
+            // §9.3 consequence of it, and not nothing.
+            assert_eq!(
+                dh::check_rules(&input).expect_err(body).to_string(),
+                error,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_staged_read_takes_accept_peer_in_either_family() {
+        let ikpsk1: NoiseInput =
+            syn::parse_str("pub IKpsk1 { <- s ... -> e, es, s, ss, psk <- e, ee, se }")
+                .expect("parses");
+        let xx: NoiseInput =
+            syn::parse_str("pub XX { -> e <- e, ee, s, es -> s, se }").expect("parses");
+        let msg1 = &ikpsk1.messages[0];
+        // One-shot: `s` ahead of `psk` makes the lookup the decision.
+        assert_eq!(
+            walkthrough_hook(msg1, false),
+            ("psk_for_peer", "::hiss::psk::Psk")
+        );
+        // Staged: the decision is `accept_peer`; the PSK goes to a half.
+        assert_eq!(walkthrough_hook(msg1, true), ("accept_peer", "()"));
+        for staged in [false, true] {
+            assert_eq!(
+                walkthrough_hook(&xx.messages[1], staged),
+                ("accept_peer", "()")
+            );
+        }
+    }
+
+    #[test]
     fn the_initiators_pre_message_is_written_first() {
         // Noise §7.1 lists and hashes the initiator's pre-message first, and
         // the generated constructors hash them in the order written.
@@ -2650,7 +2778,7 @@ mod tests {
             // An `s` ahead of every DH token: in the clear.
             "pub IN<X25519, ChaChaPoly, Sha256> { -> e, s <- e, ee, se }",
             // The same, under a PSK: encrypted.
-            "pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se -> ss }",
+            "pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se }",
         ] {
             let docs = expanded(body);
             assert!(!docs.contains("unencrypted"), "{body}");
@@ -2662,8 +2790,7 @@ mod tests {
         );
         // Under the PSK the `s` bullet says it is decrypted, and nothing
         // says it travels in the clear.
-        let psk0 =
-            expanded("pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se -> ss }");
+        let psk0 = expanded("pub Psk0S<X25519, ChaChaPoly, Sha256> { -> psk, e, s <- e, ee, se }");
         assert!(psk0.contains("`s` — reads (and decrypts) the peer's static public key"));
         assert!(!psk0.contains("travels in the clear"), "{psk0}");
     }

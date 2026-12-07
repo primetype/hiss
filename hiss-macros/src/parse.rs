@@ -49,11 +49,11 @@
 //! Only *surface* syntax is validated here (unknown tokens, misplaced
 //! separators, duplicate tokens within a message, the token family and the
 //! wire name). Noise §7.3 validity —
-//! every DH operating on transmitted keys, the cipher ending keyed — is
-//! deliberately **not** re-implemented: the generated code asserts
-//! `hiss`'s type-level `WellFormed` guard, so those errors surface at
-//! the macro invocation with the diagnostics `hiss` already provides. The
-//! additional rules for KEM patterns live in `codegen::kem`.
+//! every DH operating on transmitted keys, no key sent twice, the cipher
+//! ending keyed — is checked after parsing, by `codegen::dh` for a DH
+//! pattern (with the error at the token) and by `codegen::kem`'s rules for
+//! a KEM one, and the generated code still asserts `hiss`'s type-level
+//! `WellFormed` guard as a backstop.
 
 use proc_macro2::Span;
 use syn::parse::{Parse, ParseStream};

@@ -163,6 +163,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   classical guards, these are post-monomorphisation errors, raised by
   `cargo build`, not by `cargo check`.
 
+- **`hiss-macros`: a structurally broken classical pattern is reported at
+  the token that breaks it.** A DH token over a key not yet sent
+  (`-> e, es` with no `<- s` pre-message), a re-sent `e` or `s`, or a
+  pattern that never keys the cipher used to fail through the generated
+  `WellFormed` assertion: an error at the pattern's name, followed by
+  notes about type-level `Step` and `WalkTokens` states. `noise!` now
+  checks the same structure itself and names the token, the message and
+  the missing or repeated key, as it already did for PQNoise patterns; a
+  never-keyed pattern is reported at its name. The same patterns are
+  rejected as before, and the `WellFormed` assertion is still generated.
+
 ### Fixed
 
 - **`hiss-macros`: a `#[cfg(…)]` on a pattern gates everything `noise!`
@@ -291,6 +302,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those names does. The mentions of `docs/pqnoise.md` in the docs `noise!`
   generates for a PQNoise pattern, and in the macro's own docs, are now
   links.
+- **`hiss-macros`: the staged PQNoise walkthrough shows the trust
+  decision.** In the `# Usage` example of a staged first read (`pqIK`,
+  `pqIKpsk1`), `accept_peer` is now called on the claim
+  `read_message_1_intro` returns, between the intro and `complete()`, as
+  the classical staged example already did. Its PSK still goes to
+  `complete()`.
 
 ## [0.5.2] - 2026-12-06
 

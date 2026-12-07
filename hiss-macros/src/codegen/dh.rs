@@ -37,103 +37,146 @@
 //! the reading of Noise §7.4 ("the recipient must not send any messages
 //! using it", of the second `CipherState` from `Split()`).
 //!
-//! Both rules run only on a pattern the fold accepts (checked here by a
-//! mirror of the fold). A structurally broken pattern is left to
-//! `WellFormed`, whose diagnostic names the structural fault; reporting a
-//! rule-4 consequence of it instead would point at the wrong problem.
+//! Both rules run only on a pattern the fold accepts. The fold is mirrored
+//! here first ([`structurally_valid`]), so a structurally broken pattern is
+//! reported at the token that breaks it (a DH over a key not yet sent, a
+//! re-sent `e` or `s`) or, for a cipher never keyed, at the pattern's name,
+//! rather than through a rule-4 consequence of the fault or through the
+//! type-level notes of the `WellFormed` assertion. That assertion is still
+//! generated, as the backstop should the mirror ever let through a pattern
+//! the fold rejects.
 
 use proc_macro2::Span;
 
 use super::Role;
 use crate::parse::{Dir, Line, NoiseInput, Tok};
 
-fn idx(role: Role) -> usize {
-    match role {
-        Role::Initiator => 0,
-        Role::Responder => 1,
-    }
-}
-
-fn word(role: Role) -> &'static str {
-    match role {
-        Role::Initiator => "initiator",
-        Role::Responder => "responder",
-    }
-}
-
-fn peer(role: Role) -> Role {
-    match role {
-        Role::Initiator => Role::Responder,
-        Role::Responder => Role::Initiator,
-    }
-}
-
-fn writer_of(line: &Line) -> Role {
-    match line.dir {
-        Dir::ToResponder => Role::Initiator,
-        Dir::ToInitiator => Role::Responder,
-    }
-}
-
 /// Where a message sits, for diagnostics: "msg 2 (`<-`)".
 fn at(msg: usize, line: &Line) -> String {
     format!("msg {} (`{}`)", msg + 1, line.dir.arrow())
 }
 
-/// Whether the pattern passes the structural fold `WellFormed` applies:
-/// every DH token's two keys already available, no party sending `e` or
-/// `s` twice (pre-messages included), and the cipher keyed by the end. A
-/// mirror of `hiss::noise::well_formed`, kept to its letter.
-pub(super) fn structurally_valid(input: &NoiseInput) -> bool {
-    // [initiator, responder] × [e, s]
-    let mut avail = [[false; 2]; 2];
+/// Where a line sits, a pre-message included: "msg 2 (`<-`)", "a
+/// pre-message (`<-`)".
+fn place(msg: Option<usize>, line: &Line) -> String {
+    match msg {
+        Some(msg) => at(msg, line),
+        None => format!("a pre-message (`{}`)", line.dir.arrow()),
+    }
+}
+
+/// The structural fold `WellFormed` applies, with the error at the token
+/// that breaks it: every DH token's two keys already available, no party
+/// sending `e` or `s` twice (pre-messages included), and the cipher keyed
+/// by the end. A mirror of `hiss::noise::well_formed`, kept to its letter:
+/// it accepts exactly what the fold accepts, and the generated `WellFormed`
+/// assertion stays as the backstop.
+pub(super) fn structurally_valid(input: &NoiseInput) -> syn::Result<()> {
+    // [initiator, responder] × [e, s]: where each key was sent, `None`
+    // inside for a pre-message.
+    let mut sent: [[Option<Option<usize>>; 2]; 2] = [[None; 2]; 2];
     let mut keyed = false;
-    let lines = input.pre_messages.iter().chain(&input.messages);
-    for line in lines {
-        let w = idx(writer_of(line));
-        for (tok, _) in &line.tokens {
-            let (i, r) = (idx(Role::Initiator), idx(Role::Responder));
-            let need = |a: (usize, usize), b: (usize, usize)| avail[a.0][a.1] && avail[b.0][b.1];
-            match tok {
+    let lines = input.pre_messages.iter().map(|line| (None, line)).chain(
+        input
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(m, line)| (Some(m), line)),
+    );
+    for (msg, line) in lines {
+        let w = Role::writer_of(line);
+        for (tok, span) in &line.tokens {
+            // The keys a DH token consumes, initiator's first: (role, slot),
+            // slot 0 the ephemeral and 1 the static.
+            let keys = match tok {
                 Tok::E | Tok::S => {
-                    let slot = usize::from(*tok == Tok::S);
-                    if avail[w][slot] {
-                        return false;
+                    let (slot, name) = if *tok == Tok::S {
+                        (1, "static key `s`")
+                    } else {
+                        (0, "ephemeral key `e`")
+                    };
+                    if let Some(first) = sent[w.idx()][slot] {
+                        // The parser already rejects a key twice in one
+                        // message, so only two pre-message lines can repeat
+                        // at the same place.
+                        let repeat = match (first, msg) {
+                            (None, None) => "twice in the pre-messages".to_string(),
+                            (a, b) => format!(
+                                "again at {}, after {}",
+                                place(b, line),
+                                match a {
+                                    Some(a) => format!("msg {}", a + 1),
+                                    None => "a pre-message".to_string(),
+                                }
+                            ),
+                        };
+                        return Err(syn::Error::new(
+                            *span,
+                            format!(
+                                "the {} sends its {name} {repeat}: a party sends each of its \
+                                 keys at most once per handshake, pre-messages included \
+                                 (Noise §7.3 rule 2)",
+                                w.word(),
+                            ),
+                        ));
                     }
-                    avail[w][slot] = true;
+                    sent[w.idx()][slot] = Some(msg);
+                    continue;
                 }
-                Tok::Ee => {
-                    if !need((i, 0), (r, 0)) {
-                        return false;
-                    }
+                Tok::Ee => [(Role::Initiator, 0), (Role::Responder, 0)],
+                Tok::Es => [(Role::Initiator, 0), (Role::Responder, 1)],
+                Tok::Se => [(Role::Initiator, 1), (Role::Responder, 0)],
+                Tok::Ss => [(Role::Initiator, 1), (Role::Responder, 1)],
+                Tok::Psk => {
                     keyed = true;
+                    continue;
                 }
-                Tok::Es => {
-                    if !need((i, 0), (r, 1)) {
-                        return false;
-                    }
-                    keyed = true;
-                }
-                Tok::Se => {
-                    if !need((i, 1), (r, 0)) {
-                        return false;
-                    }
-                    keyed = true;
-                }
-                Tok::Ss => {
-                    if !need((i, 1), (r, 1)) {
-                        return false;
-                    }
-                    keyed = true;
-                }
-                Tok::Psk => keyed = true,
                 Tok::Ekem | Tok::Skem => {
                     unreachable!("the parser keeps KEM tokens out of a DH pattern")
                 }
+            };
+            if let Some(&(role, slot)) = keys
+                .iter()
+                .find(|(role, slot)| sent[role.idx()][*slot].is_none())
+            {
+                let who = role.word();
+                let missing = if slot == 1 {
+                    format!(
+                        "the {who}'s static key is not known yet; add `{} s` as a \
+                         pre-message or have the {who} send `s` earlier",
+                        role.send_dir().arrow(),
+                    )
+                } else {
+                    format!(
+                        "the {who}'s ephemeral key is not known yet; have the {who} send \
+                         `e` earlier"
+                    )
+                };
+                return Err(syn::Error::new(
+                    *span,
+                    format!(
+                        "`{}` at {}: {missing}. A DH takes two keys already sent, or, \
+                         for a static, known from a pre-message (Noise §7.3 rule 1)",
+                        tok.noise_name(),
+                        place(msg, line),
+                    ),
+                ));
             }
+            keyed = true;
         }
     }
-    keyed
+    if !keyed {
+        return Err(syn::Error::new(
+            input.name.span(),
+            format!(
+                "`{}` never keys the cipher: it has no DH token (`ee`, `es`, `se`, `ss`) and \
+                 no `psk`, so its transport keys would derive only from the public protocol \
+                 name, with neither confidentiality nor authentication; add a DH token",
+                input.name,
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Noise §7.1: the first handshake message is the initiator's, and the two
@@ -207,14 +250,12 @@ enum Encrypting {
     Transport,
 }
 
-/// Check a DH pattern's message order against Noise §7.1, then, if it is
-/// structurally valid, against Noise §7.3 rule 4 and, if it has a `psk`,
-/// Noise §9.3. See the module docs.
+/// Check a DH pattern's message order against Noise §7.1, then its
+/// structure against the `WellFormed` fold, then Noise §7.3 rule 4 and, if
+/// it has a `psk`, Noise §9.3. See the module docs.
 pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     check_alternation(input)?;
-    if !structurally_valid(input) {
-        return Ok(());
-    }
+    structurally_valid(input)?;
     let has_psk = input.has_psk();
     let mut dhs = [Dhs::default(); 2];
     let mut e_sent = [false; 2];
@@ -229,7 +270,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                  msg: Option<(usize, &Line)>,
                  span: Span|
      -> syn::Result<()> {
-        let d = dhs[idx(role)];
+        let d = dhs[role.idx()];
         let place = match msg {
             Some((msg, line)) => format!("{}: ", at(msg, line)),
             None => String::new(),
@@ -263,16 +304,16 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                      party must not call ENCRYPT() unless it has also performed a DH between its \
                      local ephemeral key and the remote public key.\" Add `{need}` before this \
                      point",
-                    who = word(role),
+                    who = role.word(),
                     dh = dh.noise_name(),
                     dh_at = dh_msg + 1,
-                    other = word(peer(role)),
+                    other = role.peer().word(),
                     need = need.noise_name(),
                 ),
             ));
         }
         if let Some(psk_msg) = psk_at
-            && !e_sent[idx(role)]
+            && !e_sent[role.idx()]
         {
             return Err(syn::Error::new(
                 span,
@@ -285,9 +326,9 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                      \"psk\" token unless it has previously sent an ephemeral public key (an \
                      \"e\" token), either before or after the \"psk\" token.\" Have the {who} \
                      send `e` before this point",
-                    who = word(role),
+                    who = role.word(),
                     psk = psk_msg + 1,
-                    other = word(peer(role)),
+                    other = role.peer().word(),
                 ),
             ));
         }
@@ -295,12 +336,12 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     };
 
     for (msg, line) in input.messages.iter().enumerate() {
-        let w = writer_of(line);
+        let w = Role::writer_of(line);
         for (tok, span) in &line.tokens {
-            let (i, r) = (idx(Role::Initiator), idx(Role::Responder));
+            let (i, r) = (Role::Initiator.idx(), Role::Responder.idx());
             match tok {
                 Tok::E => {
-                    e_sent[idx(w)] = true;
+                    e_sent[w.idx()] = true;
                     if has_psk {
                         keyed = true;
                     }
@@ -376,7 +417,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     // pattern's recipient gets a receive-only transport and sends nothing.
     let one_way = input.messages.len() == 1;
     for role in [Role::Initiator, Role::Responder] {
-        if one_way && role != writer_of(&input.messages[0]) {
+        if one_way && role != Role::writer_of(&input.messages[0]) {
             continue;
         }
         check(
@@ -429,7 +470,7 @@ pub(super) enum StaticProof {
 /// count against replay.
 pub(super) fn static_proof(input: &NoiseInput, msg: usize) -> StaticProof {
     let line = &input.messages[msg];
-    let writer = writer_of(line);
+    let writer = Role::writer_of(line);
     // DH(writer's static, reader's ephemeral).
     let strong = match writer {
         Role::Initiator => Tok::Se,
@@ -450,7 +491,7 @@ pub(super) fn static_proof(input: &NoiseInput, msg: usize) -> StaticProof {
         if l.tokens.iter().any(|(t, _)| *t == strong) {
             dh_done = true;
         }
-        if dh_done && writer_of(l) == writer {
+        if dh_done && Role::writer_of(l) == writer {
             later = Later::Message(j);
             break;
         }
@@ -459,10 +500,10 @@ pub(super) fn static_proof(input: &NoiseInput, msg: usize) -> StaticProof {
         later = Later::FirstTransport;
     }
     if after_s.contains(&Tok::Ss) {
-        let reader = peer(writer);
+        let reader = writer.peer();
         let replayable = !input.messages[..msg]
             .iter()
-            .any(|l| writer_of(l) == reader && l.tokens.iter().any(|(t, _)| *t == Tok::E));
+            .any(|l| Role::writer_of(l) == reader && l.tokens.iter().any(|(t, _)| *t == Tok::E));
         StaticProof::Ss { replayable, later }
     } else {
         StaticProof::Claim { later }

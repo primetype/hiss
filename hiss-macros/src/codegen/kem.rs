@@ -43,7 +43,7 @@ use super::{
     Ctx, PUBLIC_KEY_RECEIVING, PUBLIC_KEY_SENDING, Role, SKETCH_NOTE, TailKey, doctest_suite_path,
     gen_pattern_impl, gen_protocol_impl, gen_sizes, gen_state_struct, has_tok, intro_ident,
     intro_split, method_ident, pattern_diagram, premessage_params, psk_after_s, psk_at_complete,
-    static_keying_note, tail_keying, verify_on_read, with_ident,
+    static_keying_note, tail_keying, verify_on_read, walkthrough_hook, with_ident,
 };
 use crate::parse::{Dir, Line, NoiseInput, Suite, Tok};
 
@@ -56,34 +56,6 @@ const PQNOISE_SPEC: &str =
 // ═══════════════════════════════════════════════════════════════
 //  Roles and the per-role flow of a KEM pattern
 // ═══════════════════════════════════════════════════════════════
-
-fn idx(role: Role) -> usize {
-    match role {
-        Role::Initiator => 0,
-        Role::Responder => 1,
-    }
-}
-
-fn peer(role: Role) -> Role {
-    match role {
-        Role::Initiator => Role::Responder,
-        Role::Responder => Role::Initiator,
-    }
-}
-
-fn word(role: Role) -> &'static str {
-    match role {
-        Role::Initiator => "initiator",
-        Role::Responder => "responder",
-    }
-}
-
-fn writer_of(line: &Line) -> Role {
-    match line.dir {
-        Dir::ToResponder => Role::Initiator,
-        Dir::ToInitiator => Role::Responder,
-    }
-}
 
 /// The arrow a role's pre-message (or message) is written with.
 fn arrow_of(role: Role) -> &'static str {
@@ -109,14 +81,14 @@ fn tail_span(line: &Line) -> Span {
 /// in message `msg`.
 fn static_source(input: &NoiseInput, role: Role) -> Option<(Option<usize>, Span)> {
     for line in &input.pre_messages {
-        if writer_of(line) == role
+        if Role::writer_of(line) == role
             && let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::S)
         {
             return Some((None, *span));
         }
     }
     for (msg, line) in input.messages.iter().enumerate() {
-        if writer_of(line) == role
+        if Role::writer_of(line) == role
             && let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::S)
         {
             return Some((Some(msg), *span));
@@ -132,7 +104,7 @@ fn first_skem(input: &NoiseInput, role: Role) -> Option<usize> {
         .messages
         .iter()
         .enumerate()
-        .find(|(_, line)| writer_of(line) == role && has_tok(line, Tok::Skem))
+        .find(|(_, line)| Role::writer_of(line) == role && has_tok(line, Tok::Skem))
         .map(|(msg, _)| msg)
 }
 
@@ -181,7 +153,7 @@ impl Flow {
     /// `role`'s first `skem` to it: that message's tag is under a key only
     /// the holder of the static's private half can derive.
     fn peer_static(input: &NoiseInput, role: Role, state: usize) -> PeerStatic {
-        let other = peer(role);
+        let other = role.peer();
         let known = match static_source(input, other) {
             None => false,
             Some((None, _)) => true,
@@ -194,7 +166,7 @@ impl Flow {
             input.messages[..state]
                 .iter()
                 .enumerate()
-                .any(|(msg, line)| msg > skem && writer_of(line) == other)
+                .any(|(msg, line)| msg > skem && Role::writer_of(line) == other)
         });
         if confirmed {
             PeerStatic::Confirmed
@@ -210,8 +182,8 @@ impl Flow {
     /// sender holds that key.
     fn claimed_payload(input: &NoiseInput, msg: usize) -> bool {
         let line = &input.messages[msg];
-        let sender = writer_of(line);
-        let reader = peer(sender);
+        let sender = Role::writer_of(line);
+        let reader = sender.peer();
         let known = match static_source(input, sender) {
             None => false,
             Some((None, _)) => true,
@@ -228,12 +200,12 @@ impl Flow {
     /// [`peer_static`](Self::peer_static), located rather than tested.
     fn proof_message(input: &NoiseInput, role: Role) -> Option<usize> {
         let skem = first_skem(input, role)?;
-        let other = peer(role);
+        let other = role.peer();
         input
             .messages
             .iter()
             .enumerate()
-            .find(|(msg, line)| *msg > skem && writer_of(line) == other)
+            .find(|(msg, line)| *msg > skem && Role::writer_of(line) == other)
             .map(|(msg, _)| msg)
     }
 
@@ -266,7 +238,7 @@ impl Flow {
     /// which consume the `Transport`: neither the split nor the datagram
     /// halves have a `vouch`.
     fn claim_release(&self, input: &NoiseInput, msg: usize) -> &'static str {
-        let reader = peer(writer_of(&input.messages[msg]));
+        let reader = Role::writer_of(&input.messages[msg]).peer();
         match self.completion(input, reader) {
             Completion::Pending => {
                 "with `vouch` on the `Transport` that `PendingTransport::confirm` \
@@ -338,7 +310,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
         .map(|line| (None, line))
         .chain(messages.iter().enumerate().map(|(m, line)| (Some(m), line)));
     for (msg, line) in lines {
-        let w = writer_of(line);
+        let w = Role::writer_of(line);
         for (tok, span) in &line.tokens {
             let (slot, name) = match tok {
                 Tok::E => (0, "ephemeral key `e`"),
@@ -349,7 +321,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                 None => "a pre-message".to_string(),
                 Some(m) => format!("msg {}", m + 1),
             };
-            if let Some(first) = sent_at[idx(w)][slot] {
+            if let Some(first) = sent_at[w.idx()][slot] {
                 // The parser already rejects a key twice in one message, so
                 // only two pre-message lines can repeat at the same place.
                 let repeat = match (first, msg) {
@@ -362,11 +334,11 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                         "the {} sends its {name} {repeat}: a party sends each of its \
                          keys at most once per handshake, pre-messages included \
                          (Noise §7.3 rule 2)",
-                        word(w),
+                        w.word(),
                     ),
                 ));
             }
-            sent_at[idx(w)][slot] = Some(msg);
+            sent_at[w.idx()][slot] = Some(msg);
         }
     }
 
@@ -376,15 +348,15 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     let mut s_known = [false; 2];
     for line in &input.pre_messages {
         if has_tok(line, Tok::S) {
-            s_known[idx(writer_of(line))] = true;
+            s_known[Role::writer_of(line).idx()] = true;
         }
     }
     for (msg, line) in messages.iter().enumerate() {
-        let w = writer_of(line);
-        let r = peer(w);
+        let w = Role::writer_of(line);
+        let r = w.peer();
         for (tok, span) in &line.tokens {
             match tok {
-                Tok::Ekem if !e_sent[idx(r)] => {
+                Tok::Ekem if !e_sent[r.idx()] => {
                     return Err(syn::Error::new(
                         *span,
                         format!(
@@ -392,20 +364,20 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                              `ekem` needs the receiver's ephemeral key from an earlier \
                              message",
                             at(msg, line),
-                            word(r)
+                            r.word()
                         ),
                     ));
                 }
-                Tok::Skem if !s_known[idx(r)] => {
+                Tok::Skem if !s_known[r.idx()] => {
                     return Err(syn::Error::new(
                         *span,
                         format!(
                             "`skem` at {}: the {} has no static key yet; add `{} s` as a \
                              pre-message or have the {} send `s` earlier",
                             at(msg, line),
-                            word(r),
+                            r.word(),
                             arrow_of(r),
-                            word(r)
+                            r.word()
                         ),
                     ));
                 }
@@ -414,10 +386,10 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
         }
         // Keys a message reveals are usable from the next message on.
         if has_tok(line, Tok::E) {
-            e_sent[idx(w)] = true;
+            e_sent[w.idx()] = true;
         }
         if has_tok(line, Tok::S) {
-            s_known[idx(w)] = true;
+            s_known[w.idx()] = true;
         }
     }
 
@@ -456,9 +428,9 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     // §4.2).
     let mut ekem_at: [Option<usize>; 2] = [None, None];
     for (msg, line) in messages.iter().enumerate() {
-        let target = peer(writer_of(line));
+        let target = Role::writer_of(line).peer();
         if let Some((_, span)) = line.tokens.iter().find(|(t, _)| *t == Tok::Ekem) {
-            if let Some(first) = ekem_at[idx(target)] {
+            if let Some(first) = ekem_at[target.idx()] {
                 return Err(syn::Error::new(
                     *span,
                     format!(
@@ -466,12 +438,12 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                          `ekem` at msg {}: an ephemeral KEM key is decapsulated once \
                          and destroyed",
                         at(msg, line),
-                        word(target),
+                        target.word(),
                         first + 1
                     ),
                 ));
             }
-            ekem_at[idx(target)] = Some(msg);
+            ekem_at[target.idx()] = Some(msg);
         }
     }
 
@@ -486,28 +458,28 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
              the {} alone determines that key, so a replayed message would reuse key \
              and nonce. {fix}",
             at(msg, line),
-            word(role),
+            role.word(),
             if has_psk {
                 ", no `e` of its own mixed by the psk"
             } else {
                 ""
             },
-            word(peer(role)),
+            role.peer().word(),
         )
     };
     for (msg, line) in messages.iter().enumerate() {
-        let w = writer_of(line);
-        let r = peer(w);
+        let w = Role::writer_of(line);
+        let r = w.peer();
         for (tok, span) in &line.tokens {
             match tok {
                 Tok::E => {
                     if has_psk {
                         keyed = true;
-                        fresh[idx(w)] = true;
+                        fresh[w.idx()] = true;
                     }
                 }
                 Tok::S => {
-                    if keyed && !fresh[idx(w)] {
+                    if keyed && !fresh[w.idx()] {
                         return Err(syn::Error::new(
                             *span,
                             violation(
@@ -524,12 +496,12 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                 }
                 Tok::Ekem => {
                     keyed = true;
-                    fresh[idx(w)] = true;
+                    fresh[w.idx()] = true;
                     // The receiver decapsulates with its own ephemeral.
-                    fresh[idx(r)] = true;
+                    fresh[r.idx()] = true;
                 }
                 Tok::Skem => {
-                    if keyed && !fresh[idx(w)] {
+                    if keyed && !fresh[w.idx()] {
                         return Err(syn::Error::new(
                             *span,
                             violation(
@@ -545,7 +517,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                         ));
                     }
                     keyed = true;
-                    fresh[idx(w)] = true;
+                    fresh[w.idx()] = true;
                 }
                 Tok::Psk => keyed = true,
                 Tok::Ee | Tok::Es | Tok::Se | Tok::Ss => {
@@ -553,11 +525,11 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                 }
             }
         }
-        if keyed && !fresh[idx(w)] {
+        if keyed && !fresh[w.idx()] {
             let fix = if e_sent_before(input, r, msg) {
                 format!(
                     "Add `ekem` (to the {}'s `e`) or `skem` before the payload.",
-                    word(r)
+                    r.word()
                 )
             } else {
                 "Add an `skem` before the payload.".to_string()
@@ -574,7 +546,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
             // A one-way recipient holds no send cipher.
             continue;
         }
-        if !fresh[idx(role)] {
+        if !fresh[role.idx()] {
             return Err(syn::Error::new(
                 input.name.span(),
                 format!(
@@ -582,8 +554,8 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                      fresh material of its own (no `ekem`/`skem` it encapsulated, no \
                      `ekem` to its own `e`): the {} alone determines its transport keys, \
                      so a repeated or replayed peer message would reuse key and nonce",
-                    word(role),
-                    word(peer(role))
+                    role.word(),
+                    role.peer().word()
                 ),
             ));
         }
@@ -592,7 +564,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
     // Rule 4: every static is the target of an `skem` from the other party.
     for role in [Role::Initiator, Role::Responder] {
         if let Some((source, span)) = static_source(input, role)
-            && first_skem(input, peer(role)).is_none()
+            && first_skem(input, role.peer()).is_none()
         {
             let where_ = match source {
                 None => "pre-message".to_string(),
@@ -604,9 +576,9 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
                     "the {}'s `s` ({where_}) is never the target of an `skem`, so the {} \
                      can never prove it holds the private key: add `skem` to a later \
                      message from the {}",
-                    word(role),
-                    word(role),
-                    word(peer(role))
+                    role.word(),
+                    role.word(),
+                    role.peer().word()
                 ),
             ));
         }
@@ -619,7 +591,7 @@ pub(super) fn check_rules(input: &NoiseInput) -> syn::Result<()> {
 fn e_sent_before(input: &NoiseInput, role: Role, msg: usize) -> bool {
     input.messages[..msg]
         .iter()
-        .any(|line| writer_of(line) == role && has_tok(line, Tok::E))
+        .any(|line| Role::writer_of(line) == role && has_tok(line, Tok::E))
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -706,7 +678,7 @@ fn gen_size_cap(ctx: &Ctx<'_>) -> TokenStream {
 /// What the role's last step returns, as (type, doc phrase).
 fn completion_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
     let input = ctx.input;
-    let other = word(peer(role));
+    let other = role.peer().word();
     match flow.completion(input, role) {
         Completion::SendOnly => format!(
             "completes into a send-only `TransportSend`: a one-way pattern never \
@@ -723,7 +695,7 @@ fn completion_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role) -> String {
              first transport record"
         ),
         Completion::Transport => {
-            if static_source(input, peer(role)).is_some() {
+            if static_source(input, role.peer()).is_some() {
                 format!("completes into a `Transport` with the {other}'s static key proven")
             } else {
                 format!("completes into a `Transport` (the {other} is anonymous)")
@@ -744,7 +716,7 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
     for role in [Role::Initiator, Role::Responder] {
         auth.push_str(&format!(
             "\n* The {} {}.",
-            word(role),
+            role.word(),
             completion_doc(ctx, flow, role)
         ));
     }
@@ -756,7 +728,7 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
         .map(|reader| {
             let claimed = (0..ctx.input.messages.len())
                 .filter(|&msg| ctx.input.messages[msg].payload.is_some())
-                .filter(|&msg| peer(writer_of(&ctx.input.messages[msg])) == reader)
+                .filter(|&msg| Role::writer_of(&ctx.input.messages[msg]).peer() == reader)
                 .filter(|&msg| Flow::claimed_payload(ctx.input, msg))
                 .collect();
             (reader, claimed)
@@ -771,7 +743,7 @@ fn gen_main_struct(ctx: &Ctx<'_>, flow: &Flow) -> TokenStream {
              `Claimed`: it was read while its sender's static key was known but not \
              yet proven. The {who} releases it {release}.",
             list = list.join(", "),
-            who = word(reader),
+            who = reader.word(),
             release = flow.claim_release(ctx.input, claimed[0]),
         ));
     }
@@ -860,6 +832,8 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
     let privkey = format!("<__HissCP as ::hiss::provider::CryptoKeyProvider<{curve}>>::PrivateKey");
     let pubkey = format!("<{curve} as ::hiss::curve::Curve>::PublicKey");
     let claimed = format!("::hiss::noise::Claimed<&{pubkey}>");
+    // A staged read hands its hook the claim `intro` returned, by reference.
+    let staged_claim = format!("&::hiss::noise::Claimed<{pubkey}>");
 
     // `extern crate hiss;`: see the DH generator (2015-edition consumers).
     let mut out = String::from(
@@ -906,10 +880,15 @@ fn usage_doctest(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> Option
                 i + 1
             ));
             if has_tok(line, Tok::S) {
-                let (arg, ret) = if psk_after_s(line) {
-                    ("psk_for_peer", "::hiss::psk::Psk")
+                // The rule the DH walkthrough follows: a staged read's
+                // decision is `accept_peer`, called on the owned claim
+                // `intro` returns, and its PSK goes to `complete()`.
+                let staged_here = staged && split_read_on(i, line);
+                let (arg, ret) = walkthrough_hook(line, staged_here);
+                let claimed = if staged_here {
+                    staged_claim.as_str()
                 } else {
-                    ("accept_peer", "()")
+                    claimed.as_str()
                 };
                 out.push_str(&format!(
                     "#     {arg}: impl FnOnce(\n#         {claimed},\n\
@@ -1029,6 +1008,12 @@ fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> String
                 i + 1,
                 line.render(),
             ));
+            // The decision the one-shot read takes in its `_with` closure,
+            // in the open, as the DH staged walkthrough shows it.
+            out.push_str(
+                "// `accept_peer` may reject the claim (`Err` aborts here), never trust it.\n\
+                 accept_peer(&claimed_peer)?;\n",
+            );
             if late_psk {
                 out.push_str(
                     "// Choose the PSK by the claimed identity; a wrong one fails `complete`.\n",
@@ -1121,7 +1106,7 @@ fn usage_snippet(ctx: &Ctx<'_>, flow: &Flow, role: Role, staged: bool) -> String
         }
     }
 
-    let peer_known = static_source(ctx.input, peer(role)).is_some();
+    let peer_known = static_source(ctx.input, role.peer()).is_some();
     match completion {
         Completion::Pending => out.push_str(
             "// The peer's static is still a claim: `pending` can `send` (readable only\n\
@@ -1190,7 +1175,7 @@ fn gen_entries(ctx: &Ctx<'_>) -> TokenStream {
              `prologue` is arbitrary context both parties must agree on — it is \
              mixed into the transcript before anything else, and a mismatch fails \
              the first authenticated token. Use `&[]` for none.",
-            word(role),
+            role.word(),
         );
         for ((local, _), line) in params.iter().zip(&ctx.input.pre_messages) {
             let what = if *local {
@@ -1328,7 +1313,7 @@ fn gen_key_accessors(
             }
         });
     }
-    let source = match static_source(ctx.input, peer(role)) {
+    let source = match static_source(ctx.input, role.peer()) {
         Some((None, _)) => "supplied up front via the pre-message argument of the \
                             constructor"
             .to_string(),
@@ -1582,7 +1567,7 @@ fn message_doc(ctx: &Ctx<'_>, flow: &Flow, role: Role, msg: usize, sending: bool
     if msg + 1 == ctx.input.messages.len() {
         doc.push_str(&format!(
             "\n\nThis is the final handshake message: the {} {}.",
-            word(role),
+            role.word(),
             completion_doc(ctx, flow, role)
         ));
     }
@@ -2257,6 +2242,23 @@ mod tests {
         assert!(!psk1.contains("Completing proves nothing"));
         assert!(psk1.contains("which wait in"));
         assert!(psk1.contains("let (payload1, hs) = mid.complete(&psk)?;"));
+        // The staged walkthrough follows the DH one: it decides with
+        // `accept_peer` on the claim `intro` returned, in the open, and
+        // takes no PSK lookup; the one-shot walkthrough keeps the lookup.
+        assert!(psk1.contains("accept_peer(&claimed_peer)?;\\n"), "{psk1}");
+        assert!(psk1.contains(
+            "#     accept_peer: impl FnOnce(\\n\
+             #         &::hiss::noise::Claimed<"
+        ));
+        assert!(!psk1.contains(
+            "#     psk_for_peer: impl FnOnce(\\n\
+             #         &::hiss::noise::Claimed<"
+        ));
+        assert!(psk1.contains(
+            "#     psk_for_peer: impl FnOnce(\\n\
+             #         ::hiss::noise::Claimed<&"
+        ));
+        assert!(ik.contains("accept_peer(&claimed_peer)?;\\n"), "{ik}");
 
         // A `psk` ahead of the `s`: the intro takes the PSK and already fails
         // on a wrong one, so the sentence names the whole read.

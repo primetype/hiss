@@ -94,4 +94,33 @@ hiss::noise! {
     }
 }
 
+// structure_dh_before_static and structure_resent_static twin: the
+// responder's static declared as a pre-message, and sent once — Noise's NK.
+hiss::noise! {
+    pub NKpre<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        <- s
+        ...
+        -> e, es
+        <- e, ee
+    }
+}
+
+// structure_dh_before_ephemeral twin: the initiator's `e` ahead of its `es`.
+hiss::noise! {
+    pub EThenEs {
+        <- s
+        ...
+        -> e, es
+        <- e, ee
+    }
+}
+
+// structure_never_keyed twin: `ee` keys the cipher — Noise's NN.
+hiss::noise! {
+    pub NNkeyed<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        -> e
+        <- e, ee
+    }
+}
+
 fn main() {}

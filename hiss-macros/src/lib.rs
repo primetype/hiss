@@ -81,14 +81,20 @@ use syn::parse_macro_input;
 ///   a re-sent key, a never-keyed cipher) fails to build.
 ///
 /// The macro itself checks, in marker and suite mode, with the error at
-/// the offending token, the message order and two rules about
-/// *encryption*:
+/// the offending token, the message order, the structure that guard
+/// checks, and two rules about *encryption*:
 ///
 /// * **Noise §7.1**: "The first actual handshake message is sent from the
 ///   initiator to the responder. The next message is sent from the
 ///   responder, the next from the initiator, and so on in alternating
 ///   fashion." A pattern is written in canonical form: its first message
 ///   is `->`.
+/// * **Noise §7.3 rules 1 and 2**, as the `WellFormed` guard folds them:
+///   a DH token needs both its keys already sent (a static may come from
+///   a pre-message), and each party sends its `e` and its `s` at most once,
+///   pre-messages included. A pattern that never keys the cipher (no DH
+///   token and no `psk`) is reported at its name. The generated
+///   `WellFormed` assertion stays, as a backstop.
 /// * **Noise §7.3 rule 4**: "After performing a DH between a remote
 ///   public key (either static or ephemeral) and the local static key,
 ///   the local party must not call ENCRYPT() unless it has also

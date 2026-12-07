@@ -1,0 +1,5 @@
+error: the responder sends its static key `s` again at msg 2 (`<-`), after a pre-message: a party sends each of its keys at most once per handshake, pre-messages included (Noise §7.3 rule 2)
+ --> tests/ui_dh/structure_resent_static.rs:9:19
+  |
+9 |         <- e, ee, s
+  |                   ^

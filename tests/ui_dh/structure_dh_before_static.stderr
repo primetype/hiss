@@ -1,0 +1,5 @@
+error: `es` at msg 1 (`->`): the responder's static key is not known yet; add `<- s` as a pre-message or have the responder send `s` earlier. A DH takes two keys already sent, or, for a static, known from a pre-message (Noise §7.3 rule 1)
+ --> tests/ui_dh/structure_dh_before_static.rs:7:15
+  |
+7 |         -> e, es
+  |               ^^

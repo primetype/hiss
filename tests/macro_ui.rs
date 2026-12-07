@@ -55,10 +55,12 @@ fn ui_pq() {
     t.pass("tests/ui_pq_pass/*.rs");
 }
 
-/// Classical (DH) patterns: the Noise rules `noise!` enforces on top of the
-/// `WellFormed` fold — §7.1's message order (the first message from the
-/// initiator, then strict alternation) and pre-message order (the
-/// initiator's written first), §7.3 rule 4 and, for `psk` patterns, §9.3 —
+/// Classical (DH) patterns: the Noise rules `noise!` enforces — §7.1's
+/// message order (the first message from the initiator, then strict
+/// alternation) and pre-message order (the initiator's written first), the
+/// structure of the `WellFormed` fold reported at the offending token
+/// (`structure_*`: §7.3 rules 1 and 2, and a cipher never keyed, at the
+/// pattern name), §7.3 rule 4 and, for `psk` patterns, §9.3 —
 /// and the one-way typestate (Noise §7.4: the recipient of `N`, `K`, `X` and
 /// `Kpsk0` holds a receive-only `TransportRecv`), including the
 /// `#[doc(hidden)]` splitters refusing, at compile time, a handshake driven

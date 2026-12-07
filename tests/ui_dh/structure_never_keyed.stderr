@@ -1,0 +1,5 @@
+error: `Unkeyed` never keys the cipher: it has no DH token (`ee`, `es`, `se`, `ss`) and no `psk`, so its transport keys would derive only from the public protocol name, with neither confidentiality nor authentication; add a DH token
+ --> tests/ui_dh/structure_never_keyed.rs:6:9
+  |
+6 |     pub Unkeyed<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+  |         ^^^^^^^

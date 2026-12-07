@@ -1,0 +1,5 @@
+error: `es` at msg 1 (`->`): the initiator's ephemeral key is not known yet; have the initiator send `e` earlier. A DH takes two keys already sent, or, for a static, known from a pre-message (Noise §7.3 rule 1)
+ --> tests/ui_dh/structure_dh_before_ephemeral.rs:8:12
+  |
+8 |         -> es, e
+  |            ^^
