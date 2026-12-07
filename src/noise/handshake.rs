@@ -63,8 +63,10 @@ where
     /// (`ekem`/`skem` sent), a secret it decapsulated with its own ephemeral
     /// (`ekem` received), or its own ephemeral public key in a PSK pattern.
     /// The KEM support functions refuse to encrypt while the cipher is keyed
-    /// and this is `false` (see `docs/pqnoise.md`). Never read on the DH
+    /// and this is `false` (see [`docs/pqnoise.md`][pqnoise]). Never read on the DH
     /// paths.
+    ///
+    /// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
     pub(crate) own_fresh: bool,
     /// KEM handshakes only: whether this party has sent an `skem` to the
     /// peer's static key — the key in `rs` now: assigning `rs` clears this

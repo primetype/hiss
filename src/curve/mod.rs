@@ -1,20 +1,37 @@
-//! Elliptic curve traits, types, and implementations.
+//! Key-agreement and signing primitives: ML-KEM (KEM), ML-DSA (signatures)
+//! and elliptic curves (DH, signing).
 //!
 //! # Curve trait
 //!
-//! The [`Curve`] trait defines an elliptic curve at the type level —
-//! its name, key sizes, and the concrete types for public keys,
-//! signatures, and shared secrets. Marker types (e.g. [`p256::P256`])
-//! implement it so that generic code can be parameterised over curves
-//! without runtime dispatch.
+//! The [`Curve`] trait defines a key-agreement primitive at the type level
+//! — its name, key sizes, and the concrete types for public keys,
+//! signatures, and shared secrets. Marker types (e.g. [`mlkem::MlKem768`],
+//! [`p256::P256`]) implement it so that generic code can be parameterised
+//! over curves without runtime dispatch.
 //!
 //! # Providers
 //!
 //! *How* a curve's operations are performed lives in [`crate::provider`]:
-//! the [`DhProvider`](crate::provider::DhProvider) /
+//! the [`KemProvider`](crate::provider::KemProvider) trait for ML-KEM, the
+//! [`DhProvider`](crate::provider::DhProvider) /
 //! [`DhProviderAsync`](crate::provider::DhProviderAsync) trait
-//! family, and the backends that implement it — pure software, or
-//! hardware such as the Apple Secure Enclave.
+//! family for the elliptic curves, and the backends that implement them —
+//! pure software, or hardware such as the Apple Secure Enclave.
+//!
+//! # ML-KEM
+//!
+//! [`mlkem`] holds ML-KEM-768 and ML-KEM-1024 (FIPS 203) as key-encapsulation
+//! mechanisms ([`KemCurve`]), software-only. They are the curves of PQNoise
+//! suites: a `noise!` pattern written with the KEM tokens `ekem` and `skem`
+//! runs over them (see [`docs/pqnoise.md`][pqnoise]).
+//!
+//! # ML-DSA
+//!
+//! [`mldsa`] holds ML-DSA-87, the recommended set, and ML-DSA-65 (FIPS 204)
+//! as signature schemes ([`SigningCurve`]), software-only, signed through
+//! [`MlDsaSigner`](crate::provider::MlDsaSigner). They are not suite types:
+//! the Noise handshake never signs, and a `noise!` pattern cannot run over
+//! them.
 //!
 //! # P-256 backends
 //!
@@ -43,21 +60,6 @@
 //! big-endian x-coordinate), at 48 and 66 bytes; unlike P-256, their public
 //! keys' `from_bytes` also rejects trailing bytes.
 //!
-//! # ML-KEM
-//!
-//! [`mlkem`] holds ML-KEM-768 and ML-KEM-1024 (FIPS 203) as key-encapsulation
-//! mechanisms ([`KemCurve`]), software-only. They are the curves of PQNoise
-//! suites: a `noise!` pattern written with the KEM tokens `ekem` and `skem`
-//! runs over them (see `docs/pqnoise.md`).
-//!
-//! # ML-DSA
-//!
-//! [`mldsa`] holds ML-DSA-87, the recommended set, and ML-DSA-65 (FIPS 204)
-//! as signature schemes ([`SigningCurve`]), software-only, signed through
-//! [`MlDsaSigner`](crate::provider::MlDsaSigner). They are not suite types:
-//! the Noise handshake never signs, and a `noise!` pattern cannot run over
-//! them.
-//!
 //! # Curve families
 //!
 //! A [`Protocol`](crate::noise::Protocol) ties its pattern to its curve
@@ -65,6 +67,8 @@
 //! [`DhCurve`], one built from KEM tokens a [`KemCurve`]. Every `DhCurve` and
 //! every `KemCurve` belongs to its family automatically; a curve
 //! implementation has nothing to add.
+//!
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
 pub mod ed25519;
 pub mod mldsa;
@@ -107,6 +111,10 @@ pub trait Curve {
     type Error: std::error::Error + Send + Sync + 'static;
 
     /// The public key type for this curve.
+    ///
+    /// A handshake [`noise!`](crate::noise!) generates also needs it to be
+    /// `AsRef<[u8]>` (its canonical encoding, as written on the wire); every
+    /// curve in this crate is.
     type PublicKey: Clone;
 
     /// Deserialise a public key from its canonical byte representation.
@@ -123,6 +131,10 @@ pub trait DhCurve: Curve {
     const DHLEN: usize;
 
     /// The shared secret type produced by ECDH on this curve.
+    ///
+    /// A handshake [`noise!`](crate::noise!) generates also needs it to be
+    /// `AsRef<[u8]>` (the `DHLEN` bytes it mixes); every curve in this crate
+    /// is.
     type SharedSecret;
 }
 

@@ -62,6 +62,10 @@ fn noise_hkdf_3<H: Hash>(ck: &[u8], ikm: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
 /// Maintains the chaining key (`ck`), handshake hash (`h`), and an
 /// embedded [`CipherState`] that is used for encrypting static keys
 /// and payloads once keying material has been established.
+///
+/// Internal to the handshake: it cannot be keyed from outside hiss (every
+/// mixing operation is crate-private). Use [`Transport`](super::Transport)
+/// for records.
 pub struct SymmetricState<Ci: Cipher, H: Hash> {
     /// Chaining key — updated by each `mix_key` call.
     ck: Vec<u8>,

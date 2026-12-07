@@ -1,8 +1,9 @@
-//! Pre-shared key type for the `Noise_*psk*` patterns.
+//! Pre-shared key type for the patterns with a `psk` token (`Kpsk0`,
+//! `IKpsk1`, `pqIKpsk1`).
 //!
 //! A [`Psk`] is a 32-byte symmetric secret established out of band
-//! (e.g. a physical pairing / QR trust ceremony) and used in every
-//! subsequent `Noise_IKpsk1` session between a pair of devices. It is
+//! (e.g. at an enrolment ceremony: a physical pairing or a QR code) and
+//! reused in every later session between the same pair of peers. It is
 //! zeroed on drop to prevent lingering in memory.
 
 use rand_core::CryptoRng;
@@ -10,8 +11,8 @@ use std::fmt;
 
 /// A 32-byte pre-shared key.
 ///
-/// Zeroed on drop. Cannot be displayed (use [`Debug`] for
-/// diagnostics, which shows the hex encoding).
+/// Zeroed on drop. Neither `Display` nor `Debug` reveals the bytes: there is
+/// no `Display`, and `Debug` prints `Psk(..)`.
 #[derive(Clone)]
 pub struct Psk([u8; Self::SIZE]);
 
@@ -20,6 +21,12 @@ impl Psk {
     pub const SIZE: usize = 32;
 
     /// Wrap existing bytes into a `Psk`.
+    ///
+    /// Use this to load a PSK provisioned out of band. The bytes must be a
+    /// uniformly random 32-byte secret (for example, made once with
+    /// [`Psk::generate`] at enrolment and stored as a secret); never a
+    /// constant, a password, or a hash of a password or short code. A PSK
+    /// anyone can guess adds nothing to the handshake.
     #[inline]
     pub fn from_bytes(bytes: [u8; Self::SIZE]) -> Self {
         Self(bytes)
@@ -91,8 +98,10 @@ mod tests {
         assert_ne!(*psk.as_bytes(), [0u8; 32]);
     }
 
+    /// The crate's own test builds print the hex (the `cfg(test)` impl above);
+    /// every other build prints `Psk(..)`.
     #[test]
-    fn debug_shows_hex() {
+    fn test_only_debug_shows_hex() {
         let psk = Psk::from_bytes([0xAB; 32]);
         let dbg = format!("{psk:?}");
         assert!(dbg.starts_with("Psk(\""));

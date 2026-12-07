@@ -33,7 +33,7 @@
 //! always has.
 //!
 //! The KEM helpers enforce, at run time, the rules `noise!` checks for KEM
-//! patterns at expansion (see `docs/pqnoise.md`):
+//! patterns at expansion (see [`docs/pqnoise.md`][pqnoise]):
 //!
 //! * **own freshness** — while the cipher is keyed, nothing is encrypted
 //!   (an `s`, an `skem` ciphertext, a payload) and no transport is split
@@ -55,6 +55,8 @@
 //! leaves the handshake half-advanced and it **must be dropped**. The
 //! macro-generated states enforce this by ownership — every token method
 //! consumes `self`.
+//!
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
 use super::Protocol;
 use super::buffers::{RecvBuffer, SendBuffer};

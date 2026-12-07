@@ -91,6 +91,9 @@ fn main() -> Result<(), BoxError> {
     // The server's static key pair; its *public* half is pre-shared with
     // the device (the `<- s` pre-message). The server records the device's
     // public key with the PSK it issued to that device.
+    //
+    // `StdRng` is `Send`, which moving the server's provider into
+    // `std::thread::spawn` requires; `rand::rng()` is `!Send`.
     let mut server_provider = Provider::new(rand::make_rng::<StdRng>());
     let server_static = server_provider.generate::<MlKem768>()?;
     let server_pub = server_provider.public(&server_static)?;

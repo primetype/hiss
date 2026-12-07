@@ -8,11 +8,12 @@
 //! checks) is generated from it.
 //!
 //! These built-ins are **suite-generic markers**: combine one with a
-//! concrete suite through [`Noise<P, Cu, Ci, H>`](super::Noise). To get
-//! a suite-pinned handshake with a generated sans-io state machine
-//! (fixed-size messages, one method per handshake message), invoke
-//! [`noise!`](crate::noise!) yourself, naming a suite — and note that
-//! your pattern's *name* is part of the protocol identity, so a
+//! concrete suite through [`Noise<P, Cu, Ci, H>`](super::Noise) for its
+//! sizes and protocol name. A marker has no constructors and cannot run a
+//! handshake. To get a suite-pinned handshake with a generated sans-io
+//! state machine (fixed-size messages, one method per handshake message),
+//! invoke [`noise!`](crate::noise!) yourself, naming a suite — and note
+//! that your pattern's *name* is part of the protocol identity, so a
 //! handshake defined under your own name only completes against peers
 //! speaking exactly that protocol.
 
@@ -523,13 +524,15 @@ pub mod pq {
     //! the same name, as defined by Angel et al., *Post Quantum Noise*
     //! (CCS 2022), with the token processing of the authors' reference
     //! implementation and its descendants — written down, with every
-    //! deviation from the paper, in hiss's `docs/pqnoise.md`. Combine one
-    //! with an ML-KEM parameter set
+    //! deviation from the paper, in hiss's [`docs/pqnoise.md`][pqnoise].
+    //! Combine one with an ML-KEM parameter set
     //! ([`MlKem768`](crate::noise::MlKem768) or
     //! [`MlKem1024`](crate::noise::MlKem1024)) — used for both the
-    //! ephemeral and the static keys — through
-    //! [`Noise<P, Cu, Ci, H>`](super::super::Noise), or define a
-    //! suite-pinned state machine with [`noise!`](crate::noise!).
+    //! ephemeral and the static keys — and declare it with
+    //! [`noise!`](crate::noise!), which generates the state machine; a
+    //! marker has no constructors, and
+    //! [`Noise<P, Cu, Ci, H>`](super::super::Noise) gives only its sizes and
+    //! protocol name. Start with [`PqXX`].
     //!
     //! The wire names carry the `pq` prefix (`Noise_pqXX_MLKEM768_…`), a
     //! convention shared with other implementations, not a standard: PQNoise
@@ -556,6 +559,8 @@ pub mod pq {
     //! ([`Hedged`](crate::provider::Hedged), with
     //! [`HedgedKem`](crate::provider::HedgedKem)) is available and
     //! unreviewed.
+    //!
+    //! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
     hiss_macros::noise! {
         /// `pqN` — one-way: the sender knows the recipient's static key; no

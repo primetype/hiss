@@ -7,25 +7,21 @@
 //! # Wire size computation
 //!
 //! The [`WireSize`] trait computes the exact byte size of a token
-//! list at compile time. Only two tokens contribute bytes to the
-//! wire:
+//! list at compile time. Four tokens contribute bytes to the wire:
+//! `E` and `S`, and in PQNoise `Ekem` and `Skem`:
 //!
 //! - **`E`** — always `PUBLIC_KEY_SIZE` (plaintext ephemeral).
 //! - **`S`** — `PUBLIC_KEY_SIZE` if unkeyed, or
 //!   `PUBLIC_KEY_SIZE + TAG_SIZE` if a cipher key has been
-//!   established by a preceding DH or PSK token.
-//!
-//! DH tokens (`Ee`, `Es`, `Se`, `Ss`) and `Psk` contribute zero
-//! bytes but transition the symmetric state to *keyed*. This
-//! transition is monotonic — once keyed, it stays keyed.
-//!
-//! The two key-encapsulation tokens of a PQNoise pattern carry a KEM
-//! ciphertext and key the state:
-//!
+//!   established by a preceding DH, KEM or PSK token.
 //! - **`Ekem`** — always `CIPHERTEXT_SIZE` (the ciphertext to the peer's
 //!   ephemeral travels in the clear).
 //! - **`Skem`** — `CIPHERTEXT_SIZE` if unkeyed, or
 //!   `CIPHERTEXT_SIZE + TAG_SIZE` if keyed.
+//!
+//! The two KEM tokens also transition the symmetric state to *keyed*. The
+//! DH tokens (`Ee`, `Es`, `Se`, `Ss`) and `Psk` contribute zero bytes but
+//! do the same. This transition is monotonic — once keyed, it stays keyed.
 //!
 //! The DH tokens are implemented only over a
 //! [`DhCurve`] and the KEM tokens only over a
@@ -62,6 +58,9 @@ pub struct Se;
 pub struct Ss;
 
 /// Inject a pre-shared key into the handshake state.
+///
+/// The handshake token, not the key: the pre-shared key is
+/// [`hiss::psk::Psk`](crate::psk::Psk).
 pub struct Psk;
 
 /// Encapsulate to the peer's **ephemeral** KEM key (PQNoise `ekem`).
@@ -69,7 +68,9 @@ pub struct Psk;
 /// The sender encapsulates to the peer's ephemeral public key and sends the
 /// ciphertext in the clear; both sides `MixHash` the ciphertext, then
 /// `MixKey` the shared secret. The receiver decapsulates with its own
-/// ephemeral, which is then destroyed. See `docs/pqnoise.md`.
+/// ephemeral, which is then destroyed. See [`docs/pqnoise.md`][pqnoise].
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 pub struct Ekem;
 
 /// Encapsulate to the peer's **static** KEM key (PQNoise `skem`).
@@ -77,7 +78,9 @@ pub struct Ekem;
 /// The sender encapsulates to the peer's static public key, sends the
 /// ciphertext with `EncryptAndHash` (in the clear, plus `MixHash`, while the
 /// cipher is unkeyed), then `MixKeyAndHash`es the shared secret. The
-/// receiver decapsulates with its static key. See `docs/pqnoise.md`.
+/// receiver decapsulates with its static key. See [`docs/pqnoise.md`][pqnoise].
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 pub struct Skem;
 
 // ── Type-level list ─────────────────────────────────────────────

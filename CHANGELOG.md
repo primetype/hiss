@@ -192,6 +192,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is off by default; `SECURITY.md`, the README and
   `tests/vectors/wycheproof/PROVENANCE.md` list the 72 Wycheproof
   HKDF-SHA-512 vectors the generator's HKDF core is run against.
+- **`Psk` docs say what a PSK must be, and what `Debug` prints.** The `psk`
+  module names every pattern that takes one (`Kpsk0`, `IKpsk1`,
+  `pqIKpsk1`); `Psk::from_bytes` says the bytes must be a uniformly random
+  secret made at enrolment, never a constant, a password or a hash of one;
+  and the type's doc no longer says `Debug` shows the hex encoding, which
+  only the crate's own test build did: `Debug` prints `Psk(..)`. The
+  classical ceremony example made its PSK from a constant and now generates
+  it, as the post-quantum one does; both ceremony examples say why they use
+  `StdRng`. The unit test that checks the test-only hex output is renamed
+  to say so.
+- **`examples/tcp_xx_channel.rs` runs over X25519.** The classical XX
+  example ran `Noise_XX_P256_ChaChaPoly_BLAKE2b`, which a stock Noise peer
+  does not speak; it now runs `Noise_XX_25519_ChaChaPoly_BLAKE2b` and says
+  that with a classical peer the whole suite is the peer's.
+- **`SessionId` is documented as the Noise handshake hash.** It is exactly
+  `h` after the final handshake message, the value `snow` returns from
+  `get_handshake_hash()`, usable as channel binding; the docs said only
+  "derived from" it.
+- **ML-KEM static keys: persisting and sharing.** The `mlkem` module and
+  `to_seed` say how to persist a static key (store the seed as a secret,
+  rebuild it with `from_seed`, compare the public key and a digest of the
+  seed pinned at enrolment), with a doctest; `duplicate()` and the module
+  docs point to `SharedKem` for one copy shared by every handshake.
+- **Smaller corrections.** The `hiss::noise::pattern::pq` docs say a marker
+  has no constructors and is declared with `noise!`, and to start with
+  `pqXX`; the handshake token `hiss::noise::Psk` says it is not the key;
+  the Secure Enclave bullet in `hiss::noise` no longer says it may prompt
+  for biometrics (its keys use usage-only access control); the
+  architecture text no longer describes per-token methods that do not
+  exist, and the wire-size text counts four tokens that carry bytes, not
+  two; five `HandshakeError` variants say a `noise!` handshake never
+  returns them; `CipherState` and `SymmetricState` say they cannot be keyed
+  from outside hiss; `Curve::PublicKey` and `DhCurve::SharedSecret` name
+  the `AsRef<[u8]>` a handshake needs; the `curve` module leads with
+  ML-KEM. The mentions of `docs/pqnoise.md` in `hiss::noise` and
+  `hiss::curve` are now links.
 
 ## [0.5.2] - 2026-12-06
 

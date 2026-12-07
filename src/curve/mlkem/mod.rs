@@ -5,7 +5,7 @@
 //! not [`DhCurve`](super::DhCurve): they are the curves of **PQNoise**
 //! suites, whose patterns are written with the KEM tokens `ekem` and `skem`
 //! (see [`noise::pattern::pq`](crate::noise::pattern::pq) and
-//! `docs/pqnoise.md`). A [`Protocol`] ties its pattern's family to its
+//! [`docs/pqnoise.md`][pqnoise]). A [`Protocol`] ties its pattern's family to its
 //! curve's, so a DH pattern over an ML-KEM marker does not compile. This
 //! module provides the primitive layer: the parameter sets, their key and
 //! ciphertext types, and the [`KemProvider`] operations through
@@ -49,7 +49,23 @@
 //! and passes each handshake a
 //! [`duplicate`](MlKem768PrivateKey::duplicate): the same key pair in a
 //! heap allocation of its own, copied from the original's, with no seed
-//! expansion, no second pairwise consistency test and no RNG draw.
+//! expansion, no second pairwise consistency test and no RNG draw. That is
+//! one way to reuse it; to keep a single copy of the secret for every
+//! handshake, wrap the provider in [`SharedKem`](crate::provider::SharedKem),
+//! hold the key in a [`SharedKemStatic`](crate::provider::SharedKemStatic),
+//! and give each handshake a
+//! [`handle`](crate::provider::SharedKemStatic::handle) instead.
+//!
+//! To persist a static key, generate it once and store its
+//! [`to_seed`](MlKem768PrivateKey::to_seed) (64 secret bytes) as a secret:
+//! in an OS keystore, or in a file with mode 0600 excluded from backups. At
+//! every start-up, rebuild it with
+//! [`from_seed`](MlKem768PrivateKey::from_seed) and check it against what
+//! you pinned at enrolment, somewhere the seed's store cannot rewrite: the
+//! public key, and a digest of the whole seed, since the seed's second half
+//! `z` does not show in the public key. `to_seed` shows how. On macOS and
+//! iOS, the companion crate `hiss-apple` can keep a static ML-KEM key in the
+//! Secure Enclave instead.
 //!
 //! # Validation
 //!
@@ -103,6 +119,7 @@
 //! [`Protocol`]: crate::noise::Protocol
 //! [`KemProvider`]: crate::provider::KemProvider
 //! [`EphemeralOnly`]: crate::provider::EphemeralOnly
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
 #[cfg(test)]
 mod acvp;
@@ -555,6 +572,32 @@ macro_rules! mlkem_set {
             ///
             /// Secret material, returned by reference so no copy leaves the
             /// key unless the caller makes one.
+            ///
+            /// To persist a static key, store this as a secret (an OS
+            /// keystore, or a file with mode 0600 excluded from backups) and
+            /// rebuild the key with [`from_seed`](Self::from_seed). Pin the
+            /// public key and a digest of the whole seed at enrolment,
+            /// somewhere the seed's store cannot rewrite, and compare both
+            /// after loading: the seed's second half `z` does not show in the
+            /// public key.
+            ///
+            /// ```
+            #[doc = concat!("use hiss::curve::mlkem::", stringify!($private), ";")]
+            /// use hiss::noise::{Blake2b, Hash};
+            ///
+            /// // Once, at enrolment.
+            #[doc = concat!("let key = ", stringify!($private), "::generate(rand::rng())?;")]
+            /// let stored = key.to_seed().to_vec(); // stands in for a keystore entry
+            /// let pinned_public = key.public_key().clone();
+            /// let pinned_digest = Blake2b::hash(key.to_seed());
+            ///
+            /// // At every start-up.
+            #[doc = concat!("let seed: &[u8; ", stringify!($private), "::SEED_SIZE] = stored.as_slice().try_into()?;")]
+            #[doc = concat!("let key = ", stringify!($private), "::from_seed(seed)?;")]
+            /// assert_eq!(key.public_key(), &pinned_public);
+            /// assert_eq!(Blake2b::hash(key.to_seed()), pinned_digest);
+            /// # Ok::<(), Box<dyn std::error::Error>>(())
+            /// ```
             pub fn to_seed(&self) -> &[u8; SEED] {
                 &self.secret.seed
             }
@@ -579,7 +622,11 @@ macro_rules! mlkem_set {
             /// It is the same key pair, not an independent one: it has the
             /// same seed and decapsulates every ciphertext, rejected ones
             /// included, to the same secret. Each duplicate is one more copy
-            /// of the secret in memory for as long as it lives.
+            /// of the secret in memory for as long as it lives. To keep a
+            /// single copy of the secret for every handshake, wrap the
+            /// provider in [`SharedKem`](crate::provider::SharedKem) and give
+            /// each handshake a
+            /// [`handle`](crate::provider::SharedKemStatic::handle) instead.
             ///
             /// ```
             #[doc = concat!("use hiss::curve::mlkem::", stringify!($private), ";")]

@@ -22,6 +22,10 @@ pub(crate) const MAX_MESSAGE_LEN: usize = 65535;
 ///
 /// An "empty" CipherState (no key) passes data through in plaintext,
 /// as required by the Noise specification for pre-keyed messages.
+///
+/// Internal to the handshake: it cannot be keyed from outside hiss, so the
+/// only one you can build is [`empty`](Self::empty). Use
+/// [`Transport`](super::Transport) for records.
 pub struct CipherState<Ci: Cipher> {
     /// `k` in the Noise spec — the cipher's **expanded** key, built once by
     /// [`Cipher::key`] and reused for every message under it. `None` means

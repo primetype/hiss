@@ -80,6 +80,9 @@ fn main() -> Result<(), BoxError> {
     // The server's static key pair; its *public* half is pre-shared with
     // the device (Ceremony's `<- s` pre-message). The per-device PSK was
     // established at enrolment time.
+    //
+    // `StdRng` is `Send`, which moving the server's provider into
+    // `std::thread::spawn` requires; `rand::rng()` is `!Send`.
     let mut server_provider = Provider::new(rand::make_rng::<StdRng>());
     let server_static = server_provider.generate::<X25519>()?;
     let server_pub = server_provider.public(&server_static)?;
@@ -88,7 +91,10 @@ fn main() -> Result<(), BoxError> {
     let device_static = device_provider.generate::<X25519>()?;
     let device_pub = device_provider.public(&device_static)?;
 
-    let psk = Psk::from_bytes([0x42; 32]);
+    // Made once from a CSPRNG at enrolment and stored as a secret on both
+    // sides. Never a constant: a PSK anyone can read off this source would
+    // reduce IKpsk1 to IK.
+    let psk = Psk::generate(rand::make_rng::<StdRng>());
 
     // ── Wire ─────────────────────────────────────────────────────
     let listener = TcpListener::bind("127.0.0.1:0")?;

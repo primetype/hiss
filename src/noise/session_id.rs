@@ -1,9 +1,10 @@
 //! Session identity — unique identifier for a Noise session.
 //!
-//! Every completed Noise handshake yields a [`SessionId`] derived from
-//! the handshake hash. Both peers in the same session produce the same
-//! identifier, so it can be compared out-of-band to confirm that no
-//! man-in-the-middle is present.
+//! Every completed Noise handshake yields a [`SessionId`]: exactly the
+//! Noise handshake hash `h` after the final handshake message (Noise §5.2),
+//! with no further derivation. Both peers in the same session produce the
+//! same identifier, so it can be compared out-of-band to confirm that no
+//! man-in-the-middle is present, or used as channel binding.
 //!
 //! This type carries the raw identifier bytes only. Any human-facing
 //! representation (verbal phrase, visual glyph, short authentication
@@ -11,9 +12,13 @@
 
 use std::fmt;
 
-/// Unique identifier for a Noise session, derived from the handshake hash.
+/// Unique identifier for a Noise session: the Noise handshake hash.
 ///
-/// Both peers in a completed handshake produce the same `SessionId`.
+/// Exactly the handshake hash `h` after the final handshake message (Noise
+/// §5.2): [`Hash::HASH_LEN`](crate::noise::Hash::HASH_LEN) bytes, the value
+/// `snow` returns from `get_handshake_hash()`, pinned by the replays of the
+/// `snow`, cacophony and PQNoise test vectors. Public, the same on both
+/// peers, usable as channel binding.
 ///
 /// # Equality is not constant-time
 ///

@@ -32,7 +32,7 @@
 //! not imply hiss's security rules for KEM patterns — at most one `ekem`
 //! per ephemeral, every static eventually targeted by an `skem`, and a
 //! party never encrypting before it has mixed fresh material of its own
-//! (`docs/pqnoise.md`). Those are checked by `noise!` at expansion and, for
+//! ([`docs/pqnoise.md`][pqnoise]). Those are checked by `noise!` at expansion and, for
 //! the run-time ones, by the handshake engine as it runs.
 //!
 //! Pre-messages run first from the all-`False` start state, then the
@@ -48,6 +48,8 @@
 //! ways: the `noise!` macro emits a `WellFormed` assertion at a pattern's
 //! definition site, and the [`Protocol`](super::Protocol) impl requires it,
 //! so an ill-formed pattern can never parameterise a handshake.
+//!
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
 use std::marker::PhantomData;
 

@@ -36,6 +36,9 @@
 //! assert_eq!(proto.to_string(), "Noise_pqXX_MLKEM768_ChaChaPoly_BLAKE2b");
 //! ```
 //!
+//! The glob brings in the handshake *token* [`Psk`], not the key: the
+//! pre-shared key is [`hiss::psk::Psk`](crate::psk::Psk).
+//!
 //! Because every component is a ZST, `Noise` itself is zero-sized and
 //! all sizes are available as `const` at compile time:
 //!
@@ -78,11 +81,11 @@
 //! A classical pattern, for peers that speak classical Noise, encodes the
 //! same way with its Diffie–Hellman tokens (`Es`, `Ee`, `Se`, `Ss`).
 //!
-//! The compiler monomorphises the handshake state machine over these
-//! types. Each token method peels one element from the Cons-list,
-//! so the type system tracks exactly where we are in the protocol.
-//! Calling tokens out of order, skipping a token, or processing
-//! messages in the wrong direction is a compile error.
+//! These types are what the compile-time checks fold over: [`WellFormed`]
+//! (Noise §7.3 validity), [`WireSize`] (exact message sizes) and the curve
+//! family. The state machine itself is generated per message by
+//! [`noise!`](crate::noise!) (§4 below), so calling a message out of order
+//! or in the wrong direction is a compile error.
 //!
 //! ## 3. Pre-messages
 //!
@@ -152,7 +155,8 @@
 //!   resolves immediately.
 //! - **Secure Enclave** (Apple Security framework; P-256, classical
 //!   patterns only) — the blocking Security-framework calls run on the
-//!   calling thread; may prompt for biometric authentication.
+//!   calling thread; keys use usage-only access control
+//!   (`PRIVATE_KEY_USAGE`), so no per-use biometric or password prompt.
 //!
 //! For a PQNoise pattern, Secure Enclave custody of a static ML-KEM key
 //! is the companion crate `hiss-apple`, not this provider.

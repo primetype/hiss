@@ -26,7 +26,9 @@
 //! `into_unverified()` call, not the read that follows it.
 //!
 //! Which values are claimed, pattern by pattern, is listed in
-//! `docs/pqnoise.md`.
+//! [`docs/pqnoise.md`][pqnoise].
+//!
+//! [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 
 use std::fmt;
 
