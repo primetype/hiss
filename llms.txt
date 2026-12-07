@@ -25,6 +25,7 @@ below is copied word for word from the guide, docs/choosing.md.
   - "If `confirm` rejects the record, tear the session down."
   - `SharedKem`, one static ML-KEM key for every handshake of a responder: "`SharedKem` does not change what a handshake proves, or anything on the wire."
   - `Hedged` and `HedgedKem`, randomness hardening: "Both are opt-in and unreviewed. Neither protects a party whose whole state repeats"
+  - Datagrams, [`hiss::noise::datagram`](https://docs.rs/hiss/latest/hiss/noise/datagram/): "A `PendingTransport` has no datagram conversion: take the `Transport` with `into_unverified()`, then `into_datagram()`." "Until a record from the peer opens under the transport's receive key, `remote_static()` is only the key the peer claimed"
   - ML-DSA: "The Noise handshake never signs: PQNoise authenticates with ML-KEM, and no `hiss` handshake message carries a signature." "ML-DSA-87 beside ML-KEM-1024 is the recommended pairing." "ML-DSA-65 beside ML-KEM-768 is offered as a choice, not as the recommendation"
 - [Quickstart](https://docs.rs/hiss/latest/hiss/#quickstart): `pqXX` end to end, in four compiled steps.
 - [`noise!`](https://docs.rs/hiss/latest/hiss/macro.noise.html): the pattern notation, wire names, and the API it generates.

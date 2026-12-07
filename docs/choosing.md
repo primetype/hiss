@@ -78,9 +78,9 @@ claimed, never that it is a key you trust: that check is yours (see
 | Anonymous client; the server proves who it is, but the client does not hold its key in advance | `pqNX` | 3 messages. Only the server is proven, by its first transport record: the client finishes first, holding a `PendingTransport`. The server's static key goes in message 2. |
 | The client proves who it is; the server need not | `pqXN` | 4 messages. Only the client is proven, by its first transport record: the server finishes first, holding a `PendingTransport`. |
 | Nothing arranged in advance, and the initiator's identity need not be private | `pqIX` | 3 messages. The initiator's static key goes out in the clear in message 1. Here it is the initiator that finishes first, holding a `PendingTransport`: the responder is proven only by its first transport record. |
-| A single sealed message to a known public key, no reply | `pqN` | 1 message. The sender is anonymous. Nothing it carries, the transport data after it included, has forward secrecy against a later compromise of the recipient's static key. No replay protection. |
+| A single sealed message to a known public key, no reply | `pqN` | 1 message. The sender is anonymous. Nothing it carries, the transport data after it included, has forward secrecy against a later compromise of the recipient's static key. No replay protection. The sender's half is a `TransportSend` and the recipient's a `TransportRecv`, with `encrypt` and `decrypt` where a `Transport` has `send` and `receive`. Context both sides agree on, such as what the message is for, goes in the prologue: a mismatch fails the recipient's `read_message_1`. |
 | No authentication in the handshake | `pqNN` | 2 messages. Proves neither side: use it only with authentication layered on top. |
-| The peer speaks only classical Noise | the classical pattern of the same letters (`XX`, `IK`, `IKpsk1`, `XK`, `KK`, `NK`, `NX`, `XN`, `IX`, `N`, `NN`) | Its properties are the classical pattern's, not the row's: see the README's classical tables. The suite is the peer's too (below). |
+| The peer speaks only classical Noise | the classical pattern of the same letters (`XX`, `IK`, `IKpsk1`, `XK`, `KK`, `NK`, `NX`, `XN`, `IX`, `N`, `NN`) | Its properties are the classical pattern's, not the row's: see [SECURITY.md], § Per-pattern security properties: classical patterns. The suite is the peer's too (below). |
 
 In `pqXX`, `pqIK`, `pqIKpsk1`, `pqXK` and `pqKK` the responder finishes first,
 holding a `PendingTransport`: the initiator is proven by its first transport
@@ -207,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | KEM | **`MlKem768`** (ML-KEM-768, NIST security category 3), for its smaller messages | `MlKem1024` (ML-KEM-1024, category 5), the larger parameter set, when a peer or a policy requires it. With empty payloads a whole handshake is 37% to 44% larger, pattern by pattern (a single message, 31% to 44%): `pqXX` sends 9520 bytes in all, against 6928 ([docs/pqnoise.md], § Message sizes). |
 | Cipher | **`ChaChaPoly`** | `AesGcm` when a peer requires it or you have measured it faster on your hardware. |
 | Hash | **`Blake2b`** | `Sha256`, `Sha512` or `Blake2s` when a peer requires it. With `X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`). |
-| Randomness | a CSPRNG you choose: `hiss` never picks one | Where the process can be forked, read the system at every draw, `hiss::rand_core::UnwrapErr(SysRng)`, or reseed in the child: a generator seeded earlier and kept in the process, such as `rand::rng()` or a `StdRng`, continues from the same state in a forked child, a restored snapshot or a cloned image and draws the same values again, and a party that draws the same values again has no protection from `hiss` ([SECURITY.md], § Randomness requirements). |
+| Randomness | a CSPRNG you choose: `hiss` never picks one | Where the process can be forked, read the system at every draw, `hiss::rand_core::UnwrapErr(SysRng)`, or reseed in the child; that is for the generator only: a handshake or a session copied by the fork is in each copy what it was, with the same keys and nonce counters ([SECURITY.md], § Adversary). A generator seeded earlier and kept in the process, such as `rand::rng()` or a `StdRng`, continues from the same state in a forked child, a restored snapshot or a cloned image and draws the same values again, and a party that draws the same values again has no protection from `hiss` ([SECURITY.md], § Randomness requirements). |
 | Curve (classical peers only) | the peer's | `X25519` and `X448` are the Noise specification's own curves (`25519`, `448`); `P256` is the one curve `AppleSecureEnclave` speaks; `P384` and `P521` are for a peer or a policy that requires a NIST curve above P-256, and no other Noise implementation is known to speak them. |
 | Wire name | the pattern's own name | After `as` for a PQNoise pattern, where it must start with `pq`; for a classical pattern, as the identifier or after `as`. Any other classical name interoperates with nothing but itself. |
 
@@ -257,7 +257,8 @@ whole state repeats": a forked process, a restored snapshot or a cloned machine
 in which the system source repeats as well.
 
 - **Use:** a `HedgedSeed` made once per device from 32 bytes of full entropy,
-  kept on that device alone (never synchronised, backed up or restored onto
+  never derived from anything guessable, used for nothing else (it is not an
+  identity key), kept on that device alone (never synchronised, backed up or restored onto
   another device); `Hedged` over a source that reads the system at every draw,
   `UnwrapErr(SysRng)`, never a generator seeded earlier; for PQNoise,
   `HedgedKem` around the provider; for a classical handshake, `Hedged` as
@@ -293,8 +294,10 @@ hiss::noise! {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Once per device: 32 bytes from the system, stored as a secret on this
-    // device alone.
+    // Drawn here for illustration only. A device draws its 32 bytes once,
+    // stores them as a secret on that device alone, and loads them from that
+    // storage at every start: `from_bytes` is the only way back in, and a
+    // seed drawn at every run is not one the device keeps.
     let mut bytes = [0u8; HedgedSeed::SIZE];
     SysRng.try_fill_bytes(&mut bytes)?;
     let seed = HedgedSeed::from_bytes(&bytes)?;
@@ -317,7 +320,9 @@ generates its keys and signs, hedged, in software. ML-DSA-87 beside ML-KEM-1024
 is the recommended pairing. ML-DSA-65 beside ML-KEM-768 is offered as a choice,
 not as the recommendation; ML-DSA-44 is not offered. A signing domain, the
 FIPS 204 context string, is declared with `mldsa_context!` and named in the
-scheme (`MlDsa87<Release>`); there is no default. What `hiss` signs is the
+scheme (`MlDsa87<Release>`); there is no default. Choose a domain once, make
+it specific to one purpose, and never change it: two domain types with the
+same bytes are one domain, and a key is not bound to a domain. What `hiss` signs is the
 bytes it is given: binding a signature to a handshake, key distribution and any
 certificate format are yours.
 
@@ -352,6 +357,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   Without that check the channel is encrypted to a stranger.
 - A `Claimed` value is a claim: reject on it, never act on it.
   Once the peer is proven, release it with `Transport::vouch`.
+- A classical pattern's hook receives the peer's public key itself (for
+  `X25519`, a `&X25519PublicKey`), not a `Claimed`: check it the same way.
+  The bare type does not mean the key is proven: `hiss` does not encode in
+  its types what a classical handshake proves ([SECURITY.md], § In scope).
 - A `PendingTransport` can `send`, with only weak forward secrecy, but cannot
   receive: `confirm` the peer's first record, which proves the peer.
   If `confirm` rejects the record, tear the session down.
@@ -366,6 +375,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   resynchronise.
 - Over datagrams, `into_datagram` keeps no replay window: track the counters
   you have accepted yourself.
+- A `PendingTransport` has no datagram conversion: take the `Transport` with
+  `into_unverified()`, then `into_datagram()`. Until a record from the peer
+  opens under the transport's receive key, `remote_static()` is only the key
+  the peer claimed, what this side sends has weak forward secrecy, and the
+  handshake's `Claimed` values are unproven
+  ([docs/pqnoise.md], § Deferred authentication).
 - Rekeying is optional and never automatic, and the 64-bit nonce never needs
   it. Both ends must rekey a direction after the same record in that
   direction. `Transport::rekey` changes both directions at once, so with
