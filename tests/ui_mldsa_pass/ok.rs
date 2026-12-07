@@ -37,7 +37,7 @@ fn main() {
     // signature does not verify.
     let e = SigningProvider::<MlDsa87<NoContext>>::sign(&signer, &key, b"m").unwrap();
     assert!(key.public_key().verify(&e, b"m"));
-    let relabelled = MlDsa87Signature::<Release>::from_bytes(e.to_bytes()).unwrap();
+    let relabelled = MlDsa87Signature::<Release>::from_bytes(e.as_bytes()).unwrap();
     assert!(!key.public_key().verify(&relabelled, b"m"));
 
     // Twin of `wrong_set.rs`: an ML-DSA-65 key given to the ML-DSA-65 impl.

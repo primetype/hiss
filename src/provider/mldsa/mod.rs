@@ -75,7 +75,7 @@ const DRAW: usize = 32;
 /// let public = key.public_key().clone();
 ///
 /// let signature = SigningProvider::<Scheme>::sign(&signer, &key, b"manifest bytes")?;
-/// let wire: &[u8; 4627] = signature.to_bytes();
+/// let wire: &[u8; 4627] = signature.as_bytes();
 ///
 /// // The verifier: the signature from bytes, under the same domain.
 /// let received = MlDsa87Signature::<Release>::from_bytes(wire)?;

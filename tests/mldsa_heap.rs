@@ -55,7 +55,7 @@ macro_rules! check_set {
             n, 3,
             "a key holds two boxes; its pairwise test's signature is one more"
         );
-        let (n, imported) = allocations_during(|| $private::from_seed(key.to_seed()).unwrap());
+        let (n, imported) = allocations_during(|| $private::from_seed(key.seed()).unwrap());
         assert_eq!(n, 3, "from_seed: the same three");
         let (n, pk) = allocations_during(|| {
             CryptoKeyProvider::<$marker<Release>>::public_key(&signer, &key).unwrap()
@@ -74,7 +74,7 @@ macro_rules! check_set {
         // (FIPS 204 `skEncode`, Algorithm 24), and secret: read here from
         // `cryptoxide`'s own expansion of ξ, held on this stack. With the
         // wipe in place no freed block may still hold either.
-        let xi = *key.to_seed();
+        let xi = *key.seed();
         let k: [u8; 32] = cryptoxide::mldsa::$keypair(&xi).1.bytes()[32..64]
             .try_into()
             .unwrap();

@@ -300,18 +300,21 @@ that ships the new names beside deprecated forwards for one release.
   name with the software key.
 - **Sizes**: every fixed-size key, ciphertext or secret has `pub const SIZE:
   usize`. Exceptions: the X25519, X448 and Ed25519 keys, the P-curve public
-  keys and `SharedSecret` have none; ML-KEM private keys have `SEED_SIZE`.
+  keys and `SharedSecret` have none; ML-KEM and ML-DSA private keys have
+  `SEED_SIZE`.
 - **Bytes**: `from_bytes` parses, whether or not it can fail; `as_bytes`
   borrows the encoding as `&[u8; SIZE]`. Exceptions: `to_bytes` on the
   P-curve and ML-KEM types (and `P256r1PublicKey::to_bytes` returns a slice);
   `try_from_bytes` on the Ed25519 and P-256 signatures; `SharedSecret::new`
   wraps its bytes.
 - **Seeds**: `from_seed` and `seed()` only where the standard defines the
-  private key as a seed (FIPS 203's `d ‖ z`, RFC 8032's Ed25519 seed); every
-  other secret is bytes. Exception: ML-KEM's `to_seed()`.
+  private key as a seed (FIPS 203's `d ‖ z`, FIPS 204's `ξ`, RFC 8032's
+  Ed25519 seed); every other secret is bytes. Exception: ML-KEM's
+  `to_seed()`.
 - **Public key**: `public_key()`, returning an owned public key. Exceptions:
   `public()` on the P-curve private keys (a `Result` on the Secure Enclave
-  one); ML-KEM's `public_key()` returns a reference.
+  one); ML-KEM's `public_key()` returns a reference, and so does ML-DSA's:
+  its public key is 1952 or 2592 bytes, too large to copy on every call.
 - **Generation**: `generate<R: CryptoRng>(rng: R) -> Result<Self, Error>`,
   fallible or not, so a later backend can fail without an API change.
   Exceptions: the X25519, X448 and Ed25519 private keys and `Psk` return

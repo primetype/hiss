@@ -239,7 +239,7 @@ macro_rules! per_set {
                 .unwrap();
                 assert_eq!(log.calls(), [32; 4], "one 32-byte request per key");
                 for (k, s) in [(&k1, a), (&k2, b), (&k3, c), (&k4, d)] {
-                    assert_eq!(k.to_seed(), &s, "the drawn bytes are ξ");
+                    assert_eq!(k.seed(), &s, "the drawn bytes are ξ");
                     assert_eq!(
                         k.public_key(),
                         $private::from_seed(&s).unwrap().public_key()
@@ -299,7 +299,7 @@ macro_rules! per_set {
                 let deterministic = key
                     .sign_with_context(Release::CONTEXT, b"m", &[0; 32])
                     .unwrap();
-                assert_eq!(d.to_bytes(), &*deterministic);
+                assert_eq!(d.as_bytes(), &*deterministic);
             }
 
             /// The domain is the scheme's: one key signs under several, and
@@ -370,7 +370,7 @@ macro_rules! per_set {
                 let key = $private::from_seed(&seed(10)).unwrap();
                 let signer = MlDsaSigner::new(Repeat([3; 32]));
                 let s = SigningProvider::<$marker<Release>>::sign(&signer, &key, b"").unwrap();
-                assert_eq!(s.to_bytes().len(), $sig_len);
+                assert_eq!(s.as_bytes().len(), $sig_len);
                 assert!(key.public_key().verify(&s, b""));
             }
         }

@@ -167,7 +167,7 @@ macro_rules! per_set {
                 let key = $private::generate(&mut rng).unwrap();
                 assert_eq!(pct_runs(), before + 1, "a generated key is checked");
                 assert_eq!(rng.calls, [32], "one 32-byte request");
-                assert_eq!(key.to_seed(), &s, "the drawn bytes are ξ");
+                assert_eq!(key.seed(), &s, "the drawn bytes are ξ");
                 assert_eq!(
                     key.public_key(),
                     $private::from_seed(&s).unwrap().public_key()
@@ -221,14 +221,14 @@ macro_rules! per_set {
             /// A seed round-trips, and the expanded key is the one
             /// `cryptoxide` derives from it.
             #[test]
-            fn from_seed_and_to_seed() {
+            fn from_seed_and_seed() {
                 let s = seed(9);
                 let key = $private::from_seed(&s).unwrap();
-                assert_eq!(key.to_seed(), &s);
+                assert_eq!(key.seed(), &s);
                 let (vk, sk) = mldsa::$keypair(&s);
-                assert_eq!(key.public_key().to_bytes(), vk.bytes());
+                assert_eq!(key.public_key().as_bytes(), vk.bytes());
                 assert_eq!(key.secret.expanded.bytes(), sk.bytes());
-                let again = $private::from_seed(key.to_seed()).unwrap();
+                let again = $private::from_seed(key.seed()).unwrap();
                 assert_eq!(again.public_key(), key.public_key());
             }
 
@@ -341,26 +341,27 @@ macro_rules! per_set {
                 assert!(!pk.verify_with_context(&[0x41; 256], sig.as_ref(), b"message"));
             }
 
-            /// Length rejections, pinned to their variants; any other byte
-            /// string of the right length is accepted by `from_bytes`.
+            /// Length rejections, pinned to their variants and the length
+            /// each carries; any other byte string of the right length is
+            /// accepted by `from_bytes`.
             #[test]
             fn length_rejections_pinned() {
                 for len in [0, 1, $pk_len - 1, $pk_len + 1, $other_pk_len] {
                     assert_eq!(
                         $public::from_bytes(&vec![0; len]).unwrap_err(),
-                        Error::InvalidPublicKeyLength,
+                        Error::InvalidPublicKeyLength(len),
                         "{len}"
                     );
                     assert_eq!(
                         <$marker<Release> as Curve>::public_key_from_bytes(&vec![0; len])
                             .unwrap_err(),
-                        Error::InvalidPublicKeyLength
+                        Error::InvalidPublicKeyLength(len)
                     );
                 }
                 for len in [0, 1, $sig_len - 1, $sig_len + 1, $other_sig_len] {
                     assert_eq!(
                         $signature::<Release>::from_bytes(&vec![0; len]).unwrap_err(),
-                        Error::InvalidSignatureLength,
+                        Error::InvalidSignatureLength(len),
                         "{len}"
                     );
                 }
@@ -378,13 +379,13 @@ macro_rules! per_set {
                 let other = $other_public::from_bytes(&[0; $other_pk_len]).unwrap();
                 assert_eq!(
                     $public::from_bytes(other.as_ref()).unwrap_err(),
-                    Error::InvalidPublicKeyLength
+                    Error::InvalidPublicKeyLength($other_pk_len)
                 );
                 let other_sig =
                     $other_signature::<Release>::from_bytes(&[0; $other_sig_len]).unwrap();
                 assert_eq!(
                     $signature::<Release>::from_bytes(other_sig.as_ref()).unwrap_err(),
-                    Error::InvalidSignatureLength
+                    Error::InvalidSignatureLength($other_sig_len)
                 );
             }
 
@@ -395,7 +396,7 @@ macro_rules! per_set {
                 use core::mem::MaybeUninit;
                 let key = $private::from_seed(&seed(15)).unwrap();
                 let mut slot = MaybeUninit::new(Wiped::new(Secret {
-                    seed: *key.to_seed(),
+                    seed: *key.seed(),
                     expanded: key.secret.expanded.clone(),
                 }));
                 let len = size_of::<Wiped<Secret<mldsa::$cx_sk>>>();
@@ -476,7 +477,7 @@ macro_rules! per_set {
                 let before = pct_runs();
                 let dup = key.duplicate();
                 assert_eq!(pct_runs(), before, "a duplicate is not re-checked");
-                assert_eq!(dup.to_seed(), key.to_seed());
+                assert_eq!(dup.seed(), key.seed());
                 assert_eq!(dup.public_key(), key.public_key());
                 assert_eq!(dup.secret.expanded.bytes(), key.secret.expanded.bytes());
                 assert!(
@@ -486,7 +487,7 @@ macro_rules! per_set {
                 let a = key.sign_under::<Release>(b"m", &[6; 32]).unwrap();
                 let b = dup.sign_under::<Release>(b"m", &[6; 32]).unwrap();
                 assert_eq!(a, b);
-                assert_eq!(dup.duplicate().to_seed(), key.to_seed());
+                assert_eq!(dup.duplicate().seed(), key.seed());
             }
 
             /// The two keys are independent: either can be dropped first, and
@@ -505,7 +506,7 @@ macro_rules! per_set {
                     wipe_log::take();
                     drop(first);
                     assert_eq!(wipe_log::take(), [block], "the first drop wipes one block");
-                    assert_eq!(second.to_seed(), &seed(24));
+                    assert_eq!(second.seed(), &seed(24));
                     let sig = second.sign_under::<Release>(b"m", &[7; 32]).unwrap();
                     assert!(second.public_key().verify(&sig, b"m"));
                     wipe_log::take();
@@ -522,7 +523,7 @@ macro_rules! per_set {
             fn debug_and_display() {
                 let (key, sig) = signed();
                 let pk = key.public_key();
-                assert_eq!(pk.to_string(), hex::encode(pk.to_bytes()));
+                assert_eq!(pk.to_string(), hex::encode(pk.as_bytes()));
                 assert_eq!(
                     format!("{pk:?}"),
                     format!("{}(\"{}\")", stringify!($public), hex::encode(pk.as_ref()))
@@ -576,10 +577,10 @@ macro_rules! per_set {
                     bytes in proptest::collection::vec(any::<u8>(), 0..$sig_len + 8),
                 ) {
                     if let Ok(pk) = $public::from_bytes(&bytes) {
-                        prop_assert_eq!(&pk.to_bytes()[..], &bytes[..]);
+                        prop_assert_eq!(&pk.as_bytes()[..], &bytes[..]);
                     }
                     if let Ok(sig) = $signature::<Release>::from_bytes(&bytes) {
-                        prop_assert_eq!(&sig.to_bytes()[..], &bytes[..]);
+                        prop_assert_eq!(&sig.as_bytes()[..], &bytes[..]);
                     }
                 }
 
@@ -588,8 +589,8 @@ macro_rules! per_set {
                 #[test]
                 fn any_seed_round_trips(s in any::<[u8; 32]>()) {
                     let key = $private::from_seed(&s).unwrap();
-                    prop_assert_eq!(key.to_seed(), &s);
-                    let again = $private::from_seed(key.to_seed()).unwrap();
+                    prop_assert_eq!(key.seed(), &s);
+                    let again = $private::from_seed(key.seed()).unwrap();
                     prop_assert_eq!(again.public_key(), key.public_key());
                 }
 
@@ -598,7 +599,7 @@ macro_rules! per_set {
                 #[test]
                 fn any_one_bit_flip_fails(bit in 0usize..$sig_len * 8) {
                     let (key, sig) = signed();
-                    let mut bad = *sig.to_bytes();
+                    let mut bad = *sig.as_bytes();
                     bad[bit / 8] ^= 1 << (bit % 8);
                     let bad = $signature::<Release>::from_bytes(&bad).unwrap();
                     prop_assert!(!key.public_key().verify(&bad, b"message"));
@@ -703,12 +704,12 @@ fn error_mapping_pinned() {
         Error::Signing
     );
     assert_eq!(
-        Error::InvalidPublicKeyLength.to_string(),
-        "invalid ML-DSA public key length"
+        Error::InvalidPublicKeyLength(2591).to_string(),
+        "invalid ML-DSA public key length: expected 2592 bytes (ML-DSA-87) or 1952 (ML-DSA-65), got 2591"
     );
     assert_eq!(
-        Error::InvalidSignatureLength.to_string(),
-        "invalid ML-DSA signature length"
+        Error::InvalidSignatureLength(3310).to_string(),
+        "invalid ML-DSA signature length: expected 4627 bytes (ML-DSA-87) or 3309 (ML-DSA-65), got 3310"
     );
     assert_eq!(
         Error::PairwiseConsistency.to_string(),

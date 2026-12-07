@@ -64,7 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the empty context, and there is no default. A key is not bound to a
   domain, and the separation is in the context's bytes, not in the type's
   name. Private keys are built from a 32-byte seed (`from_seed`, exported by
-  reference with `to_seed`), run a pairwise consistency test, and are wiped
+  reference with `seed`), run a pairwise consistency test, and are wiped
   on drop; they do not implement `SecretKey`, so a call site names the
   signing scheme. Verification is a method of the public key and returns
   `bool`.

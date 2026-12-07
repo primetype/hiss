@@ -346,7 +346,7 @@ mldsa_rs="$work/mldsa_sign.rs"
 
 // Hedged: a second signature of the same message differs, and verifies.
 let again = SigningProvider::<Scheme>::sign(&signer, &key, b"manifest bytes")?;
-assert_ne!(again.to_bytes(), signature.to_bytes());
+assert_ne!(again.as_bytes(), signature.as_bytes());
 assert!(public.verify(&again, b"manifest bytes"));
 
 // A domain with other bytes is another domain: the signature does not verify there.
@@ -360,7 +360,7 @@ assert!(!public.verify(&elsewhere, b"manifest bytes"));
 type Choice = hiss::curve::mldsa::MlDsa65<Release>;
 let key65 = signer.generate::<Choice>()?;
 let signature65 = SigningProvider::<Choice>::sign(&signer, &key65, b"manifest bytes")?;
-let wire65: &[u8; 3309] = signature65.to_bytes();
+let wire65: &[u8; 3309] = signature65.as_bytes();
 let received65 = hiss::curve::mldsa::MlDsa65Signature::<Release>::from_bytes(wire65)?;
 assert!(key65.public_key().verify(&received65, b"manifest bytes"));
 assert!(!key65.public_key().verify(&received65, b"other bytes"));

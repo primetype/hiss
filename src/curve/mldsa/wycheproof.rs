@@ -256,7 +256,7 @@ macro_rules! wycheproof_set {
                         Ok(pk) => pk,
                         Err(e) => {
                             assert_ne!(pk.len(), $pk_len, "tc {tc}");
-                            assert_eq!(e, Error::InvalidPublicKeyLength, "tc {tc}");
+                            assert_eq!(e, Error::InvalidPublicKeyLength(pk.len()), "tc {tc}");
                             assert!(!valid && has("IncorrectPublicKeyLength"), "tc {tc}");
                             tally.bad_public_key_length += 1;
                             continue;
@@ -273,7 +273,7 @@ macro_rules! wycheproof_set {
                         Ok(accepted) => accepted,
                         Err(e) => {
                             assert_ne!(sig.len(), $sig_len, "tc {tc}");
-                            assert_eq!(e, Error::InvalidSignatureLength, "tc {tc}");
+                            assert_eq!(e, Error::InvalidSignatureLength(sig.len()), "tc {tc}");
                             assert!(!valid && has("IncorrectSignatureLength"), "tc {tc}");
                             tally.bad_signature_length += 1;
                             continue;
@@ -329,7 +329,7 @@ macro_rules! wycheproof_set {
                     };
                     let key = $private::from_seed(&seed).unwrap();
                     assert_eq!(
-                        &key.public_key().to_bytes()[..],
+                        &key.public_key().as_bytes()[..],
                         &hx(pk.as_deref().unwrap())[..],
                         "tc {tc} public key"
                     );

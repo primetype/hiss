@@ -153,7 +153,7 @@ macro_rules! run_set {
                         let seed = seed_of(t);
                         let key = $private::from_seed(&seed).unwrap();
                         assert_eq!(
-                            &key.public_key().to_bytes()[..],
+                            &key.public_key().as_bytes()[..],
                             &hx(&t.pk, "pk", tc)[..],
                             "tc {tc} pk"
                         );
@@ -167,7 +167,7 @@ macro_rules! run_set {
                         let generated = $private::generate(&mut rng).unwrap();
                         assert_eq!(rng.calls, [32], "tc {tc}: one 32-byte request");
                         assert_eq!(
-                            &generated.public_key().to_bytes()[..],
+                            &generated.public_key().as_bytes()[..],
                             &hx(&t.pk, "pk", tc)[..],
                             "tc {tc} pk through a generator"
                         );
@@ -175,7 +175,7 @@ macro_rules! run_set {
                         let mut signer = MlDsaSigner::new(Recorder::new(&[&seed]));
                         let generated = signer.generate::<$marker<NoContext>>().unwrap();
                         assert_eq!(
-                            &generated.public_key().to_bytes()[..],
+                            &generated.public_key().as_bytes()[..],
                             &hx(&t.pk, "pk", tc)[..],
                             "tc {tc} pk through the signer"
                         );
@@ -187,7 +187,7 @@ macro_rules! run_set {
                         assert_pure_external(g);
                         let key = $private::from_seed(&seed_of(t)).unwrap();
                         assert_eq!(
-                            &key.public_key().to_bytes()[..],
+                            &key.public_key().as_bytes()[..],
                             &hx(&t.pk, "pk", tc)[..],
                             "tc {tc} pk"
                         );
@@ -402,7 +402,7 @@ macro_rules! public_path {
             );
             let key = $private::from_seed(&seed_of(t)).unwrap();
             assert_eq!(
-                &key.public_key().to_bytes()[..],
+                &key.public_key().as_bytes()[..],
                 &hx(&t.pk, "pk", tc)[..],
                 "tc {tc} pk"
             );
@@ -416,7 +416,7 @@ macro_rules! public_path {
                 "tc {tc}: one request"
             );
             assert_eq!(
-                &signature.to_bytes()[..],
+                &signature.as_bytes()[..],
                 &hx(&t.signature, "signature", tc)[..],
                 "tc {tc} signature"
             );

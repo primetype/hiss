@@ -1016,8 +1016,9 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
 - **`seed()` exposes raw secret bytes.** `SoftwareEd25519PrivateKey::seed()` returns
   the raw 32-byte seed (needed to persist/seal the key). The owning key zeroizes on
   drop, but any bytes a caller copies out are the caller's responsibility.
-- **`to_seed()` exposes raw secret bytes**, by reference. A copy the caller
-  makes is the caller's to wipe.
+- **`to_seed()` on the ML-KEM private keys and `seed()` on the ML-DSA ones
+  expose raw secret bytes**, by reference. A copy the caller makes is the
+  caller's to wipe.
 - **ML-KEM static keys held by `hiss-apple/`:** the shared secret is returned to the
   process, where the crate wipes the buffer it receives it into and hands it on as a
   `SharedSecret`, wiped on drop as described above; CryptoKit's handling of its copy

@@ -61,7 +61,7 @@
 //!
 //! A private key is built from its seed and exports only its seed
 //! ([`from_seed`](MlDsa87PrivateKey::from_seed),
-//! [`to_seed`](MlDsa87PrivateKey::to_seed)). The seed is the private key:
+//! [`seed`](MlDsa87PrivateKey::seed)). The seed is the private key:
 //! FIPS 204 §3.6.1 asks that it be a fresh output of an approved random bit
 //! generator, never a value used before. The expanded private key of FIPS 204
 //! is never imported and never exported. A key is not `Clone`;
@@ -311,13 +311,17 @@ macro_rules! mldsa_context {
 #[non_exhaustive]
 pub enum Error {
     /// A public key was not exactly the parameter set's length (2592 bytes
-    /// for ML-DSA-87, 1952 for ML-DSA-65).
-    #[error("invalid ML-DSA public key length")]
-    InvalidPublicKeyLength,
+    /// for ML-DSA-87, 1952 for ML-DSA-65). Carries the length it got.
+    #[error(
+        "invalid ML-DSA public key length: expected 2592 bytes (ML-DSA-87) or 1952 (ML-DSA-65), got {0}"
+    )]
+    InvalidPublicKeyLength(usize),
     /// A signature was not exactly the parameter set's length (4627 bytes
-    /// for ML-DSA-87, 3309 for ML-DSA-65).
-    #[error("invalid ML-DSA signature length")]
-    InvalidSignatureLength,
+    /// for ML-DSA-87, 3309 for ML-DSA-65). Carries the length it got.
+    #[error(
+        "invalid ML-DSA signature length: expected 4627 bytes (ML-DSA-87) or 3309 (ML-DSA-65), got {0}"
+    )]
+    InvalidSignatureLength(usize),
     /// A freshly built key pair failed its pairwise consistency test: a
     /// signature over a fixed message did not verify under the key pair's
     /// own public key. This indicates a defect or a corrupted computation.
@@ -518,12 +522,12 @@ macro_rules! mldsa_set {
             pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
                 let array: &[u8; $pk_len] = bytes
                     .try_into()
-                    .map_err(|_| Error::InvalidPublicKeyLength)?;
+                    .map_err(|_| Error::InvalidPublicKeyLength(bytes.len()))?;
                 Ok(Self(Box::new(*array)))
             }
 
             /// The FIPS 204 encoding of the key.
-            pub fn to_bytes(&self) -> &[u8; $pk_len] {
+            pub fn as_bytes(&self) -> &[u8; $pk_len] {
                 &self.0
             }
 
@@ -628,12 +632,12 @@ macro_rules! mldsa_set {
             pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
                 let array: &[u8; $sig_len] = bytes
                     .try_into()
-                    .map_err(|_| Error::InvalidSignatureLength)?;
+                    .map_err(|_| Error::InvalidSignatureLength(bytes.len()))?;
                 Ok(Self::from_box(Box::new(*array)))
             }
 
             /// The FIPS 204 encoding of the signature.
-            pub fn to_bytes(&self) -> &[u8; $sig_len] {
+            pub fn as_bytes(&self) -> &[u8; $sig_len] {
                 &self.bytes
             }
 
@@ -752,7 +756,7 @@ macro_rules! mldsa_set {
 
             /// The seed, by reference. This is the only way key material
             /// leaves the key; a copy you make is yours to wipe.
-            pub fn to_seed(&self) -> &[u8; SEED] {
+            pub fn seed(&self) -> &[u8; SEED] {
                 &self.secret.seed
             }
 
