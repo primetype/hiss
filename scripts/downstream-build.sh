@@ -24,6 +24,9 @@
 #     Beside it, a classical `XX` over X25519 is compiled and executed too
 #     (the quickstart this README showed before it moved to `pqXX`), so the
 #     X25519 backend each consumer selects is run, not only built.
+#     A pqIKpsk1 over `HedgedKem` and `Hedged`, with `rand`'s `SysRng` as
+#     the entropy source, is executed beside them: it is the only place
+#     that pairing is compiled outside the dev graph.
 #   * The `default-features = false` consumer is covered (eccoxide X25519
 #     backend rather than cryptoxide), and runs that classical `XX`.
 #   * On its monthly cron (.github/workflows/downstream.yml) it catches an
@@ -39,9 +42,10 @@
 #      its main.rs, so the advertised snippets are compiled and executed
 #      against the advertised dependency set, and adds a second binary,
 #      `classical_xx`, a classical `XX` handshake over X25519 that is
-#      executed as well.
+#      executed as well, and a third, `hedged_ikpsk1`, a pqIKpsk1 over
+#      `HedgedKem` and `Hedged` with `UnwrapErr(SysRng)` as the source.
 #   3. Resolves and builds it WITHOUT `--offline`, so Cargo picks the newest
-#      semver-compatible release of every dependency, then runs both
+#      semver-compatible release of every dependency, then runs all three
 #      binaries.
 #   4. Builds a lib target — the README's `hiss::noise!` invocation (pqXX)
 #      plus eight classical and six more PQNoise patterns chosen to reach every
@@ -212,6 +216,66 @@ assert_eq!(&got[..m], b"ping");
 let n = bob.send(b"pong", &mut wire)?;
 let m = alice.receive(&wire[..n], &mut got)?;
 assert_eq!(&got[..m], b"pong");
+    Ok(())
+}
+RS
+
+# A pqIKpsk1 over `HedgedKem` and `Hedged`, with `rand`'s `SysRng` behind
+# `UnwrapErr` as the entropy source. In this repository that pairing is only
+# ever built with the dev graph's features; here it is built and executed by
+# a consumer, on both feature sets.
+hedged_rs="$work/hedged_ikpsk1.rs"
+cat > "$hedged_rs" <<'RS'
+use hiss::noise::{AesGcm, MlKem1024, Sha512};
+use hiss::provider::{EphemeralOnly, Hedged, HedgedKem, HedgedSeed, ProviderExt};
+use hiss::psk::Psk;
+use hiss::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use rand::TryRng;
+
+hiss::noise! {
+    /// The initiator knows the responder's static key and both hold a PSK.
+    pub PqIKpsk1 as "pqIKpsk1"<MlKem1024, AesGcm, Sha512> {
+        <- s
+        ...
+        -> skem, e, s, psk [12]
+        <- ekem, skem
+    }
+}
+
+fn provider(seed: &HedgedSeed, context: &[u8]) -> HedgedKem<EphemeralOnly<Hedged<UnwrapErr<SysRng>>>> {
+    let hedged = Hedged::new(seed, UnwrapErr(SysRng)).with_context(context);
+    HedgedKem::new(hedged, EphemeralOnly::new)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Each device's seed: 32 bytes of full entropy, kept on that device.
+    let mut bytes = [0u8; HedgedSeed::SIZE];
+    SysRng.try_fill_bytes(&mut bytes)?;
+    let alice_seed = HedgedSeed::from_bytes(&bytes)?;
+    SysRng.try_fill_bytes(&mut bytes)?;
+    let bob_seed = HedgedSeed::from_bytes(&bytes)?;
+
+    let mut alice = provider(&alice_seed, b"alice");
+    let mut bob = provider(&bob_seed, b"bob");
+    let alice_static = alice.generate::<MlKem1024>()?;
+    let bob_static = bob.generate::<MlKem1024>()?;
+    let bob_pub = bob.public(&bob_static)?;
+    let psk = Psk::from_bytes([7; 32]);
+
+    let (msg1, alice) = PqIKpsk1::initiator(alice, b"prologue", bob_pub)
+        .write_message_1(alice_static, &psk, b"timestamp-12")?;
+    let (payload, bob) = PqIKpsk1::responder(bob, b"prologue", bob_static)?
+        .read_message_1(&msg1, &psk)?;
+    assert_eq!(payload.into_unverified(), *b"timestamp-12");
+    let (msg2, bob) = bob.write_message_2()?;
+    let mut alice = alice.read_message_2(&msg2)?;
+
+    let mut wire = [0u8; 64];
+    let mut got = [0u8; 64];
+    let n = alice.send(b"ping", &mut wire)?;
+    let (m, _bob) = bob.confirm(&wire[..n], &mut got)?;
+    assert_eq!(&got[..m], b"ping");
     Ok(())
 }
 RS
@@ -530,6 +594,7 @@ build_downstream() {
     mkdir -p "$dir/src/bin"
     cp "$main_rs" "$dir/src/main.rs"
     cp "$classical_rs" "$dir/src/bin/classical_xx.rs"
+    cp "$hedged_rs" "$dir/src/bin/hedged_ikpsk1.rs"
     # A lib target is what the emitted `# Usage` doctests need: rustdoc does
     # not collect doctests from a binary.
     cp "$lib_rs" "$dir/src/lib.rs"
@@ -563,6 +628,9 @@ EOF
     # The classical `XX` over X25519: on this consumer's X25519 backend.
     echo "── $name: running a classical XX over X25519 ──"
     ( cd "$dir" && cargo run --quiet --bin classical_xx )
+    # A pqIKpsk1 over `HedgedKem` and `Hedged`, the system source behind it.
+    echo "── $name: running a pqIKpsk1 over HedgedKem and Hedged ──"
+    ( cd "$dir" && cargo run --quiet --bin hedged_ikpsk1 )
 
     # The `# Usage` walkthroughs `noise!` emitted onto the quickstart's `PqXX`
     # type and every arm, compiled in a consumer — where they are read and where nothing

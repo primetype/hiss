@@ -130,6 +130,27 @@ the parties. The attacker does **not** know the private keys held by an honest p
 or a pre-shared key (PSK) they do not possess, and does not control the honest
 party's host OS or RNG.
 
+Both parties' random number generators are assumed sound. Every statement in
+this repository, and in the documentation `noise!` generates, about what a
+handshake or a transport gives — among them that a read, `confirm` or `vouch`
+proves something, that a party, a payload or a channel is authenticated, that a
+key or a secret is fresh, that only some party can read, follow or produce
+something, and that a tampered or replayed message is rejected or that a
+pattern resists replay — assumes, unless it says otherwise, that neither
+party's random number generator is predictable and that neither party's
+generator state repeats. A generator state repeats, for example, when a forked
+process continues a generator that was seeded before the fork, when a process
+or a machine is restored from a snapshot, when a provider is cloned together
+with a generator whose clone copies its state, and when a generator is seeded
+with a fixed value. These are examples, not a complete list. The same
+statements assume that a handshake or a session exists once: one that is copied
+or restored with its process (a fork, a snapshot) is in each copy what it was,
+with the same keys and nonce counters, whatever generator is in use. `hiss`
+offers no protection to a party whose generator state repeats, or whose
+handshake or session is copied: see `docs/pqnoise.md`, § Randomness: a state
+that repeats. What a predictable generator costs is under
+[PQNoise handshakes](#pqnoise-handshakes).
+
 ### In scope
 
 - Confidentiality and integrity of payloads, to the degree each handshake pattern
@@ -206,7 +227,12 @@ party's host OS or RNG.
 ### Out of scope
 
 - A compromised host OS, a malicious or broken RNG supplied by the caller, or
-  physical/hardware attacks beyond what the platform or Secure Enclave mitigates.
+  one whose state repeats (for example a forked process that continues a
+  seeded generator, a restored snapshot, a cloned provider, a fixed seed), a
+  handshake or session that is copied or restored with its process (see
+  [Adversary](#adversary) and `docs/pqnoise.md`, § Randomness: a state that
+  repeats), or physical/hardware attacks beyond what the platform or Secure
+  Enclave mitigates.
 - Traffic analysis (message sizes and timing of the application protocol itself).
 - Timing side channels in the software P-256, P-384 and P-521 backend, on this
   release. Earlier releases listed constant-time secret-scalar point
@@ -353,12 +379,18 @@ with the messages of every pattern: `docs/pqnoise.md`, § Patterns.
   a ciphertext, so the error carries nothing about the peer's message.
   Applications must treat it like a failed tag in what they send back to
   the peer.
-- **No randomness hardening.** The paper's SEEC construction is not implemented.
-  Without it, **a predictable RNG on either side costs authentication as well as
-  confidentiality**: a responder whose coins can be predicted accepts an
-  impersonated initiator from anyone who knows that initiator's public key, and an
-  initiator whose coins can be predicted accepts an impersonated responder.
-  Classical `IK` keeps both authentications in that case; pqIK does not.
+- **No randomness hardening by default.** A handshake draws every coin
+  from the provider's generator; the paper's SEEC construction is not
+  part of the handshake. A caller can harden its generator
+  (`hiss::provider::Hedged`, with `hiss::provider::HedgedKem` for
+  PQNoise; `docs/pqnoise.md`, § Randomness: hardening the generator);
+  hiss does not do so by default, and that hardening is unreviewed.
+  Without it, **a predictable RNG on either side costs authentication
+  as well as confidentiality**: a responder whose coins can be
+  predicted accepts an impersonated initiator from anyone who knows
+  that initiator's public key, and an initiator whose coins can be
+  predicted accepts an impersonated responder. Classical `IK` keeps
+  both authentications in that case; pqIK does not.
 
 **Static-key custody on Apple platforms (companion crate `hiss-apple/`,
 separate from the `hiss` package).** On macOS and iOS 26 or later,
@@ -670,6 +702,7 @@ check nothing there.
 | Wycheproof ECDSA (secp256r1, SHA-256) | **484** vectors | Project Wycheproof, DER/ASN.1; every vector decoded and verified |
 | Wycheproof ECDH (secp256r1) | **355** vectors | Project Wycheproof, `ecpoint` encoding |
 | Wycheproof AES-GCM (AES-256, 96-bit nonce, 128-bit tag) | **66** vectors (39 valid, 27 invalid) | Project Wycheproof `aes_gcm_test.json`, the subset matching Noise §12.4's parameters, run against the primitive; ciphertext **and** tag pinned on every valid vector, every invalid one rejected. No truncated-tag vectors exist at the pin — truncation and single-bit tag flips are covered by bespoke tests in `src/noise/cipher.rs` |
+| Wycheproof HKDF-SHA-512 | the **72** vectors with an output of at most 64 bytes, of 83 | Project Wycheproof `hkdf_sha512_test.json`, same pinned commit, run against the two-HMAC HKDF core of `provider::Hedged`, which computes the first output block only; the other 11 need more and are not run |
 | RFC 6979 deterministic ECDSA | Appendix A.2.5 (P-256/SHA-256) KAT | RFC 6979; raw `(r, s)` pinned for `"sample"` and `"test"` |
 | NIST ECC CDH | P-256 `Count=0` | NIST CAVP ECDH vector |
 | Wycheproof ECDH (secp384r1, secp521r1) | **790** and **661** vectors | Project Wycheproof, `ecpoint` encoding, same pinned commit; every `acceptable` vector decided explicitly |
@@ -694,6 +727,7 @@ check nothing there.
 | PQNoise handshake KATs, **third-party** (clatter 2.3.0) | **40** vectors: the 13 `hiss` patterns clatter also implements × {`MLKEM768_ChaChaPoly_SHA256`, `MLKEM1024_AESGCM_SHA512`} (26), plus `pqIKpsk1` over the other 14 suites | `tests/vectors/pqnoise/clatter.json`, generated by clatter 2.3.0 alone (both parties clatter, scripted coins; `hiss` took no part), frozen, and replayed byte-for-byte **in both roles** by `tests/pqnoise_kat.rs` on every `cargo test` in the repository (handshake messages + handshake hash + transport records). Agreement with one implementation, not conformance: no standard PQNoise and no standards-body vectors exist. See `tests/vectors/pqnoise/PROVENANCE.md` |
 | PQNoise handshake KATs, go-clatter | **2** vectors (`pqIK`, `pqXX`, ML-KEM-768) | go-clatter's published vectors, vendored verbatim and replayed in both roles. go-clatter generated them from Rust clatter 2.2.0: the same lineage as `clatter.json`, **not** independent of it |
 | PQNoise regression lock, `pqN` | **4** vectors (four suites) | `tests/vectors/pqnoise/pqn_hiss.json`, **`hiss`'s own output** — clatter has no `pqN`, so these bytes have been compared with no other implementation. A lock on the wire format, not conformance; `tests/pqnoise_kat.rs` adds a tamper sweep over it |
+| `Hedged` derivation vectors and handshake lock | a few derivation rows covering each purpose, a zero and a non-zero offset, context and binding, and the binding chain over both parameter sets; `pqIKpsk1` through `HedgedKem` over both parameter sets, messages pinned by digest | **`hiss`'s own output**, lib unit tests under `cargo test`; the derivation rows were checked once by a computation that does not use `cryptoxide`, recorded beside them. A lock on the derivation, not conformance: no other implementation of this construction is known |
 | PQNoise interop, **clatter 2.3.0** | the 13 patterns clatter also implements × ML-KEM-768/1024 × both ciphers × all four hashes × both role assignments — 416 runs | byte-for-byte agreement with clatter, live (unfrozen): every handshake message, four transport records and the handshake hash. Same `hiss-interop` schedule — **not** under `cargo test` and not a release gate |
 | Negative / boundary sweeps | eleven patterns (`N`, `K`, `Kpsk0`, `IKpsk1`, `IK`, `NK`, `IX`, `XK`, `NN`, `XX`, `X`) over P-256 / ChaChaPoly / BLAKE2b, deterministic | every-byte tamper of every handshake message; on an `N` transport, every-byte ciphertext tamper, replay and out-of-order; `Kpsk0` wrong-PSK; a non-canonical ephemeral encoding → all rejected. The other six patterns (`NX`, `XN`, `KN`, `KK`, `KX`, `IN`) are not swept. Truncated and over-length handshake messages are no longer swept at run time: `read_message_N` takes `&[u8; MSGn_SIZE]`, so a wrong-length buffer is a compile error, pinned by a `compile_fail` doctest on `noise!` |
 
@@ -783,7 +817,28 @@ not a runtime dependency of the published crate.
   **You must supply a cryptographically secure RNG.**
 - With `rand` 0.10, `SysRng` — the system source — is fallible (`TryRng`, with
   `Error = SysError`) and so does **not** implement the infallible `CryptoRng`
-  the bound wants; seed a real CSPRNG, e.g. `rand::make_rng::<StdRng>()`.
+  the bound wants. There are two ways to meet it. Wrap the system source,
+  `hiss::rand_core::UnwrapErr(SysRng)`: every draw reads the system, and a
+  failure of the system source is a panic. Or seed a CSPRNG from it once, e.g.
+  `rand::make_rng::<StdRng>()`. A generator seeded once keeps its state in the
+  process: a forked child, a restored snapshot or a cloned image continues from
+  that state and draws the same values again, and a party that draws the same
+  values again has no protection from `hiss` (`docs/pqnoise.md`, § Randomness: a
+  state that repeats). Where a process can be forked, use the wrapped system
+  source, or reseed in the child; that is for the generator only (see
+  [Adversary](#adversary)). Where its image can be restored or cloned, the
+  wrapped system source is as fresh as the operating system's generator is after
+  the event, which `hiss` cannot check.
+- `hiss::provider::Hedged` mixes a secret the device keeps into every
+  draw, so that system randomness an attacker predicts or later learns
+  does not reveal a coin, and `hiss::provider::HedgedKem` tells it
+  which key each encapsulation coin is for. Both are opt-in and
+  unreviewed. Neither protects a party whose whole state repeats. See
+  their documentation and `docs/pqnoise.md`, § Randomness: a state
+  that repeats and § Randomness: hardening the generator. `Hedged`
+  needs the system read at every draw: give it `UnwrapErr(SysRng)`,
+  never a generator seeded earlier. It cannot reach
+  `AppleSecureEnclave`, which takes no caller generator.
 - P-256 key generation **rejection-samples** the secret scalar into `[1, n−1]`. On a
   broken RNG it fails with a typed `ScalarSamplingFailed` error after a bounded number
   of retries (per-iteration miss probability `< 2⁻³²`) rather than returning a biased
@@ -817,6 +872,12 @@ best-effort compiler fence:
   handshake ephemerals are software `SecKey`s whose scalar lives in Security-framework
   memory that `hiss` cannot reach
 - `Psk`
+- `provider::HedgedSeed`: the device seed, in one heap allocation
+  shared by every `Hedged` made from it, wiped when its last holder is
+  dropped. Inside `provider::Hedged`: the buffers `hiss` owns for each
+  block (the 32 bytes read from the entropy source, the extracted key,
+  the expanded output), wiped once the block is computed, and the
+  context digest, wiped on drop.
 - `SharedSecret`
 - `CipherState` (the AEAD key) — including the cipher's **expanded** key, which
   `Cipher::Key` requires each implementation to scrub on drop. The nonce counter is not
@@ -865,7 +926,9 @@ the bytes itself with the same volatile-write-plus-fence loop as everything else
 - **Library-owned intermediates are not zeroized.** Secret values materialized inside
   the underlying libraries — `eccoxide` `Scalar`/`Point` values created during DH,
   signing, and key generation, and `cryptoxide`-internal scratch buffers other than the
-  AEAD key schedule described above — are **not** wiped, because `hiss` cannot reach
+  AEAD key schedule described above; this includes the keyed HMAC-SHA-512 states
+  `cryptoxide` builds from a `Hedged` seed and from each extracted key, and the
+  temporaries through which it returns each output — are **not** wiped, because `hiss` cannot reach
   inside those library-owned types. This is a known, accepted limitation that depends
   on upstream support to close.
 - **ML-KEM's intermediates are not zeroized.** What `cryptoxide`'s `mlkem` module

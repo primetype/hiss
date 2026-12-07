@@ -17,8 +17,9 @@ vendored so the test suite is hermetic and offline-reproducible.
 | `ecdh_secp384r1_ecpoint_test.json` | `testvectors_v1/ecdh_secp384r1_ecpoint_test.json` | 790 (771 `valid`, 18 `invalid`, 1 `acceptable`) |
 | `ecdh_secp521r1_ecpoint_test.json` | `testvectors_v1/ecdh_secp521r1_ecpoint_test.json` | 661 (632 `valid`, 28 `invalid`, 1 `acceptable`) |
 | `aes_gcm_test.json` | `testvectors_v1/aes_gcm_test.json` | 316 in the file (229 `valid`, 87 `invalid`); **66 run** — see below |
+| `hkdf_sha512_test.json` | `testvectors_v1/hkdf_sha512_test.json` | 83 in the file (80 `valid`, 3 `invalid`); **72 run** — see below |
 
-All five files are at the **same** pinned commit. To refresh, re-fetch the same
+All six files are at the **same** pinned commit. To refresh, re-fetch the same
 paths at a newer commit and update the pin above.
 
 ## ECDH over P-384 and P-521
@@ -70,3 +71,23 @@ accepting a short tag, or comparing only a prefix, is *not* covered here. That
 risk is carried by bespoke negative tests in `src/noise/cipher.rs`
 (`truncated_tags_rejected`, `every_flipped_tag_bit_rejected`), which is why
 they exist rather than being redundant with this file.
+
+## HKDF-SHA-512: the applicable subset
+
+`hkdf_sha512_test.json` (sha256
+`bb9a21f4e86041caf5d7792b030349f8ff289087f195b2fbc0fc0afc39deca6f`,
+141,660 bytes) pins the HKDF core of `provider::Hedged`: two
+HMAC-SHA-512 calls that compute the first output block, `T(1)`, and
+no other. It runs as a unit test of `src/provider/hedged/`.
+
+**Applicable subset: 72 tests, all `valid`** — those whose output
+is at most 64 bytes (measured, and asserted by the test, which
+fails if the count moves). The other 11 need a second output block
+or more: three of maximal output size, the three `invalid` ones,
+which ask for more than HKDF can give, and five with outputs of 80,
+120 or 256 bytes. They are dropped rather than run and ignored, as
+for AES-GCM above.
+
+This pins the core against a corpus written by neither cryptoxide
+nor hiss. It does not pin what `Hedged` puts into `info`, which is
+hiss's own and is held by hiss's own vectors.

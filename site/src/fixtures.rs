@@ -118,7 +118,7 @@ pub struct Info {
 const RULE4_DIAG: &str = include_str!("../../tests/ui_pq/rule4_unconfirmable_static.stderr");
 
 /// The cautions every pattern shares, closing every card's "More to know"
-/// (docs/pqnoise.md, "No randomness hardening"; README, "Security").
+/// (docs/pqnoise.md, "No randomness hardening by default"; README, "Security").
 pub const EVERY_CARD: &[&str] = &[
     "A predictable random-number generator on either side breaks both secrecy and \
      authentication.",

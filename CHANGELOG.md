@@ -24,6 +24,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   item, bound or behaviour changes, and `hiss-macros` is unchanged.
   `SECURITY.md`'s "Secret handling and zeroization" now says how long a
   reused static key stays in memory.
+- **`Hedged` and `HedgedKem`: opt-in hardening of handshake
+  randomness.** `hiss::provider::Hedged<E>` is a generator that mixes
+  a 32-byte device seed (`HedgedSeed`) into every output of a system
+  source `E`, with HKDF-SHA-512, in the shape of RFC 8937: system
+  randomness that is predicted or later exposed does not reveal a
+  coin while the seed is secret. `hiss::provider::HedgedKem<P>` wraps
+  a `KemProvider` built on that generator, for ML-KEM-1024 and
+  ML-KEM-768, and tells the generator which key each encapsulation
+  coin is for. For an encapsulation made through `HedgedKem`, with
+  `EphemeralOnly` as the inner provider, which draws each coin during
+  the call that uses it, and with nothing else drawing from the
+  generator, if the generator's whole state repeats, a coin that is
+  computed again is only ever the coin of an encapsulation to the
+  same recipient key; with another inner provider this is not
+  established, and a coin drawn in a call made on the inner provider
+  directly is not bound to a key. Off unless a caller builds its
+  provider with them; the wire, the frozen vectors, `EphemeralOnly` and
+  the generated code are unchanged.
+  Neither protects a party whose whole state repeats
+  (`docs/pqnoise.md`, § Randomness: a state that repeats). Unreviewed,
+  and not the paper's SEEC: the paper's theorems are not claimed for
+  it. KEM only; for peers that speak classical Noise, `Hedged` is used
+  directly as the provider's generator.
 
 ### Changed
 
@@ -100,6 +123,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   require the fixed release when it is published. Until then `SECURITY.md`,
   the README and the rustdoc no longer claim constant-time P-256 scalar
   multiplication, and say so where the claim stood; no caveat was removed.
+
+### Documentation
+
+- `docs/pqnoise.md` gains § Randomness: a state that repeats, which says
+  that `hiss` offers no protection to a party whose whole state repeats
+  and gives measured examples (`tests/pqnoise_repeated_state.rs`);
+  `SECURITY.md` says what a generator seeded once does after a fork or a restore
+  and lists a generator whose state repeats, and a handshake or session that
+  is copied, as out of scope, and `Transport`, `PendingTransport`,
+  `Transport::vouch` and § Why `vouch` is sound say what they assume.
+- `docs/pqnoise.md` gains § Randomness: hardening the generator;
+  `SECURITY.md` lists the device seed among the secrets `hiss` wipes; the
+  sentences that said randomness hardening "is not implemented" now say it
+  is off by default; `SECURITY.md`, the README and
+  `tests/vectors/wycheproof/PROVENANCE.md` list the 72 Wycheproof
+  HKDF-SHA-512 vectors the generator's HKDF core is run against.
 
 ## [0.5.2] - 2026-12-06
 

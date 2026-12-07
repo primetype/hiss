@@ -326,8 +326,11 @@
 //! [`Claimed`](noise::Claimed). There is no standard for PQNoise and no
 //! standard test vectors; the wire format hiss implements, its own validity
 //! rules and what is unproven are in `docs/pqnoise.md`, shipped with the
-//! crate. Randomness hardening is not implemented, so a predictable RNG
-//! costs authentication as well as confidentiality.
+//! crate. Randomness hardening is off by default: a handshake draws every
+//! coin from the provider's generator, so a predictable RNG costs
+//! authentication as well as confidentiality. An opt-in hedged generator
+//! ([`provider::Hedged`], with [`provider::HedgedKem`] for PQNoise) is
+//! available and unreviewed.
 //!
 //! Seventeen classical patterns, over elliptic-curve Diffie–Hellman, are
 //! provided as markers in

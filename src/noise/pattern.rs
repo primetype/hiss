@@ -549,10 +549,13 @@ pub mod pq {
     //! There is no counterpart of the one-way `K`, `X` or `Kpsk0`: a KEM
     //! cannot authenticate a sender that sends only one message.
     //!
-    //! Without randomness hardening (not implemented), a predictable random
-    //! number generator on **either** side costs authentication as well as
-    //! confidentiality: the coins of every encapsulation determine its
-    //! shared secret.
+    //! Randomness hardening is off by default. Without it, a predictable
+    //! random number generator on **either** side costs authentication as
+    //! well as confidentiality: the coins of every encapsulation determine
+    //! its shared secret. An opt-in hedged generator
+    //! ([`Hedged`](crate::provider::Hedged), with
+    //! [`HedgedKem`](crate::provider::HedgedKem)) is available and
+    //! unreviewed.
 
     hiss_macros::noise! {
         /// `pqN` — one-way: the sender knows the recipient's static key; no

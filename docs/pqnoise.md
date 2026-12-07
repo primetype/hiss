@@ -34,6 +34,8 @@ format; see
 - [The own-freshness rule](#the-own-freshness-rule)
 - [Validation and failures](#validation-and-failures)
 - [Randomness: coin order](#randomness-coin-order)
+- [Randomness: a state that repeats](#randomness-a-state-that-repeats)
+- [Randomness: hardening the generator](#randomness-hardening-the-generator)
 - [Message sizes](#message-sizes)
 - [Patterns](#patterns)
 - [Deferred authentication](#deferred-authentication)
@@ -113,10 +115,13 @@ responder-to-initiator.
    § Validity rules, one of which, the own-freshness rule, is hiss's own.
 7. **Each ephemeral decapsulates once** (NIST SP 800-227 §4.2): the key is
    taken out of the state by the decapsulation and dropped.
-8. **No randomness hardening (the paper's SEEC).** The paper's `GenRand`
-   construction is not implemented: every coin comes straight from the
-   caller's random number generator. This is invisible on the wire. See
-   § What is unstandardised or unproven for what it costs.
+8. **No randomness hardening inside the handshake (the paper's
+   SEEC).** The handshake does not derive its coins from a long-term
+   secret: every coin comes from the provider's random number
+   generator. A caller can put the hardening there instead; see
+   § Randomness: hardening the generator. Either way it is invisible
+   on the wire. See § What is unstandardised or unproven for what a
+   predictable generator costs.
 
 ## Validity rules
 
@@ -208,6 +213,10 @@ What counts as a party's own fresh material:
 What never counts: a `K` decapsulated with the party's **static** key (the
 peer chose it, and a replayed message repeats it), a `psk`, and the peer's
 `e`.
+
+All of this assumes that the party's randomness does not repeat. A party
+restored or cloned together with its generator has no fresh material of
+its own, on either side; see § Randomness: a state that repeats.
 
 Why a decapsulated `K` counts when the ephemeral is the party's own: in
 ML-KEM, decapsulation yields `G(m′ ‖ H(ek))` on success and `J(z ‖ c)` on
@@ -306,8 +315,205 @@ are byte-identical to clatter 2.3.0's for the same protocol name (see
 
 Every encapsulation discloses `m` to the peer who decapsulates, so the
 generator must be one whose outputs reveal nothing about its state or its
-other outputs; FIPS 203 §3.3 asks for a security strength of at least 192
-bits for ML-KEM-768 and 256 bits for ML-KEM-1024.
+other outputs, and it must never give the same output twice: a repeated
+`m` is disclosed to whoever decapsulates it each time (§ Randomness: a
+state that repeats); FIPS 203 §3.3 asks for a security strength of at
+least 192 bits for ML-KEM-768 and 256 bits for ML-KEM-1024.
+
+## Randomness: a state that repeats
+
+Everything else in this document assumes that a party's generator gives
+it values it has not given before. This section is about a party for
+which that fails entirely: its whole state comes back as it was, and its
+generator returns the same values again. That happens to a process forked
+without reading the operating system again; to a provider cloned together
+with a generator whose clone copies its state (a provider can derive
+`Clone` from what it holds, as `EphemeralOnly` does); to a machine
+restored from a snapshot, or cloned; with a fixed test seed, at every
+start; and it can happen with a source weakly seeded at start-up.
+
+**The rule.** A party in that state recomputes the same secrets from the
+same inputs: the same ephemeral keys and the same encapsulation coins. And
+the keys of a session depend on the secrets, not on the payloads or on
+the rest of the transcript. The chaining key takes in key material only
+(KEM shared secrets, DH outputs, the pre-shared key and, in a pattern with
+a `psk`, the public ephemeral keys; § Tokens), and `Split` derives the
+transport keys from the chaining key alone. The prologue, the payloads
+and every other byte are hashed, and no key is derived from the hash. So
+whatever the earlier life's keys protected can be exposed or accepted
+again. **hiss offers no protection for a party in that state**: in
+PQNoise or in a classical handshake, as initiator or as responder, with
+any generator, hardened (§ Randomness: hardening the generator) or not.
+
+Two things this takes away from the rest of this document. The
+own-freshness rule (§ The own-freshness rule) and the argument of § Why
+`vouch` is sound both rest on a party's own fresh material: its `e`, the
+`K` it encapsulated, the `K` decapsulated with its own ephemeral. Under a
+repeated state none of that is fresh, for the initiator or for the
+responder. And for a KEM a repeated coin is a disclosed coin: every
+encapsulation gives `m` to the peer who decapsulates, so a coin that comes
+out twice is held by whoever was its recipient the other time, whatever
+it is used for and whichever key it is used with this time.
+
+**Examples.** Each of the following was run against hiss with a generator
+seeded twice (`tests/pqnoise_repeated_state.rs`), on the pattern named:
+PQNoise patterns over ML-KEM-1024, classical ones over X25519 unless
+another curve is named. They are examples and not a list of what can
+happen. Nobody has enumerated what a repeated state allows, and that a
+case is missing here says nothing about it.
+
+- *A recording is taken for a live peer.* pqIKpsk1: a responder whose
+  state repeated was sent a recorded first message, wrote the same second
+  message again, and `confirm` succeeded on the initiator's recorded first
+  record, with no initiator there. An initiator whose state repeated wrote
+  the same first message again and accepted the responder's recorded
+  answer; the same on pqXX and on classical XX. What such an initiator
+  then sent that differed from the first time went out under a key and
+  nonce already used.
+- *Nobody replays anything.* pqIKpsk1: an initiator whose state repeated
+  dialed the same responder with another first payload, and the two
+  payloads were on the wire under one key and nonce. pqN, classical N and
+  K: a one-way sender whose state repeated sent something else to the same
+  recipient, and its first payload and the records it wrote after it were
+  under a key and nonce already used. pqIKpsk1, classical XX: both ends
+  repeated together, and a second session, under another prologue and
+  with other payloads, ran both directions of its transport under the
+  first session's keys.
+- *Content the peer never sent is accepted.* pqKN: a responder whose state
+  repeated was sent a recorded `e` with another payload, then the
+  initiator's recorded first record; `confirm` succeeded and `vouch`
+  returned the payload the initiator never sent. pqNN: the recorded first
+  record was accepted after the changed payload. pqXX, classical XX: the
+  responder took a recorded `e` with another payload and wrote its second
+  message under a key and nonce already used. Classical KN: in place of
+  the recorded `e`, bytes the responder had never seen that give the same
+  Diffie–Hellman results (over X25519, the same key with its unused high
+  bit set; over P-256, the negated point, which has the same
+  x-coordinate), with another payload; the responder took the payload and
+  accepted the initiator's recorded first record. Custom classical
+  patterns with a `psk` and no `es` before the first payload: in KNpsk2 a
+  party with no key and no pre-shared key replaced the encrypted first
+  payload, in KNpsk0 a holder of the pre-shared key did; in both, the
+  responder then accepted the initiator's recorded first record.
+- *A first message written anew is answered with the old coins.* pqNK: a
+  party with no key wrote a first message of its own around a recorded
+  `e`. pqIKpsk1: a holder of the pre-shared key did. The responder read it
+  and answered with the coins of the first life: the same `ekem`
+  ciphertext, byte for byte.
+- *A repeated coin reaches someone else.* pqNN: a stranger that dialed a
+  responder whose state had repeated was sent the coin of the earlier
+  session, and with a recording of that session it read it. pqIKpsk1: a
+  holder of the pre-shared key that had been sent the responder's `skem`
+  coin in a session of its own claimed another party's static key after
+  the responder's state repeated, and was confirmed as that party. And an
+  initiator whose state repeated dialed another responder; the responder
+  of its earlier session, with the pre-shared key and the coin it had been
+  sent, answered as that responder, and the initiator accepted the answer.
+  (These tests take the coin from a log of the generator; decapsulation
+  recovers `m`, § Randomness: coin order. What a known coin allows without
+  any repeat is pinned by `tests/pqnoise_known_coin.rs`.)
+
+A key and nonce used twice voids the cipher's guarantees for that key.
+
+**The only thing that helps** is an input that the repeat does not
+repeat: system randomness that really differs after the event. hiss
+cannot supply it and cannot check it. A session that was already
+established when a snapshot was taken comes back with its keys and nonce
+counters, whatever generator is in use.
+
+## Randomness: hardening the generator
+
+During a handshake hiss asks the provider's generator for the values
+listed in § Randomness: coin order and for nothing else, each as one
+32-byte request (`e` is two).
+A generator that computes every output from a long-term secret and
+fresh system randomness together therefore stands between the system's
+randomness and every coin of the handshake. That is the role the
+paper gives `GenRand`. The paper leaves the scheme to the
+implementation, and its long-term secret is a key of its own,
+generated beside the static key, so a static key held in hardware is
+no obstacle.
+
+hiss ships such a generator, `hiss::provider::Hedged`: each 32 bytes
+are HKDF-SHA-512 with a 32-byte seed the caller keeps on the device as
+salt, 32 bytes read from the system for that block as input, and a
+label, a purpose, a process-wide counter, an offset, a caller context
+and a binding as info. It is in the shape of RFC 8937, with a stored
+seed where the RFC has a signature. It is off unless the caller builds
+a provider with it, and the frozen vectors do not exercise it; it has
+a lock of its own.
+
+What it gives. While the seed is secret, system randomness that is
+predicted, or exposed afterwards, does not reveal a coin, as long as
+no two blocks share system randomness, counter, context and binding.
+If the seed is known and the system randomness sound, the coins are
+as good as the system randomness. If both are known, so is every
+coin. These rest on the usual assumptions about HMAC and are not a
+proof about hiss: the paper's theorems are stated for its own
+protocol, which hiss departs from (§ Deviations from the paper), and
+pqIKpsk1 has no proof with or without hardening.
+
+A generator is never told what a coin is for. A provider is.
+`hiss::provider::HedgedKem` wraps a KEM provider built on a `Hedged`
+generator and tells the generator, for each coin, the key it is
+encapsulated to; the generator mixes that key, and the keys the
+provider encapsulated to before it, into the bytes it returns during
+that call. This goes beyond the paper, which does not bind. Use it
+for every PQNoise handshake that uses the generator.
+
+**For a state that repeats, the hardening does one thing.** With
+`HedgedKem`, a coin that is computed again because the generator's
+whole state repeated is only ever the coin of an encapsulation to the
+same recipient key, after the same recipient keys before it. A party
+that was sent a coin in an earlier session of its own does not thereby
+hold a coin encapsulated to another key. This is measured for
+encapsulations made through `HedgedKem`'s own `encapsulate`, with
+`EphemeralOnly` as the inner provider, alone or under `SharedKem`,
+which draws every coin from the generator during the call that uses
+it, for the key that call was given (`HedgedKem` checks that bytes
+were drawn, not that they became the coin), and with nothing else
+drawing from that generator. With any other inner provider it is not
+established. A coin that a provider draws inside any other call, or
+in a call made on the inner provider directly (through `get_mut`), is
+not bound to a key. The second sentence is for a
+seed that is secret. One consequence is measured, on pqIKpsk1, in the crate's
+tests, for the two pqIKpsk1 parties of the last example above. The
+holder of the pre-shared key that a plain generator and `Hedged`
+alone let pass as another party did not read the responder's answer
+when the responder used `HedgedKem`, and nothing was confirmed. The
+earlier responder that a plain generator and `Hedged` alone let
+answer as another responder did not read the first message when the
+initiator used `HedgedKem`. That is measured on that pattern and in
+those two cases, and nowhere else.
+
+**Everything else in § Randomness: a state that repeats stands as it
+is.** If the generator's whole input repeats, its output repeats,
+whatever the seed: the paper's definition assumes fresh randomness,
+and RFC 8937 §8 says of itself that it "cannot provide any guarantees
+of security if the CSPRNG state is cloned". The rule holds with the
+hardening as without it. Examples from each of its first four groups
+were run again with the hardening on, on pqIKpsk1, pqXX, pqN, pqKN and
+pqNK and on classical XX, N, K and KN over X25519, and each went the
+same way. So did the first of them when the one who presented the
+recording was that holder of the pre-shared key: with a recording in
+place of its coin it was confirmed as the other party, with
+`HedgedKem` as without.
+
+The hardening adds one place to put an input that the repeat does not
+repeat: a value from outside the repeated state, given to the
+generator as its context. It must be public, or impossible to guess.
+It is never a place for a secret that can be guessed: if the seed and
+the system randomness are both known, a guess of the context can be
+checked against the ephemeral key and the ciphertexts on the wire.
+hiss cannot supply such a value or check the one it is given, and a
+value that is the same both times changes nothing.
+
+The seed: 32 bytes of full entropy from a generator trusted at the
+time, never derived from anything guessable, one per device, used for
+nothing else, kept out of anything that synchronises, backs up or
+restores onto another device. The system randomness: read from the
+operating system at every block, not from a generator seeded earlier
+and kept in the process.
 
 ## Message sizes
 
@@ -580,6 +786,11 @@ claimed key and then a message from the peer (validity rule 4 and the
 confirmation fold `noise!` computes). The handshake identifier is what
 stops a `Claimed` from one handshake being vouched for by another.
 
+Every statement here that a read, `confirm` or `vouch` proves something
+assumes that neither party's random number generator is predictable and
+that neither party's generator state repeats (`SECURITY.md`, "Threat
+model"; § Randomness: a state that repeats).
+
 Nothing in this argument uses the record's position or its associated
 data, only the key it opened under. So it also covers an application on the
 `PendingTransport::into_unverified()` path that confirms the peer itself:
@@ -625,15 +836,19 @@ that record on this path, so it is the application that releases the
   rests on an ML-KEM ciphertext not being linkable to its target key, it
   needs ML-KEM's anonymity (ANO-CCA), which is proven for its round-3
   predecessor, not for FIPS 203 as standardised.
-- **No randomness hardening.** The paper's SEEC construction derives coins
-  from a long-term secret as well as the generator, so that a predictable
-  generator does not break the handshake. hiss does not implement it.
-  Without it, **a predictable random number generator on either side costs
-  authentication as well as confidentiality**: a responder whose coins can
-  be predicted can be made to accept an impersonated initiator by anyone
-  who knows that initiator's public key, and an initiator whose coins can
-  be predicted can be made to accept an impersonated responder. Classical
-  IK keeps both authentications in that case through `ss`; pqIK does not.
+- **No randomness hardening by default.** The paper's SEEC
+  construction derives coins from a long-term secret as well as the
+  generator, so that a predictable generator does not break the
+  handshake; hiss's handshake does not implement it. A caller can
+  harden its generator (§ Randomness: hardening the generator); hiss
+  does not do so by default, and that hardening is unreviewed. Without
+  it, **a predictable random number generator on either side costs
+  authentication as well as confidentiality**: a responder whose coins
+  can be predicted can be made to accept an impersonated initiator by
+  anyone who knows that initiator's public key, and an initiator whose
+  coins can be predicted can be made to accept an impersonated
+  responder. Classical IK keeps both authentications in that case
+  through `ss`; pqIK does not.
 - **Data sent to a peer not yet proven** — every payload a party encrypts
   after encapsulating to a peer static key that the peer has not yet
   proven, including the pending side's last handshake message and every

@@ -87,6 +87,12 @@ use crate::curve::Curve;
 /// always produce both. One-way patterns (N, K, Kpsk0, X, pqN) complete
 /// into a [`TransportSend`] for the sender and a [`TransportRecv`] for the
 /// recipient, never into a `Transport`.
+///
+/// Every statement here that a read, [`confirm`](PendingTransport::confirm) or
+/// [`vouch`](Transport::vouch) proves something assumes that neither party's
+/// random number generator is predictable and that neither party's generator
+/// state repeats (`SECURITY.md`, "Threat model"; `docs/pqnoise.md`,
+/// § Randomness: a state that repeats).
 pub struct Transport<Proto: Protocol> {
     send: CipherState<Proto::Cipher>,
     recv: CipherState<Proto::Cipher>,
@@ -135,6 +141,10 @@ impl<Proto: Protocol> Transport<Proto> {
     /// [`PendingTransport::confirm`] — so the claims of **its** handshake
     /// are now facts, and `vouch` hands them over. Why that is sound is
     /// argued in `docs/pqnoise.md` (§ "Why `vouch` is sound (derived)").
+    /// That argument assumes that neither party's randomness repeats: a
+    /// party whose generator state repeats (a forked process, a restored
+    /// snapshot, a cloned provider) can vouch for a payload its peer never
+    /// sent (`docs/pqnoise.md`, § Randomness: a state that repeats).
     ///
     /// # Errors
     ///
@@ -527,6 +537,12 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 /// If the application protocol has this side speak first, the peer must
 /// still send one record before this side can trust it (an empty one is
 /// enough).
+///
+/// Every statement here that a read, [`confirm`](PendingTransport::confirm) or
+/// [`vouch`](Transport::vouch) proves something assumes that neither party's
+/// random number generator is predictable and that neither party's generator
+/// state repeats (`SECURITY.md`, "Threat model"; `docs/pqnoise.md`,
+/// § Randomness: a state that repeats).
 #[must_use = "a pending transport's peer is proven only by `confirm()`, or by the application after `into_unverified()`"]
 pub struct PendingTransport<Proto: Protocol> {
     transport: Transport<Proto>,

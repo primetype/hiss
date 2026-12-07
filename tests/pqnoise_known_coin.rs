@@ -2,7 +2,7 @@
 //! randomness hardening, "a predictable random number generator on either
 //! side costs authentication as well as confidentiality"
 //! (`docs/pqnoise.md`, § What is unstandardised or unproven, "No randomness
-//! hardening"; the same statement in `SECURITY.md`, `README.md`,
+//! hardening by default"; the same statement in `SECURITY.md`, `README.md`,
 //! `src/lib.rs` and `src/noise/pattern.rs`).
 //!
 //! What is measured is the active case: a forger who knows an honest

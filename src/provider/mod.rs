@@ -112,6 +112,9 @@ pub use apple::{AppleSecureEnclave, SeedError};
 mod shared;
 pub use shared::{SharedKem, SharedKemKey, SharedKemStatic};
 
+mod hedged;
+pub use hedged::{Hedged, HedgedKem, HedgedKemError, HedgedSeed, HedgedSeedError};
+
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 impl SecretKey for crate::provider::apple::P256r1PrivateKey {
     type Curve = P256;
