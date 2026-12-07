@@ -94,18 +94,47 @@ fn guide_code_blocks_are_doctests() {
     );
 }
 
+/// The patterns `src/noise/pattern.rs` ships, by wire name: the `as "…"`
+/// marker of each `noise!` invocation, or its type name when it has none.
+fn shipped_patterns() -> BTreeSet<String> {
+    let source = read("src/noise/pattern.rs");
+    let mut shipped = BTreeSet::new();
+    let mut in_noise = false;
+    for line in source.lines().map(str::trim) {
+        if line.ends_with("noise! {") {
+            in_noise = true;
+        } else if in_noise && let Some(head) = line.strip_prefix("pub ") {
+            let name = match head.split_once(" as \"") {
+                Some((_, wire)) => &wire[..wire.find('"').expect("closing quote")],
+                None => &head[..head.find([' ', '<', '{']).unwrap_or(head.len())],
+            };
+            shipped.insert(name.to_owned());
+            in_noise = false;
+        }
+    }
+    assert!(
+        !shipped.is_empty(),
+        "no `noise!` pattern in src/noise/pattern.rs"
+    );
+    shipped
+}
+
 #[test]
 fn guide_places_every_shipped_pattern_and_names_no_other() {
+    let shipped = shipped_patterns();
+    let (pq, classical): (BTreeSet<String>, BTreeSet<String>) =
+        shipped.iter().cloned().partition(|n| n.starts_with("pq"));
     let readme = read("README.md");
-    let pq = readme_row(&readme, "| PQNoise patterns |");
-    let classical = readme_row(&readme, "| Classical patterns |");
-    assert_eq!(pq.len(), 14, "README.md's PQNoise row: {pq:?}");
     assert_eq!(
-        classical.len(),
-        17,
-        "README.md's classical row: {classical:?}"
+        readme_row(&readme, "| PQNoise patterns |"),
+        pq,
+        "README.md's PQNoise row against src/noise/pattern.rs"
     );
-    let shipped: BTreeSet<String> = pq.union(&classical).cloned().collect();
+    assert_eq!(
+        readme_row(&readme, "| Classical patterns |"),
+        classical,
+        "README.md's classical row against src/noise/pattern.rs"
+    );
 
     let guide = read(GUIDE);
     let named: BTreeSet<String> = backticked(&guide)
