@@ -2489,4 +2489,87 @@ mod tests {
         assert!(!dh::static_proof_doc(&inpsk2, 0).contains("the PSK"));
         assert!(!dh::static_proof_comment(&inpsk2, 0).contains("the PSK"));
     }
+
+    /// The curve names inside the parentheses after `needs a` in the
+    /// diagnostic `check_curve_family` gives `curve` under `family`.
+    fn curves_named_by_diagnostic(family: Family, curve: &str) -> Vec<String> {
+        let input: NoiseInput =
+            syn::parse_str(&format!("pub P<{curve}, C, H> {{ -> e <- e, ee }}"))
+                .expect("pattern parses");
+        let suite = input.suite.as_ref().expect("suite mode");
+        let error = match check_curve_family(family, suite) {
+            Ok(()) => panic!("`{curve}` accepted under the other family"),
+            Err(error) => error.to_string(),
+        };
+        let after = &error[error.find("needs a").expect(&error)..];
+        let open = after.find('(').expect(&error) + 1;
+        let close = after.find(')').expect(&error);
+        let mut names: Vec<String> = after[open..close].split(", ").map(str::to_owned).collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_curve_lists_agree_with_each_other_and_the_diagnostics() {
+        // Every curve the family check knows by name is one a walkthrough
+        // can respell; a curve missing from HISS_SUITE_TYPES would turn
+        // every walkthrough over it into a sketch.
+        for curve in DH_CURVES.iter().chain(KEM_CURVES) {
+            assert!(HISS_SUITE_TYPES.contains(curve), "{curve}");
+        }
+        for curve in DH_CURVES {
+            assert!(!KEM_CURVES.contains(curve), "{curve} is in both families");
+        }
+        // The diagnostics spell out the curves of the other family by hand:
+        // each must name exactly that family's list, and each curve of a
+        // family must be refused under the other.
+        let mut dh: Vec<String> = DH_CURVES.iter().map(|c| (*c).to_owned()).collect();
+        let mut kem: Vec<String> = KEM_CURVES.iter().map(|c| (*c).to_owned()).collect();
+        dh.sort();
+        kem.sort();
+        for curve in KEM_CURVES {
+            assert_eq!(curves_named_by_diagnostic(Family::Dh, curve), dh);
+        }
+        for curve in DH_CURVES {
+            assert_eq!(curves_named_by_diagnostic(Family::Kem, curve), kem);
+        }
+    }
+
+    #[test]
+    fn the_sketch_note_opens_with_the_downstream_sentinel() {
+        // `scripts/downstream-build.sh` greps the rendered docs for exactly
+        // these words to catch a walkthrough degraded to a sketch;
+        // `tests/macro_mirrors.rs` checks the script still greps for them.
+        assert!(
+            SKETCH_NOTE.starts_with("Sketches rather than doctests"),
+            "{SKETCH_NOTE}"
+        );
+        // And the note is what a sketch opens with, for both families: a
+        // suite named through a path `noise!` cannot respell gets it, one
+        // spelled from HISS_SUITE_TYPES does not.
+        for (head, body, local, shipped) in [
+            ("pub P", "{ -> e <- e, ee }", "my::Dh", "X25519"),
+            (
+                "pub P as \"pqP\"",
+                "{ -> e <- ekem }",
+                "my::Kem",
+                "MlKem768",
+            ),
+        ] {
+            let docs = |curve: &str| {
+                let input: NoiseInput =
+                    syn::parse_str(&format!("{head}<{curve}, ChaChaPoly, Blake2b> {body}"))
+                        .expect("pattern parses");
+                expand(&input).to_string()
+            };
+            assert!(
+                docs(local).contains("Sketches rather than doctests"),
+                "{local}"
+            );
+            assert!(
+                !docs(shipped).contains("Sketches rather than doctests"),
+                "{shipped}"
+            );
+        }
+    }
 }
