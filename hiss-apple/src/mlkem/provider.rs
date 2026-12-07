@@ -108,8 +108,10 @@ impl<R: CryptoRng> SecureEnclaveKem<R> {
     ///
     /// Returns the error itself; a handshake reports the same failure as
     /// [`HandshakeError::Crypto`](hiss::noise::HandshakeError::Crypto) with
-    /// this crate's [`Error`] as its source. An enclave key's check makes one
-    /// enclave request.
+    /// this crate's [`Error`] as its source. Wrapped in `hiss`'s `HedgedKem`,
+    /// the source is that wrapper's `HedgedKemError`, which holds this
+    /// crate's [`Error`] in its `Provider` variant. An enclave key's check
+    /// makes one enclave request.
     pub fn check<C: KemCurve>(
         &mut self,
         key: &<Self as CryptoKeyProvider<C>>::PrivateKey,
