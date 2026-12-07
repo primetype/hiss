@@ -495,7 +495,7 @@
 //!
 //! * `x25519-cryptoxide` (**default**) — back X25519's software DH with
 //!   `cryptoxide`'s `x25519` (the faster backend). Build with
-//!   `--no-default-features` to fall back to the `eccoxide` ladder; output
+//!   `--no-default-features` to fall back to `eccoxide`'s `x25519`; output
 //!   is byte-for-byte identical, so this only changes which dependency
 //!   carries the primitive.
 //!

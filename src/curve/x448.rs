@@ -17,8 +17,7 @@
 //! * **Software** ([`SoftwareX448PrivateKey`], always available) — pure-Rust
 //!   implementation using `eccoxide`'s `protocol::x448`. Unlike X25519
 //!   (which uses `cryptoxide`), X448 lives in `eccoxide`, since `cryptoxide`
-//!   ships no Curve448. The ECDH is a constant-time Montgomery ladder, so it
-//!   is safe to run on the secret scalar.
+//!   ships no Curve448. The ECDH is a Montgomery ladder.
 //!
 //! There is **no** Apple Secure Enclave backend: the Secure Enclave is
 //! P-256-only, so X448 is software on every platform.

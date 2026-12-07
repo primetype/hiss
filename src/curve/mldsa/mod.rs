@@ -430,7 +430,7 @@ macro_rules! mldsa_set {
         sk_len: $sk_len:literal $(,)?
     ) => {
         // SAFETY: `cryptoxide`'s signing key and verifying key are each
-        // `struct([u8; LENGTH])` (`cryptoxide` 0.6.8, `mldsa/mod.rs`): bytes
+        // `struct([u8; LENGTH])` (`cryptoxide` 0.6.9, `mldsa/mod.rs`): bytes
         // only, as the size assertions below and the checks in
         // `WipeInPlace::new` and `Secret::boxed` confirm at compile time.
         unsafe impl PlainBytes for mldsa::$cx_sk {}

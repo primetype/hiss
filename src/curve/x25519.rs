@@ -16,11 +16,12 @@
 //! # Backend
 //!
 //! * **Software** ([`SoftwareX25519PrivateKey`], always available) — a
-//!   pure-Rust constant-time Montgomery ladder, selected at compile time.
-//!   By default (the `x25519-cryptoxide` feature) it uses `cryptoxide`'s
-//!   `x25519`, which benchmarks faster; building with `--no-default-features`
-//!   falls back to `eccoxide`'s `protocol::x25519` (the ladder shared with
-//!   [`X448`](super::x448)). Both are RFC 7748-conformant and byte-for-byte
+//!   pure-Rust implementation, selected at compile time. By default (the
+//!   `x25519-cryptoxide` feature) it uses `cryptoxide`'s `x25519`, a
+//!   constant-time Montgomery ladder, which benchmarks faster; building
+//!   with `--no-default-features` falls back to `eccoxide`'s
+//!   `protocol::x25519` (the crate that also backs [`X448`](super::x448)).
+//!   Both are RFC 7748-conformant and byte-for-byte
 //!   identical on the wire, so the choice only affects which dependency
 //!   carries the primitive. Suitable for tests, WASM, and any platform
 //!   without hardware key storage.
@@ -143,8 +144,8 @@ impl fmt::Debug for X25519PublicKey {
 /// The default backend is `cryptoxide`'s `x25519`, enabled by the
 /// `x25519-cryptoxide` default feature (it also wins under `--all-features`,
 /// since Cargo features are additive). Building with `--no-default-features`
-/// falls back to [`eccoxide`](eccoxide::protocol::x25519), the constant-time
-/// Montgomery ladder shared with [`X448`](super::x448). Both clamp the
+/// falls back to [`eccoxide`](eccoxide::protocol::x25519), the crate that
+/// also backs [`X448`](super::x448). Both clamp the
 /// scalar and mask the u-coordinate's unused high bit per RFC 7748, so they
 /// emit byte-identical output: the entire feature divergence is the two thin
 /// impls below.

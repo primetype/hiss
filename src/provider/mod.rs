@@ -59,12 +59,10 @@
 //!
 //! * P-256 scalar multiplication is `eccoxide`'s, and on this release `hiss`
 //!   makes **no constant-time claim** for it. `hiss` requires `eccoxide`
-//!   0.5.1, whose modular inversion, as compiled at cargo's default release
-//!   optimisation level, branches on secret-derived values; key generation,
-//!   ECDH and ECDSA signing reach it. A fix is expected upstream, and `hiss`
-//!   will require it when it is released; `SECURITY.md` has the detail. (The
-//!   fixed-base comb relies on `eccoxide`'s `table` feature, enabled by
-//!   default.)
+//!   0.6.0, and the claim earlier releases made here is not carried over to
+//!   it; key generation, ECDH and ECDSA signing all run on it. `SECURITY.md`
+//!   has the detail. (The fixed-base comb relies on `eccoxide`'s `table`
+//!   feature, enabled by default.)
 //! * ECDSA signing is deterministic (RFC 6979), low-S, and non-malleable, with
 //!   no signing RNG.
 //! * A degenerate (identity) P-256 ECDH result is rejected rather than

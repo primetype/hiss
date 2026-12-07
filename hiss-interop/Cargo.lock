@@ -519,9 +519,9 @@ dependencies = [
 
 [[package]]
 name = "cryptoxide"
-version = "0.6.8"
+version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "753c1fae97f283853783b10b3f01ee1fe30a519551f8fa9272a9d49e49027a89"
+checksum = "b99e9b73249bffabb8d0bcec605d95beac862ef89dbe939402dd3bb112e87416"
 
 [[package]]
 name = "ctr"
@@ -621,9 +621,9 @@ dependencies = [
 
 [[package]]
 name = "eccoxide"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a03a61a5e93baa4b93a5f9eef763d95d07116e24f1d18f76a21400cc4079f9d3"
+checksum = "c65b5991bc60ba7af012ba59561243fa0e6ef80f50c162909cd53354d3b0438b"
 
 [[package]]
 name = "ecdsa"

@@ -726,7 +726,7 @@ application's call, not the library's.
 
 | Feature | Default | Effect |
 |---------|:-------:|--------|
-| `x25519-cryptoxide` | **yes** | Backs X25519's software Diffie–Hellman with `cryptoxide`'s implementation (the faster backend). `--no-default-features` falls back to the `eccoxide` ladder; the output is byte-for-byte identical, so this only changes which dependency carries the primitive. |
+| `x25519-cryptoxide` | **yes** | Backs X25519's software Diffie–Hellman with `cryptoxide`'s implementation (the faster backend). `--no-default-features` falls back to `eccoxide`'s implementation; the output is byte-for-byte identical, so this only changes which dependency carries the primitive. |
 
 `hiss` has one feature, and it only picks a backend for a primitive. There is no
 feature that turns the library's API on or off: `noise!` needs none, because
@@ -796,9 +796,8 @@ provider says nothing about the Secure Enclave.
   sit in a heap allocation of their own, wiped before it is freed (what is not wiped is
   in [SECURITY.md](SECURITY.md#secret-handling-and-zeroization)).
 - **No constant-time claim for P-256, P-384 or P-521 on this release.** Their arithmetic
-  is `eccoxide`'s, and `hiss` requires `eccoxide` 0.5.1, whose modular inversion, as
-  compiled at cargo's default release optimisation level, branches on secret-derived
-  values. A fix is expected upstream, and `hiss` will require it when it is released.
+  is `eccoxide`'s. `hiss` requires `eccoxide` 0.6.0, and the claim earlier releases made
+  for software P-256 is not carried over to it.
   See [SECURITY.md](SECURITY.md#side-channel-posture-per-backend).
 - **Deterministic ECDSA** (RFC 6979), low-S normalized, no signing RNG.
 - **A degenerate (point-at-infinity) P-256 ECDH result is rejected** rather than returned.

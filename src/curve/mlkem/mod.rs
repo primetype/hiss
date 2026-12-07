@@ -192,7 +192,7 @@ impl Error {
 }
 
 // SAFETY: `cryptoxide`'s shared secret is `struct SharedSecret([u8; 32])`
-// (`cryptoxide` 0.6.3 to 0.6.8, `mlkem/mod.rs`): bytes only, as the size
+// (`cryptoxide` 0.6.3 to 0.6.9, `mlkem/mod.rs`): bytes only, as the size
 // assertion below and `WipeInPlace::new`'s checks confirm at compile time.
 unsafe impl PlainBytes for mlkem::SharedSecret {}
 const _: () = assert!(size_of::<mlkem::SharedSecret>() == mlkem::SHARED_SECRET_LENGTH);
@@ -321,7 +321,7 @@ macro_rules! mlkem_set {
 
         // SAFETY: `cryptoxide`'s encapsulation key, decapsulation key and
         // ciphertext are each `struct([u8; LENGTH])` (`cryptoxide` 0.6.3 to
-        // 0.6.8, `mlkem/mod.rs`): bytes only, as the size assertions below
+        // 0.6.9, `mlkem/mod.rs`): bytes only, as the size assertions below
         // and the checks in `WipeInPlace::new` and `Secret::boxed` confirm at
         // compile time.
         unsafe impl PlainBytes for mlkem::$cx_ek {}

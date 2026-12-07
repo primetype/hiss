@@ -106,33 +106,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`eccoxide` moved from `>=0.5.0, <0.5.1` to `>=0.5.1, <0.6`, and
-  `cryptoxide` from `>=0.6.3, <0.7` to `>=0.6.8, <0.7`.** Each floor is now
-  the newest release of its crate: the policy for these two dependencies is
-  latest-only. Consumer-visible as dependency requirements, not as an API
-  change: nothing in `hiss`'s public surface moves, no type of either crate
-  appears in any documented `hiss` signature (the one that does,
-  `P256r1PublicKey::to_point`, is now hidden and deprecated: see below), and
-  every wire byte is unchanged. No
-  code change was needed: the same code builds and passes the whole suite
-  on both X25519 backends, and the frozen vectors and the live `snow` and
-  `clatter` interop pass unchanged. For `eccoxide` this comes with the
-  security note below.
+- **`eccoxide` moved from `>=0.5.0, <0.5.1` to `>=0.6.0, <0.7`, and
+  `cryptoxide` from `>=0.6.3, <0.7` to `>=0.6.9, <0.7`.** Each floor is the
+  newest release of its crate on the day of this release: the policy for
+  these two dependencies is latest-only. Consumer-visible as dependency
+  requirements, not as an API change: nothing in `hiss`'s documented public
+  surface moves but the return type of `P256r1PublicKey::to_point`, no type
+  of either crate appears in any documented `hiss` signature (the one that
+  does, `P256r1PublicKey::to_point`, is now hidden and deprecated: see
+  below), and every wire byte is unchanged. No code change was needed: the
+  same code builds and passes the whole suite on both X25519 backends, and
+  the frozen vectors and the live `snow` and `clatter` interop pass
+  unchanged. In `eccoxide` 0.6.0 the P-384 field multiplication and squaring
+  are hand-written for that prime (its `p384r1` feature turns them on); the
+  P-384 Wycheproof, RFC 5903 and NIST CAVP vectors pass on them. For
+  `eccoxide` this comes with the security note below.
 
-  What a consumer sees. `cryptoxide`: a fresh resolve already picked 0.6.8,
-  so a lockfile holding 0.6.3 to 0.6.7 moves; a graph in which something
-  else admits only 0.6.x releases older than 0.6.8 (`=0.6.7`, for instance)
-  no longer resolves with `hiss`. `eccoxide`: the exact pin made `eccoxide`
-  0.5.1 anywhere else in a graph a resolution failure; under the new range
-  that graph resolves, to one copy of 0.5.1 shared with `hiss`. The failure
-  moves to the opposite case: a graph in which something else admits
-  `eccoxide` 0.5.0 and no other release (`=0.5.0`, or `>=0.5.0, <0.5.1`,
-  the requirement `hiss` 0.4.3 to 0.5.2 carried) no longer resolves with
-  `hiss`, because both are 0.5.x and cargo holds one copy. A plain
-  `eccoxide = "0.5"` or `"0.5.0"` elsewhere resolves to 0.5.1 together with
-  `hiss`, and a lockfile holding 0.5.0 is moved to 0.5.1 by the resolve
-  that updates `hiss` (a `--locked` build needs that lockfile refreshed
-  first).
+  What a consumer sees. `cryptoxide`: a lockfile holding 0.6.3 to 0.6.8 moves
+  to 0.6.9; a graph in which something else admits only 0.6.x releases older
+  than 0.6.9 (`=0.6.8`, for instance) no longer resolves with `hiss`.
+  `eccoxide`: 0.6 is a new minor, which cargo resolves beside 0.5.x instead of
+  unifying with it. The exact pin of `hiss` 0.4.3 to 0.5.2 made `eccoxide`
+  0.5.1 anywhere else in a graph a resolution failure; that failure is gone,
+  and a graph in which something else names `eccoxide` 0.5.x now holds two
+  copies, 0.5.x for that dependent and 0.6.x for `hiss`, which no longer share
+  features: code that uses an `eccoxide` 0.5 module its own requirement does
+  not enable (`p256r1`, say), and compiled only because `hiss` enabled it,
+  stops compiling until that requirement names the feature. The one place the
+  two meet is `P256r1PublicKey::to_point`, which now returns `eccoxide` 0.6's
+  `Point`: a caller that hands it to code written against `eccoxide` 0.5 stops
+  compiling, and should move to `to_bytes` or `to_compressed` (or to
+  `eccoxide` 0.6). `eccoxide` 0.6.0 declares `rust-version` 1.90, below
+  `hiss`'s 1.97.
 
 - **The test vectors are no longer published with the crate.**
   `tests/vectors/` (Wycheproof, NIST ACVP and CAVP, the Noise and PQNoise
@@ -210,8 +215,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Deprecated
 
 - **`P256r1PublicKey::to_point` is deprecated and hidden from the docs.**
-  It returns an `eccoxide` type, which would let a change in that
-  dependency change `hiss`'s public API. It still works, unchanged, and
+  It returns an `eccoxide` type, which lets a change in that dependency
+  change `hiss`'s public API, as the move to `eccoxide` 0.6 in this release
+  does: the `Point` it returns is now `eccoxide` 0.6's. It still works, and
   becomes private in a future 0.x minor; for the key's encoding use
   `to_bytes` or `to_compressed`.
 
@@ -235,29 +241,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - **Security note: no constant-time claim for the software P-256, P-384 and
-  P-521 backend on this release.** `eccoxide` 0.5.1, which this release
-  requires, is the release that `hiss` 0.4.3 to 0.5.2 excluded. It replaced
+  P-521 backend on this release.** Releases up to 0.5.2 claimed
+  constant-time secret-scalar point multiplication for software P-256, and
+  0.4.3 to 0.5.2 held `eccoxide` at 0.5.0 to keep that claim: 0.5.1 replaced
   every field's modular inversion with a batched Bernstein–Yang (safegcd)
-  one, and at opt-level 3 — cargo's default release profile — the compiled
-  code branches on the sign of secret-derived values, 48 times per inversion
-  (seen on aarch64, x86_64 and wasm32). `hiss` reaches it with the
-  secret-derived `Z` coordinate at the end of every P-256 `public()`, `dh()`
-  and ECDSA `k·G`, and with the ECDSA nonce's `k⁻¹`. Those observations are
-  of the P-256 path. The change reaches P-384 and P-521 too: their key
-  agreement goes through the same `hiss` code and ends with the same
-  projective-to-affine conversion.
+  one, and at opt-level 3 — cargo's default release profile — its compiled
+  code branched on the sign of secret-derived values, 48 times per
+  inversion (seen on aarch64, x86_64 and wasm32; the 0.4.3 entry below has
+  the detail). This release requires `eccoxide` 0.6.0, which changes that
+  inversion again; its changelog says "Safegcd: use Choice/CtSelect instead
+  of hand-rolled masking". That describes its source; the source of
+  0.5.1 selected with masks and read as constant-time. So the claim is
+  not carried over to 0.6.0: `SECURITY.md`, the README and the rustdoc no
+  longer claim constant-time P-256 scalar multiplication, and say so where
+  the claim stood; no caveat was removed. `hiss` reaches the field
+  inversion with the secret-derived `Z` coordinate at the end of every
+  P-256 `public()`, `dh()` and ECDSA `k·G`, and with the ECDSA nonce's
+  `k⁻¹`; P-384 and P-521 key agreement goes through the same `hiss` code
+  and ends with the same projective-to-affine conversion.
 
   Who is concerned: callers of the software NIST-curve backend, that is
   `EphemeralOnly` and the software private-key types for P-256, P-384 and
   P-521. Who is not: the Secure Enclave P-256 path, which does not use
-  `eccoxide` for any private-key operation; and, as the 0.4.3 entry below
-  already says, X25519 and X448 are not affected (their ladders still
-  invert through a fixed chain).
+  `eccoxide` for any private-key operation. The withdrawn claim was about
+  P-256 only: `hiss` made no constant-time claim for P-384 or P-521 on any
+  release.
 
-  Status: accepted for now. A fix is expected upstream, and `hiss` will
-  require the fixed release when it is published. Until then `SECURITY.md`,
-  the README and the rustdoc no longer claim constant-time P-256 scalar
-  multiplication, and say so where the claim stood; no caveat was removed.
+  Status: the claim stays withdrawn until `SECURITY.md` records, for a
+  named `eccoxide` release, a reading of the compiled code.
+
+- **X448, and X25519 without default features: the rustdoc no longer says
+  constant-time.** Both run on `eccoxide`, and their module docs called its
+  code a constant-time Montgomery ladder. That statement is not carried
+  over to `eccoxide` 0.6.0 either; `SECURITY.md` never made it. With the
+  `table` feature `hiss` enables, 0.6.0 also derives an X25519 public key
+  through a fixed-base comb on the Edwards curve, not the ladder, so the
+  X25519 docs no longer call the `eccoxide` fallback a ladder; X448's still
+  say Montgomery ladder, without the adjective. X25519 under default
+  features runs on `cryptoxide`; what the rustdoc says of that backend is
+  unchanged, in a sentence reworded to keep it apart from `eccoxide`'s.
 
 ### Documentation
 
@@ -387,9 +409,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bullet. `hiss::curve` no longer says that Secure Enclave ECDH runs in
   hardware: handshake ephemerals are software `SecKey`s.
 - **`docs/CONTRIBUTING-suites.md`: extending the suite.** A checklist for
-  adding a curve, an ML-KEM parameter set, a cipher, a hash or a built-in
-  pattern, naming every file to touch and marking each step gated (a test
-  fails when it is forgotten) or silent (a reviewer checks it), and the
+  adding a curve, an ML-KEM or ML-DSA parameter set, a cipher, a hash or a
+  built-in pattern, naming every file to touch and marking each step gated (a
+  test fails when it is forgotten) or silent (a reviewer checks it), and the
   naming convention for new public items, with the existing exceptions.
   `tests/contributing.rs` fails if a path, test or constant it names stops
   existing.

@@ -73,9 +73,10 @@ undocumented_unsafe_blocks = "warn"
 [dependencies]
 # Written as an explicit range, both ends deliberate.
 #
-# Lower bound — 0.6.8, the newest release: the policy for cryptoxide, as for
-# eccoxide below, is latest-only, not the widest range that still compiles,
-# and the floor moves with each upstream release. (The API floors underneath
+# Lower bound — 0.6.9, the newest release when the floor was last moved
+# (2026-12-07): the policy for cryptoxide, as for eccoxide below, is
+# latest-only, not the widest range that still compiles, and the floor moves
+# with each upstream release. (The API floors underneath
 # are older and still worth knowing. 0.6.0 deleted `src/mac.rs` and the
 # generic `Hmac<D: Digest>`, replaced them with `hmac::Context<A:
 # Algorithm>`, and stopped auto-building the legacy root hashing modules in
@@ -86,7 +87,7 @@ undocumented_unsafe_blocks = "warn"
 # 0.6.4 the `mldsa` feature and `cryptoxide::mldsa`, behind
 # `src/curve/mldsa/`.)
 #
-# Upper bound — the same ceiling `^0.6.8` already implies (`<0.7.0`),
+# Upper bound — the same ceiling `^0.6.9` already implies (`<0.7.0`),
 # spelled out rather than inferred. Note what it does *not* buy: a breaking
 # change shipped inside the 0.6.x line would still land here, exactly as
 # eccoxide 0.4.3 did. What catches that is `scripts/downstream-build.sh`
@@ -95,7 +96,7 @@ undocumented_unsafe_blocks = "warn"
 #
 # `hmac` and `sha2` are load-bearing beyond hashing: `hmac` gates the module
 # holding `Algorithm`/`Context`/`Tag`, and `sha2` gates cryptoxide's own
-# HMAC-SHA-256/512 impls (`src/hmac.rs:153-163` in 0.6.8). HMAC-BLAKE2 of
+# HMAC-SHA-256/512 impls (`src/hmac.rs:153-163` in 0.6.9). HMAC-BLAKE2 of
 # either width is *not* shipped, so `src/noise/hash.rs` carries local marker
 # types implementing `hmac::Algorithm` over
 # `hashing::blake2{b,s}::Context` — local because the orphan rule forbids
@@ -110,7 +111,7 @@ undocumented_unsafe_blocks = "warn"
 # supply chain to save, and a suite type that only sometimes exists would
 # be the first name in `hiss-macros`' `HISS_SUITE_TYPES` that could make an
 # emitted `# Usage` doctest fail to compile in a consumer. Keep `chacha` on
-# this list even if ChaChaPoly ever moved: in 0.6.8 `aes-gcm` does not build
+# this list even if ChaChaPoly ever moved: in 0.6.9 `aes-gcm` does not build
 # on its own (`aes_gcm/ctr.rs` imports `cryptoutil::xor_keystream_mut`, which
 # is gated on `chacha`/`salsa`) — an upstream feature-gating bug, worth a
 # cryptoxide issue; not hiss's to work around beyond keeping `chacha` here.
@@ -118,58 +119,65 @@ undocumented_unsafe_blocks = "warn"
 # `mlkem` (which implies `sha3`) backs ML-KEM-768 and ML-KEM-1024
 # (`src/curve/mlkem/`), and `mldsa` (which implies `sha3` and `sha2`) backs
 # ML-DSA-87 and ML-DSA-65 (`src/curve/mldsa/`), both unconditional for the
-# same reason as `aes-gcm`. With the floor at 0.6.8, one release of each
+# same reason as `aes-gcm`. With the floor at 0.6.9, one release of each
 # module is admitted today; the vectors under `tests/vectors/` (in the
 # repository, not in the package) are replayed by `cargo test` in the
 # repository against whichever 0.6.x a fresh resolve picks, as are
 # `tests/mlkem_heap.rs` and `tests/mldsa_heap.rs` (encapsulating,
 # decapsulating and verifying allocate nothing; signing allocates the
 # signature's box and nothing else).
-cryptoxide = { version = ">=0.6.8, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519", "mlkem", "mldsa"] }
+cryptoxide = { version = ">=0.6.9, <0.7", default-features = false, features = ["aes-gcm", "chacha", "poly1305", "blake2", "sha2", "hmac", "ed25519", "mlkem", "mldsa"] }
 # Written as an explicit range, both ends deliberate.
 #
-# Lower bound — 0.5.1, the newest release: the policy for eccoxide is
-# latest-only, not the widest range that still compiles. (The API floor
-# underneath is older and still worth knowing: 0.4.3 changed
-# `PointAffine::decompress` from `Option` to `CtOption`, which
-# `src/curve/sec2.rs` unwraps with `.into_option()`.)
+# Lower bound — 0.6.0, the newest release when the floor was last moved
+# (2026-12-07): the policy for eccoxide is latest-only, not the widest range
+# that still compiles. (The API floor underneath is older and still worth
+# knowing: 0.4.3 changed `PointAffine::decompress` from `Option` to
+# `CtOption`, which `src/curve/sec2.rs` unwraps with `.into_option()`.)
 #
-# Upper bound — the same ceiling `^0.5.1` already implies (`<0.6.0`),
+# Upper bound — the same ceiling `^0.6.0` already implies (`<0.7.0`),
 # spelled out rather than inferred; like cryptoxide's above, it does nothing
-# about a breaking change shipped inside the 0.5.x line.
+# about a breaking change shipped inside the 0.6.x line.
 #
-# What is known about 0.5.1. It switched every field's `inverse` from a
-# fixed addition chain to a batched Bernstein–Yang (safegcd) inversion whose
-# sign select the optimiser turns back into a branch: at opt-level 3 —
-# cargo's default release profile — `mp::safegcd::update_acc` branches on
-# the sign of secret-derived values, 48 times per inversion (seen on
-# aarch64, x86_64 and wasm32, rustc 1.96 and 1.100). hiss reaches it with
+# Why SECURITY.md makes no constant-time claim for the software P-256, P-384
+# and P-521 backend. 0.5.1 switched every field's `inverse` from a fixed
+# addition chain to a batched Bernstein–Yang (safegcd) inversion whose sign
+# select the optimiser turned back into a branch: at opt-level 3 — cargo's
+# default release profile — `mp::safegcd::update_acc` branched on the sign
+# of secret-derived values, 48 times per inversion (seen on aarch64, x86_64
+# and wasm32, rustc 1.96 and 1.100). hiss reaches the field inversion with
 # the secret-derived `Z` coordinate in every P-256 `to_affine` — so
 # `public()`, `dh()` and the ECDSA `k·G` — and with the ECDSA nonce in
 # `k.inverse()`. The first of those has no hiss-side workaround (`Point`
 # keeps its projective coordinates private). P-384 and P-521 key agreement
 # goes through the same hiss code (`src/curve/sec2.rs`), so it ends in the
 # same `point_to_affine` call, on that curve's own `to_affine`. X25519 and
-# X448 are not affected: their ladders invert through `invert_or_zero`,
+# X448 were not affected: their ladders inverted through `invert_or_zero`,
 # still a fixed chain in 0.5.1.
 #
-# Through hiss 0.5.2 this requirement excluded 0.5.1 for that reason
-# (`>=0.5.0, <0.5.1`). It is now accepted until upstream ships a fix, so
-# that hiss stays on the newest release, and SECURITY.md accordingly makes
-# no constant-time claim for the software P-256, P-384 and P-521 backend.
-# The floor moves again when upstream releases a fix: hiss will require
-# that release. Before restoring any claim then, read the compiled output —
-# not just the source: 0.5.1 is written with masks and reads as
-# constant-time.
+# hiss 0.4.3 to 0.5.2 excluded 0.5.1 for that reason (`>=0.5.0, <0.5.1`),
+# and no hiss release has required it: the requirement went from that pin
+# to 0.6.0. 0.6.0 changes the inversion again; its changelog says "Safegcd:
+# use Choice/CtSelect instead of hand-rolled masking". That describes the
+# source; 0.5.1's source was written with masks and read as
+# constant-time. So the claim hiss made up to 0.5.2 is not carried over to
+# 0.6.0, and SECURITY.md makes no constant-time claim for the software
+# P-256, P-384 and P-521 backend. Before restoring any claim, read the
+# compiled output of the release hiss requires — not just the source — and
+# record it in SECURITY.md.
 #
-# What the range means for a consumer: one naming eccoxide 0.5.1 elsewhere
-# in their graph now shares that copy with hiss (under the exact pin it was
-# a resolution failure). One whose graph requires exactly 0.5.0 gets the
-# resolution failure instead: both are 0.5.x, so cargo will not hold two
-# copies. No eccoxide type appears in hiss's documented API; the one that
-# remains, `P256r1PublicKey::to_point`'s return type, is hidden and
-# deprecated, and becomes private in a future 0.x minor.
-eccoxide = { version = ">=0.5.1, <0.6", default-features = false, features = ["p256r1", "p384r1", "p521r1", "table", "x25519", "x448"] }
+# What the range means for a consumer: eccoxide 0.6 is a new minor, which
+# cargo resolves beside 0.5.x instead of unifying with it. A graph naming
+# eccoxide 0.5.x elsewhere no longer fails to resolve (as it did under the
+# exact pin, for 0.5.1); it holds two copies, 0.5.x for that dependent and
+# 0.6.x for hiss, which no longer share features: a dependent that used an
+# eccoxide 0.5 feature only hiss enabled must now enable it itself. No
+# eccoxide type appears in hiss's documented API; the one that remains,
+# `P256r1PublicKey::to_point`'s return type, is hidden and deprecated,
+# becomes private in a future 0.x minor, and is now eccoxide 0.6's `Point`:
+# a caller handing it to code written against eccoxide 0.5 no longer
+# compiles.
+eccoxide = { version = ">=0.6.0, <0.7", default-features = false, features = ["p256r1", "p384r1", "p521r1", "table", "x25519", "x448"] }
 hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with
 # it, so it is a required (build-time-only) dependency.
@@ -186,10 +194,10 @@ thiserror = "2"
 
 [features]
 # X25519's software DH backend defaults to `cryptoxide`'s `x25519`: it
-# benchmarks faster than the `eccoxide` Montgomery ladder (the cross-library
+# benchmarks faster than `eccoxide`'s `x25519` (the cross-library
 # comparison against snow lives in `hiss-interop/benches/comparison.rs`).
 # Build with `--no-default-features` to fall back to
-# `eccoxide` (the ladder shared with X448) — output is byte-for-byte
+# `eccoxide` (the crate that also backs X448) — output is byte-for-byte
 # identical, so the choice only affects which dependency carries the
 # primitive. The backends are additive, not mutually exclusive (so
 # `--all-features` builds): when both are available the cryptoxide backend
