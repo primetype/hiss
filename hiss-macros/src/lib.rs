@@ -250,7 +250,7 @@ use syn::parse_macro_input;
 /// — and likewise a doctest that compiles, provided the suite is
 /// written as `hiss::noise`'s own type names (`X25519`, `X448`, `P256`,
 /// `P384`, `P521`, `MlKem768`, `MlKem1024`, `ChaChaPoly`, `AesGcm`,
-/// `Blake2b`, `Blake2s`, `Sha256`, `Sha512`) or as paths starting
+/// `Blake2b`, `Blake2s`, `Sha256`, `Sha384`, `Sha512`) or as paths starting
 /// `hiss::`. Any other spelling still gets the walkthrough, as an
 /// uncompiled sketch. A KEM pattern's walkthrough shows its deferred
 /// authentication: `claimed_static()` for a peer key not yet proven,

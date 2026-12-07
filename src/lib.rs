@@ -314,18 +314,23 @@
 //! All four of the Noise specification's official
 //! hashes ship: [`Blake2b`](noise::Blake2b) and [`Sha512`](noise::Sha512) at
 //! HASHLEN 64, [`Sha256`](noise::Sha256) and [`Blake2s`](noise::Blake2s)
-//! at HASHLEN 32. **Use `Blake2b`**, as the Quickstart and the examples
-//! do. With a classical pattern it is the only hash carrying the full
-//! seventeen-pattern frozen P-256 matrix; with a PQNoise pattern clatter's
-//! frozen vectors pin the Quickstart's suite (`MlKem768` / `ChaChaPoly` /
-//! `Blake2b`) for every pattern the two implementations share, as they do
-//! `MlKem768` / `ChaChaPoly` / `Sha256` and `MlKem1024` / `AesGcm` /
-//! `Sha512`, and `hiss`'s own round trips run all fourteen patterns on it.
-//! Pick another when a peer requires it. `Sha256`, `Sha512` and `Blake2s`
-//! are pinned as primitives against the relevant standard (`Blake2b` has no
-//! such vector in-tree), and all four as a classical Noise suite by frozen
-//! third-party (`cacophony`)
-//! known-answer vectors over `25519` and `448` across all seventeen patterns.
+//! at HASHLEN 32. A fifth, [`Sha384`](noise::Sha384), is for a policy that
+//! requires SHA-384. It is not one of the specification's hashes, and its
+//! HASHLEN of 48 is outside the specification's 32 or 64. A suite over it
+//! interoperates only with an implementation that makes the same choices
+//! ([`noise::hash`] says which). **Use `Blake2b`**, as the
+//! Quickstart and the examples do. With a classical pattern it is the only
+//! hash carrying the full seventeen-pattern frozen P-256 matrix; with a
+//! PQNoise pattern clatter's frozen vectors pin the Quickstart's suite
+//! (`MlKem768` / `ChaChaPoly` / `Blake2b`) for every pattern the two
+//! implementations share, as they do `MlKem768` / `ChaChaPoly` / `Sha256`
+//! and `MlKem1024` / `AesGcm` / `Sha512`, and `hiss`'s own round trips run
+//! all fourteen patterns on it. Pick another when a peer requires it.
+//! `Sha256`, `Sha384`, `Sha512` and `Blake2s` are pinned as primitives
+//! against the relevant standard (`Blake2b` has no such vector in-tree), and
+//! the specification's four as a classical Noise suite by frozen
+//! third-party (`cacophony`) known-answer vectors over `25519` and `448`
+//! across all seventeen patterns.
 //! If you use `X448`, prefer a 512-bit hash with it (`Blake2b` or
 //! `Sha512`), per the specification's §13 guidance; `hiss` recommends the
 //! same for `P384` and `P521`.

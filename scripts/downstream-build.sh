@@ -399,7 +399,7 @@ RS
 #             X448 / AesGcm / Sha256
 #   K       — one-way: a role that only writes, a role that only reads, and
 #             a local static in both constructors (the fallible arm).
-#             P384 / ChaChaPoly / Blake2s
+#             P384 / ChaChaPoly / Sha384
 #   IK      — the staged walkthrough with a declared payload: intro returns
 #             the claimed static, `complete()` returns the payload; `ss`
 #             alone behind the static (KCI-vulnerable, replayable).
@@ -431,7 +431,7 @@ RS
 #               MlKem768 / ChaChaPoly / Blake2s
 #   PqKK      — pre-known statics on both sides: `claimed_static()` right
 #               after construction, with no `s` read anywhere; `Claimed`
-#               msg-1 payload. MlKem768 / AesGcm / Sha512
+#               msg-1 payload. MlKem768 / AesGcm / Sha384
 #   PqN       — one-way: `TransportSend` / `TransportRecv` bound by type.
 #               MlKem1024 / ChaChaPoly / Sha256
 #   PqIKpsk1  — a PSK lookup over a `Claimed` identity; `Claimed` msg-1
@@ -440,7 +440,7 @@ RS
 #
 # The suites are spread deliberately: between them the arms spell **every**
 # type in `hiss-macros`' `HISS_SUITE_TYPES` — five DH curves and both KEMs
-# (`MlKem768`, `MlKem1024`), two ciphers, four hashes. `X25519` is spelled
+# (`MlKem768`, `MlKem1024`), two ciphers, five hashes. `X25519` is spelled
 # by `XX` and by `INpsk2`. The sketch-degrade guard below only fires for a type some
 # arm actually writes, so this is what makes it total rather than
 # per-suite. Keep it that way: a new entry in `HISS_SUITE_TYPES` that no arm
@@ -454,7 +454,7 @@ lib_rs="$work/lib.rs"
 /// Patterns picked to reach every arm of the walkthrough `noise!` emits.
 pub mod arms {
     use hiss::noise::{
-        AesGcm, Blake2b, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha512, X448, X25519,
+        AesGcm, Blake2b, Blake2s, ChaChaPoly, P256, P384, P521, Sha256, Sha384, Sha512, X448, X25519,
     };
 
     hiss::noise! {
@@ -488,7 +488,7 @@ pub mod arms {
 
     hiss::noise! {
         /// One-way, with both statics known in advance.
-        pub K<P384, ChaChaPoly, Blake2s> {
+        pub K<P384, ChaChaPoly, Sha384> {
             -> s
             <- s
             ...
@@ -540,7 +540,7 @@ pub mod arms {
 /// PQNoise (KEM) patterns picked to reach every arm of the KEM walkthrough.
 pub mod pq_arms {
     use hiss::noise::{
-        AesGcm, Blake2b, Blake2s, ChaChaPoly, MlKem768, MlKem1024, Sha256, Sha512,
+        AesGcm, Blake2b, Blake2s, ChaChaPoly, MlKem768, MlKem1024, Sha256, Sha384, Sha512,
     };
 
     hiss::noise! {
@@ -577,7 +577,7 @@ pub mod pq_arms {
     hiss::noise! {
         /// Pre-known statics on both sides (`claimed_static()` right after
         /// construction), `Claimed` msg-1 payload, responder pending.
-        pub PqKK as "pqKK"<MlKem768, AesGcm, Sha512> {
+        pub PqKK as "pqKK"<MlKem768, AesGcm, Sha384> {
             -> s
             <- s
             ...

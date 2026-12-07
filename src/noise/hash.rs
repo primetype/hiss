@@ -1,24 +1,46 @@
 //! Hash trait for Noise protocol hashing and HMAC.
 //!
 //! Beyond a plain digest, this trait carries the Noise-specific
-//! output length and the Noise name component. The concrete
-//! implementations ([`Blake2b`], [`Blake2s`], [`Sha256`] and [`Sha512`])
-//! — the specification's four official hashes — delegate the actual
-//! hashing to `cryptoxide`.
+//! output length and the Noise name component. Five implementations ship,
+//! each delegating the hashing to `cryptoxide`: the specification's four
+//! ([`Blake2b`], [`Blake2s`], [`Sha256`] and [`Sha512`]) and [`Sha384`],
+//! which is not one of them. Use [`Blake2b`] unless a peer or a policy
+//! requires another; `Sha384` is for a policy that requires SHA-384.
 //!
-//! HMAC is delegated too, but only for the SHA-2 pair: `cryptoxide`'s
-//! `hmac::Context<A: Algorithm>` ships `Algorithm` impls for `Sha1`,
-//! `Sha256` and `Sha512` and nothing else. HMAC-BLAKE2 of either width is
-//! this crate's own — a private `hmac_blake2` module in this file supplies
-//! the RFC 2104 key schedule that the two BLAKE2 hashes drive that same
-//! `hmac::Context` with.
+//! # `Sha384` and HASHLEN 48
+//!
+//! The specification allows a HASHLEN of 32 or 64; SHA-384's is 48. `hiss`
+//! runs the specification's functions with HASHLEN 48: `h`, the chaining key
+//! and every HKDF output are 48 bytes; HMAC is RFC 2104 HMAC-SHA-384, block
+//! 128 bytes; a protocol name of at most 48 bytes is zero-padded to 48 and a
+//! longer one is hashed. One rule is extended, because the specification
+//! writes it for 64 only ("If HASHLEN is 64, then truncates temp_k to 32
+//! bytes"): `hiss` keeps the first 32 bytes of the 48-byte output, in
+//! `MixKey`, `MixKeyAndHash` and `Split`. The name `SHA384` is not in the
+//! specification. A suite over `Sha384` interoperates only with an
+//! implementation that makes the same choices: the name `SHA384`,
+//! HASHLEN 48, and that truncation.
+//!
+//! HMAC is delegated too for the SHA-2 hashes: `cryptoxide`'s
+//! `hmac::Context<A: Algorithm>` ships `Algorithm` impls for `Sha256`,
+//! `Sha384` and `Sha512`. HMAC-BLAKE2 of either width is this crate's own:
+//! a private `hmac_blake2` module in this file supplies the RFC 2104 key
+//! schedule that the two BLAKE2 hashes drive that same `hmac::Context`
+//! with.
 
 /// A hash function usable in Noise handshakes.
+///
+/// Five ship: the Noise specification's four ([`Blake2b`], [`Blake2s`],
+/// [`Sha256`] and [`Sha512`]) and [`Sha384`], which is not one of them
+/// ([the module docs](crate::noise::hash#sha384-and-hashlen-48) say what
+/// `hiss` does with its HASHLEN of 48). Use [`Blake2b`] unless a peer or a
+/// policy requires another.
 pub trait Hash {
     /// Noise name component (e.g. `"BLAKE2b"`).
     const NAME: &'static str;
 
-    /// Hash output size in bytes (`HASHLEN` in the Noise spec).
+    /// Hash output size in bytes (`HASHLEN` in the Noise spec): 32 or 64 for
+    /// the specification's four hashes, 48 for [`Sha384`].
     const HASH_LEN: usize;
 
     /// Hash `data`, returning `HASH_LEN` bytes.
@@ -43,8 +65,9 @@ pub trait Hash {
 /// The RFC 2104 key schedule for BLAKE2b-512 and BLAKE2s-256.
 ///
 /// `cryptoxide` 0.6 replaced the generic `Hmac<D: Digest>` with
-/// `hmac::Context<A: hmac::Algorithm>` and ships `Algorithm` impls for
-/// `Sha1`, `Sha256` and `Sha512` only — there is no HMAC-BLAKE2 of either
+/// `hmac::Context<A: hmac::Algorithm>` and ships `Algorithm` impls for the
+/// SHA-1 and SHA-2 hashes only (`Sha1`, `Sha224`, `Sha256`, `Sha384`,
+/// `Sha512` in 0.6.9) — there is no HMAC-BLAKE2 of either
 /// width, and the orphan rule forbids implementing `cryptoxide`'s trait for
 /// `cryptoxide`'s type. So the two marker types below stand in for the
 /// algorithm, and this module carries the key schedule that `cryptoxide`'s
@@ -311,7 +334,7 @@ impl Hash for Sha256 {
         use cryptoxide::hmac;
 
         // Shipped by cryptoxide (`hmac.rs`, gated on `sha2`) — no local
-        // marker type needed for the SHA-2 pair.
+        // marker type needed for the SHA-2 hashes.
         let mut ctx = hmac::Context::<S256>::new(key);
         ctx.update(data);
         ctx.finalize().0.to_vec()
@@ -353,7 +376,7 @@ impl Hash for Sha512 {
         use cryptoxide::hmac;
 
         // Shipped by cryptoxide (`hmac.rs`, gated on `sha2`) — no local
-        // marker type needed for the SHA-2 pair.
+        // marker type needed for the SHA-2 hashes.
         let mut ctx = hmac::Context::<S512>::new(key);
         ctx.update(data);
         ctx.finalize().0.to_vec()
@@ -363,6 +386,54 @@ impl Hash for Sha512 {
         use cryptoxide::hashing::sha2::Sha512 as S512;
 
         let mut ctx = S512::new();
+        ctx.update_mut(a);
+        ctx.update_mut(b);
+        ctx.finalize().to_vec()
+    }
+}
+
+// ── SHA-384 ─────────────────────────────────────────────────────
+
+/// SHA-384 (FIPS 180-4 §6.5): SHA-512's compression function with its own
+/// initial hash value, the output truncated to 384 bits.
+///
+/// * HASHLEN = 48 bytes
+/// * Block = 128 bytes
+///
+/// Not one of the Noise specification's hashes, and its HASHLEN is outside
+/// the specification's 32 or 64: read
+/// [the module docs](crate::noise::hash#sha384-and-hashlen-48) for the rule
+/// `hiss` follows. For a policy that requires SHA-384; otherwise use
+/// [`Blake2b`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sha384;
+
+impl Hash for Sha384 {
+    const NAME: &'static str = "SHA384";
+    const HASH_LEN: usize = 48;
+
+    fn hash(data: &[u8]) -> Vec<u8> {
+        use cryptoxide::hashing::sha2::Sha384 as S384;
+
+        let mut ctx = S384::new();
+        ctx.update_mut(data);
+        ctx.finalize().to_vec()
+    }
+
+    fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
+        use cryptoxide::hashing::sha2::Sha384 as S384;
+        use cryptoxide::hmac;
+
+        // Shipped by cryptoxide since 0.6.5 (`hmac.rs`, gated on `sha2`).
+        let mut ctx = hmac::Context::<S384>::new(key);
+        ctx.update(data);
+        ctx.finalize().0.to_vec()
+    }
+
+    fn hash_two(a: &[u8], b: &[u8]) -> Vec<u8> {
+        use cryptoxide::hashing::sha2::Sha384 as S384;
+
+        let mut ctx = S384::new();
         ctx.update_mut(a);
         ctx.update_mut(b);
         ctx.finalize().to_vec()
@@ -688,6 +759,114 @@ mod tests {
     fn sha512_hmac_different_keys() {
         let a = Sha512::hmac(b"key1", b"data");
         let b = Sha512::hmac(b"key2", b"data");
+        assert_ne!(a, b);
+    }
+
+    /// SHA-384 (FIPS 180-4 §6.5) digests published by NIST: `"abc"` and the
+    /// 896-bit message from the CSRC "Examples with Intermediate Values"
+    /// (SHA384.pdf); the empty message from CAVP's SHA384ShortMsg
+    /// (Len = 0). Each agrees with two implementations independent of
+    /// `cryptoxide`.
+    #[test]
+    fn sha384_matches_nist_vectors() {
+        assert_eq!(
+            hex::encode(Sha384::hash(b"")),
+            "38b060a751ac96384cd9327eb1b1e36a21fdb71114be0743\
+             4c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b"
+        );
+        assert_eq!(
+            hex::encode(Sha384::hash(b"abc")),
+            "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded163\
+             1a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7"
+        );
+        // The 896-bit two-block message.
+        assert_eq!(
+            hex::encode(Sha384::hash(
+                b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmn\
+                  hijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
+            )),
+            "09330c33f71147e83d192fc782cd1b4753111b173b3b05d2\
+             2fa08086e3b0f712fcc7c71a557e2db966c3e9fa91746039"
+        );
+        assert_eq!(Sha384::hash(b"abc").len(), 48);
+    }
+
+    #[test]
+    fn sha384_hash_two_equals_concat() {
+        // hash_two(a, b) should equal hash(a || b)
+        let a = b"first part";
+        let b = b"second part";
+        let h1 = Sha384::hash_two(a, b);
+        let mut concat = a.to_vec();
+        concat.extend_from_slice(b);
+        let h2 = Sha384::hash(&concat);
+        assert_eq!(h1, h2);
+    }
+
+    /// RFC 4231 §4 HMAC-SHA-384, all seven cases; case 5 is compared on its
+    /// 128-bit truncation, as the RFC publishes it. Cases 6 and 7, whose
+    /// 131-byte keys are longer than the 128-byte block, are the only ones
+    /// that reach the hash-the-key path. No handshake reaches it: every HMAC
+    /// key there is the chaining key or HKDF's `temp_key`, both 48 bytes,
+    /// under the block.
+    #[test]
+    fn sha384_hmac_rfc4231() {
+        // Case 1.
+        assert_eq!(
+            hex::encode(Sha384::hmac(&[0x0b; 20], b"Hi There")),
+            "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec6\
+             82aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"
+        );
+        // Case 2.
+        assert_eq!(
+            hex::encode(Sha384::hmac(b"Jefe", b"what do ya want for nothing?")),
+            "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47\
+             e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"
+        );
+        // Case 3.
+        assert_eq!(
+            hex::encode(Sha384::hmac(&[0xaa; 20], &[0xdd; 50])),
+            "88062608d3e6ad8a0aa2ace014c8a86f0aa635d947ac9feb\
+             e83ef4e55966144b2a5ab39dc13814b94e3ab6e101a34f27"
+        );
+        // Case 4: key 0x01..=0x19.
+        let key4: Vec<u8> = (0x01..=0x19).collect();
+        assert_eq!(
+            hex::encode(Sha384::hmac(&key4, &[0xcd; 50])),
+            "3e8a69b7783c25851933ab6290af6ca77a9981480850009c\
+             c5577c6e1f573b4e6801dd23c4a7d679ccf8a386c674cffb"
+        );
+        // Case 5, on the first 16 bytes.
+        assert_eq!(
+            hex::encode(&Sha384::hmac(&[0x0c; 20], b"Test With Truncation")[..16]),
+            "3abf34c3503b2a23a46efc619baef897"
+        );
+        // Case 6.
+        assert_eq!(
+            hex::encode(Sha384::hmac(
+                &[0xaa; 131],
+                b"Test Using Larger Than Block-Size Key - Hash Key First"
+            )),
+            "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f\
+             3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952"
+        );
+        // Case 7.
+        assert_eq!(
+            hex::encode(Sha384::hmac(
+                &[0xaa; 131],
+                b"This is a test using a larger than block-size key and a \
+                  larger than block-size data. The key needs to be hashed \
+                  before being used by the HMAC algorithm."
+            )),
+            "6617178e941f020d351e2f254e8fd32c602420feb0b8fb9a\
+             dccebb82461e99c5a678cc31e799176d3860e6110c46523e"
+        );
+    }
+
+    #[test]
+    fn sha384_hmac_different_keys() {
+        let a = Sha384::hmac(b"key1", b"data");
+        let b = Sha384::hmac(b"key2", b"data");
         assert_ne!(a, b);
     }
 }

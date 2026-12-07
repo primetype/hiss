@@ -83,9 +83,10 @@ undocumented_unsafe_blocks = "warn"
 # favour of the `hashing` submodule — `src/noise/hash.rs` and
 # `src/curve/p256/mod.rs` are written against that shape. 0.6.2 brought
 # `cryptoxide::mlkem`, 0.6.3 the `aes-gcm` feature and the
-# `cryptoxide::aes_gcm` module behind `src/noise/cipher.rs`'s `AesGcm`, and
+# `cryptoxide::aes_gcm` module behind `src/noise/cipher.rs`'s `AesGcm`,
 # 0.6.4 the `mldsa` feature and `cryptoxide::mldsa`, behind
-# `src/curve/mldsa/`.)
+# `src/curve/mldsa/`, and 0.6.5 the HMAC-SHA-384 `Algorithm` impl behind
+# `src/noise/hash.rs`'s `Sha384`.)
 #
 # Upper bound — the same ceiling `^0.6.9` already implies (`<0.7.0`),
 # spelled out rather than inferred. Note what it does *not* buy: a breaking
@@ -96,13 +97,13 @@ undocumented_unsafe_blocks = "warn"
 #
 # `hmac` and `sha2` are load-bearing beyond hashing: `hmac` gates the module
 # holding `Algorithm`/`Context`/`Tag`, and `sha2` gates cryptoxide's own
-# HMAC-SHA-256/512 impls (`src/hmac.rs:153-163` in 0.6.9). HMAC-BLAKE2 of
-# either width is *not* shipped, so `src/noise/hash.rs` carries local marker
-# types implementing `hmac::Algorithm` over
-# `hashing::blake2{b,s}::Context` — local because the orphan rule forbids
-# implementing cryptoxide's trait for cryptoxide's type. `digest` is
-# deliberately absent: it would restore the deprecated root modules and pull
-# in `alloc` without restoring `mac`.
+# HMAC-SHA-224/256/384/512 impls (`src/hmac.rs:153-163` in 0.6.9; hiss uses
+# the 256, 384 and 512 ones). HMAC-BLAKE2 of either width is *not* shipped,
+# so `src/noise/hash.rs` carries local marker types implementing
+# `hmac::Algorithm` over `hashing::blake2{b,s}::Context` — local because
+# the orphan rule forbids implementing cryptoxide's trait for cryptoxide's
+# type. `digest` is deliberately absent: it would restore the deprecated
+# root modules and pull in `alloc` without restoring `mac`.
 #
 # `aes-gcm` (which implies `aes`) backs the second Noise cipher, `AesGcm`.
 # It is unconditional rather than behind a hiss feature, on purpose: the

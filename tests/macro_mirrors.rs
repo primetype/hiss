@@ -80,7 +80,7 @@ const SUITE: &[(&str, Kind)] = suite![
     dh P256, dh P384, dh P521, dh X25519, dh X448,
     kem MlKem768, kem MlKem1024,
     cipher AesGcm, cipher ChaChaPoly,
-    hash Blake2b, hash Blake2s, hash Sha256, hash Sha512,
+    hash Blake2b, hash Blake2s, hash Sha256, hash Sha384, hash Sha512,
 ];
 
 /// What the `curve`, `cipher` and `hash` re-exports of `hiss::noise` bring

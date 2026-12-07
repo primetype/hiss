@@ -1,7 +1,7 @@
 //! Negative and API-contract tests for PQNoise handshakes: tampering,
 //! malformed and unreduced keys, wrong PSKs, the provider-fault error, the
 //! `confirm` / `vouch` contract, a forging initiator, coin
-//! order, message sizes and protocol names.
+//! order, message sizes, protocol names and a hash mismatch.
 
 mod common;
 
@@ -14,7 +14,7 @@ use hiss::curve::mlkem::{
 use hiss::noise::pattern::pq;
 use hiss::noise::{
     ChaChaPoly, Claimed, ConfirmError, HandshakeError, KemCurve, MlKem768, MlKem1024, Noise,
-    PendingTransport, Sha256, Sha512, Transport,
+    PendingTransport, Sha256, Sha384, Sha512, Transport,
 };
 use hiss::provider::{CryptoKeyProvider, EphemeralOnly, KemProvider};
 use hiss::psk::Psk;
@@ -275,6 +275,46 @@ fn wrong_psk_fails_the_first_tag() {
         .err()
         .unwrap();
     assert!(matches!(err, HandshakeError::DecryptionFailed));
+}
+
+// ── Hash mismatch ───────────────────────────────────────────────────
+
+hiss::noise! {
+    pub PqNN384 as "pqNN"<MlKem768, ChaChaPoly, Sha384> {
+        -> e
+        <- ekem
+    }
+}
+
+hiss::noise! {
+    pub PqNN512 as "pqNN"<MlKem768, ChaChaPoly, Sha512> {
+        -> e
+        <- ekem
+    }
+}
+
+/// A `Sha384` initiator and a `Sha512` responder, with the same cipher and
+/// the same coins, do not complete: message 1 carries no tag, and the read
+/// of message 2 fails on its tag. The same coins over `Sha384` on both
+/// sides complete, so the hash is what differs.
+#[test]
+fn sha384_and_sha512_parties_do_not_complete() {
+    let (m1, hs) = PqNN384::initiator(prov(1), PRO).write_message_1().unwrap();
+    let (m2, _) = PqNN512::responder(prov(2), PRO)
+        .read_message_1(&m1)
+        .unwrap()
+        .write_message_2()
+        .unwrap();
+    let err = hs.read_message_2(&m2).err().unwrap();
+    assert!(matches!(err, HandshakeError::DecryptionFailed), "{err:?}");
+
+    let (m1, hs) = PqNN384::initiator(prov(1), PRO).write_message_1().unwrap();
+    let (m2, _) = PqNN384::responder(prov(2), PRO)
+        .read_message_1(&m1)
+        .unwrap()
+        .write_message_2()
+        .unwrap();
+    assert!(hs.read_message_2(&m2).is_ok());
 }
 
 // ── Provider faults ─────────────────────────────────────────────────
@@ -812,4 +852,10 @@ fn protocol_names_and_constants() {
     type N1024 = Noise<pq::PqXX, MlKem1024, ChaChaPoly, Sha256>;
     assert_eq!(N1024::CIPHERTEXT_SIZE, 1568);
     assert_eq!(N1024::NUM_MESSAGES, 4);
+    type N384 = Noise<pq::PqXX, MlKem768, ChaChaPoly, Sha384>;
+    assert_eq!(
+        N384::new().to_string(),
+        "Noise_pqXX_MLKEM768_ChaChaPoly_SHA384"
+    );
+    assert_eq!(N384::HASH_LEN, 48);
 }

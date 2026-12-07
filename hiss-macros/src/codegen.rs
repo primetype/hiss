@@ -2060,6 +2060,7 @@ const HISS_SUITE_TYPES: &[&str] = &[
     "P384",
     "P521",
     "Sha256",
+    "Sha384",
     "Sha512",
     "X25519",
     "X448",

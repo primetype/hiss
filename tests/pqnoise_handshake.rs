@@ -2,8 +2,8 @@
 //! state machines `noise!` generates.
 //!
 //! Each of the 14 patterns (the 13 of the PQNoise paper plus the
-//! `pqIKpsk1` extension) is driven end to end, both roles, over nine
-//! suites that cover both ML-KEM parameter sets, both ciphers and all four
+//! `pqIKpsk1` extension) is driven end to end, both roles, over eleven
+//! suites that cover both ML-KEM parameter sets, both ciphers and all five
 //! hashes, the README Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b`
 //! among them. Every message carries a payload, so each read exercises the
 //! `Claimed` / plain split the confirmation analysis decides; the pending
@@ -541,5 +541,7 @@ pq_suite!(mlkem1024_aesgcm_sha256, MlKem1024, AesGcm, Sha256);
 pq_suite!(mlkem1024_chachapoly_sha512, MlKem1024, ChaChaPoly, Sha512);
 pq_suite!(mlkem1024_aesgcm_blake2s, MlKem1024, AesGcm, Blake2s);
 pq_suite!(mlkem1024_chachapoly_blake2b, MlKem1024, ChaChaPoly, Blake2b);
+pq_suite!(mlkem768_chachapoly_sha384, MlKem768, ChaChaPoly, Sha384);
+pq_suite!(mlkem1024_aesgcm_sha384, MlKem1024, AesGcm, Sha384);
 // The README Quickstart's suite.
 pq_suite!(mlkem768_chachapoly_blake2b, MlKem768, ChaChaPoly, Blake2b);

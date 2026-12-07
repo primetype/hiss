@@ -205,7 +205,7 @@ pub use self::curve::{
 pub use self::datagram::{DatagramRecv, DatagramSend};
 pub use self::error::HandshakeError;
 // Protocol re-exported from this module (defined below on Noise).
-pub use self::hash::{Blake2b, Blake2s, Hash, Sha256, Sha512};
+pub use self::hash::{Blake2b, Blake2s, Hash, Sha256, Sha384, Sha512};
 // Pattern markers stay namespaced under `noise::pattern::{N, K, …}`; only the
 // `Pattern` and `PatternFamily` traits are re-exported at the root. There are deliberately no
 // suite-bound protocol aliases here: `N`, `XX`, … are Noise *patterns*, not
@@ -997,6 +997,43 @@ mod tests {
         let mut want = vec![0u8; 32];
         want[..name.len()].copy_from_slice(name.as_bytes());
         assert_eq!(ss.handshake_hash(), want.as_slice());
+    }
+
+    /// Both branches of `InitializeSymmetric` at HASHLEN 48, either side of
+    /// the boundary. At n = 47 and n = 48 the name is padded to 48 bytes; at
+    /// n = 49 and n = 52 it is hashed, and the two values below are SHA-384
+    /// of the name, computed outside hiss with Python's `hashlib`:
+    ///
+    /// ```text
+    /// name = (b"Noise_" + b"Z" * 60)[:n]
+    /// h = name + b"\x00" * (48 - len(name)) if len(name) <= 48 else sha384(name)
+    /// ```
+    #[test]
+    fn symmetric_state_sha384_name_boundary() {
+        let long = format!("Noise_{}", "Z".repeat(60));
+        let h = |n: usize| {
+            symmetric_state::SymmetricState::<ChaChaPoly, Sha384>::initialize(&long[..n])
+                .handshake_hash()
+                .to_vec()
+        };
+
+        let mut want_47 = long.as_bytes()[..47].to_vec();
+        want_47.push(0);
+        assert_eq!(h(47), want_47);
+        assert_eq!(h(48), long.as_bytes()[..48]);
+        assert_eq!(
+            hex::encode(h(49)),
+            "25cc44bfbf6684365e134289b587db10e3daedaf1ebed8ed\
+             941526a69e07e17e94c6287b26015a27d10ab058bcc5f6f0"
+        );
+        assert_eq!(
+            hex::encode(h(52)),
+            "1c8e88c9387c6cd24e3ce4e7471d198c33f79f85165e8ec0\
+             096395f2bf6b11c981162591029266cb1d11295d9d219711"
+        );
+        for n in [47, 48, 49, 52] {
+            assert_eq!(h(n).len(), 48, "n = {n}");
+        }
     }
 
     // ── Wrong responder static key ──────────────────────────────────
