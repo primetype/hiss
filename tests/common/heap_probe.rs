@@ -1,4 +1,4 @@
-//! The global allocator behind the heap tests (`mlkem_heap`,
+//! The global allocator behind the heap tests (`mldsa_heap`, `mlkem_heap`,
 //! `shared_kem_heap`, `symmetric_state_heap`).
 //!
 //! It counts the allocations and frees made on the current thread, counts
