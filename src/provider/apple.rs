@@ -1205,10 +1205,35 @@ mod tests {
     /// Keychain, load it back, and delete — the full keychain-backed
     /// seed lifecycle. Ignored: needs a codesigned binary with the
     /// keychain-access-groups entitlement and Secure Enclave hardware.
+    ///
+    /// The namespace is unique to the run, so an item an earlier run left
+    /// behind cannot fail this one; and a run that panics part-way tries to
+    /// delete its seed and identity on the way out.
     #[tokio::test]
     #[ignore = "requires codesigned test binary + Secure Enclave hardware"]
     async fn ed25519_seed_keychain_round_trip() {
-        let mut provider = AppleSecureEnclave::new("uk.co.example.hiss-test");
+        /// Deletes the run's seed and identity if the test unwinds before
+        /// its own deletion has run.
+        struct CleanUpOnPanic(AppleSecureEnclave);
+        impl Drop for CleanUpOnPanic {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    let _ = self.0.delete_seed();
+                    let _ = self.0.delete_identity();
+                }
+            }
+        }
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time after Unix epoch")
+            .as_nanos();
+        let namespace = format!(
+            "uk.co.example.hiss-test.ed25519-{}-{unique}",
+            std::process::id()
+        );
+        let mut provider = AppleSecureEnclave::new(namespace);
+        let _cleanup = CleanUpOnPanic(provider.clone());
 
         // Establish the SE P-256 identity (the seal recipient).
         let _identity = provider.generate::<P256>().unwrap();
