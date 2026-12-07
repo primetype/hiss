@@ -92,6 +92,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   halves' docs sized buffers with an `OVERHEAD` neither half defined; both
   now carry it, equal to `Transport::OVERHEAD` (the cipher's tag size), and
   the docs link to it. Additive.
+- **`Debug` on the session and provider types.** `Transport`,
+  `TransportSend`, `TransportRecv`, `DatagramSend` and `DatagramRecv` print
+  their type name and session id; `EphemeralOnly`, `SharedKem` and `Noise`
+  their type name only; on Apple targets, `AppleSecureEnclave` prints its
+  keychain namespace and `apple::P256r1PrivateKey` whether it is deletable.
+  None prints a key, a counter or generator state. A struct that holds one
+  can now derive `Debug`. Additive.
 
 ### Changed
 
@@ -180,6 +187,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   taking no part and replayed in both roles by `tests/pqnoise_kat.rs`: 52
   vectors, up from 40. The 40 earlier vectors are unchanged byte for byte.
   Test-only: the vectors are not in the published crate.
+
+- **Error messages no longer repeat their cause.**
+  `HandshakeError::Crypto`, `HandshakeError::InvalidPublicKey`,
+  `HandshakeError::Io` and `ConfirmError` print their own message only
+  (`crypto operation failed`, `invalid public key`, `handshake I/O error`,
+  `confirmation not attempted, retry`, `peer not confirmed`); the cause is
+  still their `source()`, so a reporter that walks the chain prints it once
+  instead of twice. Code that looked for the cause's text in `to_string()`
+  reads `source()` instead.
 
 ### Fixed
 
@@ -322,6 +338,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   naming convention for new public items, with the existing exceptions.
   `tests/contributing.rs` fails if a path, test or constant it names stops
   existing.
+- **`# Errors` sections on the record and provider methods.**
+  `Transport::send`, `receive` and `rekey`, the split and one-way halves'
+  `encrypt`, `decrypt` and `rekey`, `PendingTransport::send`,
+  `DatagramSend::encrypt_next`, and every method of `CryptoKeyProvider`,
+  `DhProvider`, `SigningProvider`, `KemProvider`, their async mirrors and
+  `ProviderExt` say which errors they return and when.
 
 ## [0.5.2] - 2026-12-06
 

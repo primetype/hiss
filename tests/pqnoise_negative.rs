@@ -419,6 +419,7 @@ fn kem_provider_errors_are_distinct_from_a_bad_tag() {
             Some(WrapError::Boom(_))
         ));
         assert_ne!(e.to_string(), tag_failure.to_string());
+        assert_eq!(e.to_string(), "crypto operation failed");
     }
 }
 
@@ -635,7 +636,7 @@ fn confirm_with_a_small_buffer_hands_the_state_back() {
 fn confirm_error_converts_and_displays() {
     let (_, pending, _) = pq_ik_pending();
     let err = pending.confirm(&[0u8; 20], &mut [0u8; 3]).err().unwrap();
-    assert!(err.to_string().contains("retry"));
+    assert_eq!(err.to_string(), "confirmation not attempted, retry");
     assert!(err.source().is_some());
     assert!(format!("{err:?}").contains("claimed, not yet confirmed"));
     let plain: HandshakeError = err.into();
@@ -643,7 +644,8 @@ fn confirm_error_converts_and_displays() {
 
     let (_, pending, _) = pq_ik_pending();
     let err = pending.confirm(&[0u8; 20], &mut [0u8; 4096]).err().unwrap();
-    assert!(err.to_string().contains("not confirmed"));
+    assert_eq!(err.to_string(), "peer not confirmed");
+    assert!(err.source().is_some());
     assert!(matches!(err.error(), HandshakeError::DecryptionFailed));
 }
 

@@ -111,6 +111,16 @@ pub struct P256r1PrivateKey {
     deletable: bool,
 }
 
+impl std::fmt::Debug for P256r1PrivateKey {
+    /// Prints the type name and `deletable` only: nothing of the key or its
+    /// handle.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("P256r1PrivateKey")
+            .field("deletable", &self.deletable)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Finish an Apple keychain query by selecting the Data Protection Keychain.
 ///
 /// Persistent Secure Enclave keys cannot live in macOS's legacy file-based
@@ -568,6 +578,16 @@ pub struct AppleSecureEnclave {
     namespace: String,
 }
 
+impl std::fmt::Debug for AppleSecureEnclave {
+    /// Prints the type name and the keychain namespace: the provider holds
+    /// no key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppleSecureEnclave")
+            .field("namespace", &self.namespace)
+            .finish()
+    }
+}
+
 /// Errors from the [`AppleSecureEnclave`] Ed25519 seed lifecycle
 /// ([`store_seed`](AppleSecureEnclave::store_seed) /
 /// [`load_seed`](AppleSecureEnclave::load_seed)).
@@ -627,6 +647,20 @@ fn seed_password_options(service: &str) -> Result<PasswordOptions, SeedError> {
     Ok(options)
 }
 
+/// `error` and each of its sources, joined with `": "`: the whole chain in
+/// one message, for a [`SeedError`] variant that carries a `String` instead
+/// of a source.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    message
+}
+
 impl AppleSecureEnclave {
     /// Construct a provider for the given keychain `namespace` (a
     /// reverse-DNS base such as `"uk.co.example.app"`). The namespace
@@ -682,7 +716,7 @@ impl AppleSecureEnclave {
         // Seal the seed to the SE public key.
         let sealed = seal_32(self.clone(), &se_public, seed)
             .await
-            .map_err(|e| SeedError::Seal(e.to_string()))?;
+            .map_err(|e| SeedError::Seal(error_chain(&e)))?;
 
         // Overwrite any prior item, then store the sealed envelope.
         let service = self.ed25519_service();
@@ -724,7 +758,7 @@ impl AppleSecureEnclave {
 
         let opened = open_32(self.clone(), se_private, &sealed)
             .await
-            .map_err(|e| SeedError::Seal(e.to_string()))?;
+            .map_err(|e| SeedError::Seal(error_chain(&e)))?;
         Ok(Some(opened))
     }
 
@@ -925,6 +959,20 @@ mod tests {
     use crate::curve::p256::P256r1PrivateKey as SoftwareP256r1PrivateKey;
     use crate::provider::ProviderExt;
     use core_foundation::string::CFStringRef;
+
+    /// A seed-envelope failure keeps its whole cause chain in the message,
+    /// each link once. Pure formatting: no key, keychain or enclave call.
+    #[test]
+    fn seal_error_message_carries_the_chain_once() {
+        use crate::noise::HandshakeError;
+        use crate::noise::seal::SealError;
+        let cause = std::io::Error::other("the cause");
+        let error = SealError::Seal(Box::new(HandshakeError::Crypto(Box::new(cause))));
+        assert_eq!(
+            error_chain(&error),
+            "Noise N seal failed: crypto operation failed: the cause"
+        );
+    }
 
     fn query_string(query: &CFDictionary<CFString, CFType>, key: CFStringRef) -> String {
         // SAFETY: callers pass process-lifetime `kSec*` string constants.

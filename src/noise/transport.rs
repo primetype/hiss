@@ -175,6 +175,18 @@ impl<Proto: Protocol> Transport<Proto> {
     ///
     /// `output` must be at least `plaintext.len() + OVERHEAD` bytes.
     /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    ///
+    /// On any error the send counter does not advance:
+    ///
+    /// * [`HandshakeError::OutputBufferTooSmall`] if `output` is shorter
+    ///   than `plaintext.len() + OVERHEAD`;
+    /// * [`HandshakeError::MessageTooLong`] if `plaintext.len() + OVERHEAD`
+    ///   exceeds 65535 bytes, the Noise maximum: split the data across
+    ///   records;
+    /// * [`HandshakeError::NonceOverflow`] once 2^64 − 1 records have gone
+    ///   out in this direction: replace the session with a new handshake.
     pub fn send(&mut self, plaintext: &[u8], output: &mut [u8]) -> Result<usize, HandshakeError> {
         self.send.encrypt_with_ad(&[], plaintext, output)
     }
@@ -191,6 +203,19 @@ impl<Proto: Protocol> Transport<Proto> {
     /// record. On a [`DecryptionFailed`](HandshakeError::DecryptionFailed)
     /// error `output` must be treated as **unreadable** — do not act on its
     /// contents.
+    ///
+    /// # Errors
+    ///
+    /// * [`HandshakeError::DecryptionFailed`] if the record does not open
+    ///   under this direction's key and counter (forged, corrupted,
+    ///   reordered, replayed or lost before it), or is shorter than
+    ///   `OVERHEAD`;
+    /// * [`HandshakeError::OutputBufferTooSmall`] if `output` is shorter
+    ///   than `ciphertext.len() - OVERHEAD`;
+    /// * [`HandshakeError::MessageTooLong`] if `ciphertext` exceeds 65535
+    ///   bytes, the Noise maximum;
+    /// * [`HandshakeError::NonceOverflow`] once 2^64 − 1 records have been
+    ///   received in this direction.
     pub fn receive(
         &mut self,
         ciphertext: &[u8],
@@ -214,6 +239,13 @@ impl<Proto: Protocol> Transport<Proto> {
     /// which is not a practical concern. Both peers must rekey in lockstep
     /// — a rekey on one side that the other does not mirror desynchronises
     /// that direction.
+    ///
+    /// # Errors
+    ///
+    /// Never with hiss's own ciphers: a transport is always keyed, and their
+    /// `Rekey()` encryption does not fail. With a [`Cipher`] of your own,
+    /// whatever its `encrypt` returns; the send direction may then be
+    /// rekeyed and the receive direction not, so end the session.
     pub fn rekey(&mut self) -> Result<(), HandshakeError> {
         self.send.rekey()?;
         self.recv.rekey()?;
@@ -357,6 +389,18 @@ impl<Proto: Protocol> TransportSend<Proto> {
     ///
     /// `output` must be at least `plaintext.len() + OVERHEAD` bytes.
     /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    ///
+    /// On any error the send counter does not advance:
+    ///
+    /// * [`HandshakeError::OutputBufferTooSmall`] if `output` is shorter
+    ///   than `plaintext.len() + OVERHEAD`;
+    /// * [`HandshakeError::MessageTooLong`] if `plaintext.len() + OVERHEAD`
+    ///   exceeds 65535 bytes, the Noise maximum: split the data across
+    ///   records;
+    /// * [`HandshakeError::NonceOverflow`] once 2^64 − 1 records have gone
+    ///   out in this direction: replace the session with a new handshake.
     pub fn encrypt(
         &mut self,
         plaintext: &[u8],
@@ -366,6 +410,12 @@ impl<Proto: Protocol> TransportSend<Proto> {
     }
 
     /// Re-key the send cipher.
+    ///
+    /// # Errors
+    ///
+    /// Never with hiss's own ciphers: the half is always keyed, and their
+    /// `Rekey()` encryption does not fail. With a [`Cipher`] of your own,
+    /// whatever its `encrypt` returns; the key is then unchanged.
     pub fn rekey(&mut self) -> Result<(), HandshakeError> {
         self.cipher.rekey()
     }
@@ -446,6 +496,19 @@ impl<Proto: Protocol> TransportRecv<Proto> {
     /// **terminal** — tear the session down rather than retrying or
     /// resynchronising from the wire. On any error treat `output` as
     /// **unreadable**.
+    ///
+    /// # Errors
+    ///
+    /// * [`HandshakeError::DecryptionFailed`] if the record does not open
+    ///   under this direction's key and counter (forged, corrupted,
+    ///   reordered, replayed or lost before it), or is shorter than
+    ///   `OVERHEAD`;
+    /// * [`HandshakeError::OutputBufferTooSmall`] if `output` is shorter
+    ///   than `ciphertext.len() - OVERHEAD`;
+    /// * [`HandshakeError::MessageTooLong`] if `ciphertext` exceeds 65535
+    ///   bytes, the Noise maximum;
+    /// * [`HandshakeError::NonceOverflow`] once 2^64 − 1 records have been
+    ///   received in this direction.
     pub fn decrypt(
         &mut self,
         ciphertext: &[u8],
@@ -455,6 +518,12 @@ impl<Proto: Protocol> TransportRecv<Proto> {
     }
 
     /// Re-key the receive cipher.
+    ///
+    /// # Errors
+    ///
+    /// Never with hiss's own ciphers: the half is always keyed, and their
+    /// `Rekey()` encryption does not fail. With a [`Cipher`] of your own,
+    /// whatever its `encrypt` returns; the key is then unchanged.
     pub fn rekey(&mut self) -> Result<(), HandshakeError> {
         self.cipher.rekey()
     }
@@ -567,6 +636,10 @@ impl<Proto: Protocol> PendingTransport<Proto> {
     /// succeeds**: if the peer's side of the handshake was forged, an
     /// attacker who later obtains the claimed static private key can read
     /// what is sent now.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Transport::send`].
     pub fn send(&mut self, plaintext: &[u8], output: &mut [u8]) -> Result<usize, HandshakeError> {
         self.transport.send(plaintext, output)
     }
@@ -692,6 +765,34 @@ impl<Proto: Protocol> PendingTransport<Proto> {
     }
 }
 
+/// Prints the type name and the [`SessionId`] only: nothing of the keys,
+/// their counters or the peer's keys.
+impl<Proto: Protocol> fmt::Debug for Transport<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transport")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prints the type name and the [`SessionId`] only, as for [`Transport`].
+impl<Proto: Protocol> fmt::Debug for TransportSend<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TransportSend")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prints the type name and the [`SessionId`] only, as for [`Transport`].
+impl<Proto: Protocol> fmt::Debug for TransportRecv<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TransportRecv")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<Proto: Protocol> fmt::Debug for PendingTransport<Proto> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PendingTransport")
@@ -740,13 +841,13 @@ impl<Proto: Protocol> fmt::Debug for ConfirmError<Proto> {
     }
 }
 
+/// The kind only: the underlying error is the
+/// [`source`](std::error::Error::source), not repeated here.
 impl<Proto: Protocol> fmt::Display for ConfirmError<Proto> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Retry { error, .. } => {
-                write!(f, "confirmation not attempted, retry: {error}")
-            }
-            Self::Failed(error) => write!(f, "peer not confirmed: {error}"),
+            Self::Retry { .. } => f.write_str("confirmation not attempted, retry"),
+            Self::Failed(_) => f.write_str("peer not confirmed"),
         }
     }
 }

@@ -19,8 +19,9 @@ pub enum HandshakeError {
     /// you send back to the peer.
     ///
     /// The underlying curve/provider error is preserved as the
-    /// [`source`](std::error::Error::source).
-    #[error("crypto operation failed: {0}")]
+    /// [`source`](std::error::Error::source), and is not repeated in this
+    /// error's message.
+    #[error("crypto operation failed")]
     Crypto(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// The incoming message is shorter than expected.
@@ -83,7 +84,10 @@ pub enum HandshakeError {
     NonceOverflow,
 
     /// A public key could not be deserialised from the wire.
-    #[error("invalid public key: {0}")]
+    ///
+    /// The decoding error is the [`source`](std::error::Error::source), and
+    /// is not repeated in this error's message.
+    #[error("invalid public key")]
     InvalidPublicKey(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     /// A peer public key was not in its canonical on-wire encoding
@@ -165,7 +169,38 @@ pub enum HandshakeError {
     /// The generated state machine performs no I/O, so nothing in the
     /// handshake itself produces this today. It is retained because
     /// callers moving their own `std::io` failures through a
-    /// [`HandshakeError`](Self) have somewhere to put them.
-    #[error("handshake I/O error: {0}")]
+    /// [`HandshakeError`](Self) have somewhere to put them. The
+    /// `std::io::Error` is the [`source`](std::error::Error::source), and is
+    /// not repeated in this error's message.
+    #[error("handshake I/O error")]
     Io(#[from] std::io::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HandshakeError;
+    use std::error::Error as _;
+
+    /// A wrapping variant prints its own message and hands the cause over as
+    /// the `source`, so an error reporter that walks the chain prints the
+    /// cause once.
+    #[test]
+    fn wrapping_variants_do_not_repeat_their_source() {
+        let cause = || std::io::Error::other("the cause");
+        let cases = [
+            (
+                HandshakeError::Crypto(Box::new(cause())),
+                "crypto operation failed",
+            ),
+            (
+                HandshakeError::InvalidPublicKey(Box::new(cause())),
+                "invalid public key",
+            ),
+            (HandshakeError::Io(cause()), "handshake I/O error"),
+        ];
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message);
+            assert_eq!(error.source().unwrap().to_string(), "the cause");
+        }
+    }
 }

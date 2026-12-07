@@ -183,12 +183,28 @@ pub trait CryptoKeyProvider<C: Curve> {
     type PrivateKey: Send;
 
     /// Extract the public key from a private key.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](Self::Error) when it cannot give the public
+    /// key of `key`, such as a hardware key that is no longer available.
+    /// [`EphemeralOnly`] never fails here. A handshake reports it as
+    /// [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto),
+    /// with this error as its source.
     fn public_key(&self, key: &Self::PrivateKey) -> Result<C::PublicKey, Self::Error>;
 
     /// Generate a long-term static key pair, synchronously.
     ///
     /// Takes `&mut self`: a backend that owns its CSPRNG advances it
     /// here; hardware/deterministic backends ignore the receiver.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](Self::Error) when it cannot make the key. For
+    /// [`EphemeralOnly`]: a P-256, P-384 or P-521 scalar its generator did
+    /// not produce within the retry budget, or an ML-KEM key that failed its
+    /// pairwise consistency test; X25519, X448 and Ed25519 generation does
+    /// not fail.
     fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error>;
 
     /// Generate an ephemeral key pair for a single handshake, synchronously.
@@ -200,6 +216,14 @@ pub trait CryptoKeyProvider<C: Curve> {
     /// keep static keys in hardware or on disk, but the ephemeral key is
     /// expected to be cheap and transient. Takes `&mut self` for the same
     /// reason: a backend that owns its CSPRNG advances it here.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](Self::Error) when it cannot make the key. For
+    /// [`EphemeralOnly`], only a P-256, P-384 or P-521 scalar its generator
+    /// did not produce within the retry budget. A handshake reports it as
+    /// [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto),
+    /// with this error as its source.
     fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error>;
 }
 
@@ -216,11 +240,19 @@ pub trait CryptoKeyProvider<C: Curve> {
 /// the synchronous methods when a backend implements both.
 pub trait CryptoKeyProviderAsync<C: Curve>: CryptoKeyProvider<C> {
     /// Generate a long-term static key pair.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CryptoKeyProvider::generate_static_key`].
     fn generate_static_key_async(
         &mut self,
     ) -> impl Future<Output = Result<Self::PrivateKey, Self::Error>> + Send;
 
     /// Generate an ephemeral key pair for a single Noise handshake.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CryptoKeyProvider::generate_ephemeral_key`].
     fn generate_ephemeral_key_async(
         &mut self,
     ) -> impl Future<Output = Result<Self::PrivateKey, Self::Error>> + Send;
@@ -244,6 +276,16 @@ pub trait CryptoKeyProviderAsync<C: Curve>: CryptoKeyProvider<C> {
 /// that implements both has no name clash.
 pub trait DhProvider<C: DhCurve>: CryptoKeyProvider<C> {
     /// ECDH key exchange, synchronously, returning the shared secret.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](CryptoKeyProvider::Error) when the exchange cannot be
+    /// completed, such as a hardware key that is no longer available. For
+    /// [`EphemeralOnly`], only a P-256, P-384 or P-521 result at the point at
+    /// infinity, which a public key hiss has parsed cannot produce; X25519
+    /// and X448 do not fail. A handshake reports it as
+    /// [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto),
+    /// with this error as its source.
     fn dh(
         &self,
         key: &Self::PrivateKey,
@@ -270,6 +312,10 @@ pub trait DhProvider<C: DhCurve>: CryptoKeyProvider<C> {
 /// implements both.
 pub trait DhProviderAsync<C: DhCurve>: CryptoKeyProviderAsync<C> {
     /// ECDH key exchange, returning the derived shared secret.
+    ///
+    /// # Errors
+    ///
+    /// As for [`DhProvider::dh`].
     fn dh_async(
         &self,
         key: &Self::PrivateKey,
@@ -287,6 +333,12 @@ pub trait DhProviderAsync<C: DhCurve>: CryptoKeyProviderAsync<C> {
 /// [`CryptoKeyProvider`]; this trait only signs with an existing key.
 pub trait SigningProvider<C: SigningCurve>: CryptoKeyProvider<C> {
     /// Sign a message, synchronously (hash applied internally).
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](CryptoKeyProvider::Error) when it cannot sign with `key`,
+    /// such as a hardware key that is no longer available or refuses the
+    /// operation.
     fn sign(&self, key: &Self::PrivateKey, message: &[u8]) -> Result<C::Signature, Self::Error>;
 }
 
@@ -298,6 +350,10 @@ pub trait SigningProvider<C: SigningCurve>: CryptoKeyProvider<C> {
 /// `_async`-suffixed so a backend implementing both surfaces has no clash.
 pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
     /// Sign a message (hash applied internally).
+    ///
+    /// # Errors
+    ///
+    /// As for [`SigningProvider::sign`].
     fn sign_async(
         &self,
         key: &Self::PrivateKey,
@@ -334,12 +390,27 @@ pub trait SigningProviderAsync<C: SigningCurve>: CryptoKeyProvider<C> {
 pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
     /// Encapsulate a fresh shared secret to `peer`, returning the ciphertext
     /// to send and the secret.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](CryptoKeyProvider::Error) when it cannot encapsulate;
+    /// [`EphemeralOnly`] never fails here. A handshake reports it as
+    /// [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto),
+    /// with this error as its source.
     fn encapsulate(
         &mut self,
         peer: &C::PublicKey,
     ) -> Result<(C::Ciphertext, C::SharedSecret), Self::Error>;
 
     /// Recover the shared secret that `ciphertext` encapsulates to `key`.
+    ///
+    /// # Errors
+    ///
+    /// The backend's [`Error`](CryptoKeyProvider::Error), only for a condition unrelated
+    /// to the ciphertext's content, such as an unavailable key or device:
+    /// a ciphertext the key rejects yields a pseudorandom secret, never an
+    /// error (see the trait's contract). [`EphemeralOnly`] never fails here.
+    /// A handshake reports it as [`HandshakeError::Crypto`](crate::noise::HandshakeError::Crypto), with this error as its source.
     fn decapsulate(
         &self,
         key: &Self::PrivateKey,
@@ -772,6 +843,13 @@ impl<R> EphemeralOnly<R> {
     }
 }
 
+impl<R> std::fmt::Debug for EphemeralOnly<R> {
+    /// Prints the type name only: nothing of the generator.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EphemeralOnly").finish_non_exhaustive()
+    }
+}
+
 // ── Key → curve association ──────────────────────────────────────
 
 /// A private-key handle that knows which [`Curve`] it belongs to.
@@ -845,6 +923,10 @@ impl SecretKey for MlKem1024PrivateKey {
 /// exactly when the provider implements the relevant trait for that curve.
 pub trait ProviderExt {
     /// Generate a long-term static key for curve `C`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CryptoKeyProvider::generate_static_key`].
     fn generate<C: Curve>(
         &mut self,
     ) -> Result<<Self as CryptoKeyProvider<C>>::PrivateKey, <Self as CryptoKeyProvider<C>>::Error>
@@ -852,6 +934,10 @@ pub trait ProviderExt {
         Self: CryptoKeyProvider<C>;
 
     /// Generate an ephemeral key for curve `C`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CryptoKeyProvider::generate_ephemeral_key`].
     fn generate_ephemeral<C: Curve>(
         &mut self,
     ) -> Result<<Self as CryptoKeyProvider<C>>::PrivateKey, <Self as CryptoKeyProvider<C>>::Error>
@@ -859,6 +945,10 @@ pub trait ProviderExt {
         Self: CryptoKeyProvider<C>;
 
     /// Extract the public key, inferring the curve from `key`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`CryptoKeyProvider::public_key`].
     fn public<K: SecretKey>(
         &self,
         key: &K,

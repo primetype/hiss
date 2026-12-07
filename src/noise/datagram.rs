@@ -56,6 +56,7 @@ use super::cipher_state::{CipherState, MAX_MESSAGE_LEN, rekey_key};
 use super::error::HandshakeError;
 use super::session_id::SessionId;
 use super::transport::Transport;
+use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroU64;
 
@@ -226,10 +227,13 @@ impl<Proto: Protocol> DatagramSend<Proto> {
     /// `output` must be at least
     /// `plaintext.len() +` [`OVERHEAD`](Self::OVERHEAD) bytes.
     ///
-    /// Errors on `u64::MAX` (nonce exhaustion) and on a payload whose
-    /// on-wire message would exceed the Noise length cap, exactly as the
-    /// stream transport does. On any error the counter does **not** advance
-    /// and nothing is written.
+    /// # Errors
+    ///
+    /// As for [`Transport::send`]: [`HandshakeError::OutputBufferTooSmall`],
+    /// [`HandshakeError::MessageTooLong`] for a payload whose on-wire
+    /// message would exceed the Noise length cap, and
+    /// [`HandshakeError::NonceOverflow`] at `u64::MAX`. On any error the
+    /// counter does **not** advance and nothing is written.
     pub fn encrypt_next(
         &mut self,
         ad: &[u8],
@@ -536,5 +540,25 @@ impl<Proto: Protocol> DatagramRecv<Proto> {
     /// peer.
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
+    }
+}
+
+/// Prints the type name and the [`SessionId`] only: nothing of the key, the
+/// counter or the epoch state.
+impl<Proto: Protocol> fmt::Debug for DatagramSend<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatagramSend")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Prints the type name and the [`SessionId`] only: nothing of the keys or
+/// the epoch state.
+impl<Proto: Protocol> fmt::Debug for DatagramRecv<Proto> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatagramRecv")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
     }
 }

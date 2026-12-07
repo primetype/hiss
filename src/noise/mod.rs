@@ -285,6 +285,14 @@ impl<P: Pattern, Cu: Curve, Ci: Cipher, H: Hash> fmt::Display for Noise<P, Cu, C
     }
 }
 
+/// Prints the type name only, for any parameters; the protocol name is the
+/// [`Display`](fmt::Display).
+impl<P, Cu, Ci, H> fmt::Debug for Noise<P, Cu, Ci, H> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Noise")
+    }
+}
+
 impl<P, Cu, Ci, H> Default for Noise<P, Cu, Ci, H> {
     fn default() -> Self {
         Self::new()

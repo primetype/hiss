@@ -76,10 +76,10 @@ pub(crate) const SEALED_SIZE: usize = NOISE_N_MSG1_SIZE + SEALED_TRANSPORT_SIZE;
 #[non_exhaustive]
 pub(crate) enum SealError {
     /// The Noise N seal sequence failed.
-    #[error("Noise N seal failed: {0}")]
+    #[error("Noise N seal failed")]
     Seal(#[source] Box<HandshakeError>),
     /// The Noise N open sequence failed.
-    #[error("Noise N open failed: {0}")]
+    #[error("Noise N open failed")]
     Open(#[source] Box<HandshakeError>),
 }
 

@@ -173,6 +173,13 @@ impl<P> SharedKem<P> {
     }
 }
 
+impl<P> fmt::Debug for SharedKem<P> {
+    /// Prints the type name only: nothing of the inner provider.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SharedKem").finish_non_exhaustive()
+    }
+}
+
 impl<C, P> CryptoKeyProvider<C> for SharedKem<P>
 where
     C: KemCurve,
