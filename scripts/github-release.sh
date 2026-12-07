@@ -15,7 +15,8 @@
 #
 # usage: scripts/github-release.sh [--dry-run] <tag>
 #   --dry-run  print the title, the "latest" decision and the notes; call
-#              nothing on GitHub.
+#              nothing on GitHub. Like a real run, it exits 1 when a hiss
+#              or hiss-apple tag has no section in its changelog.
 set -euo pipefail
 
 dry_run=0
@@ -84,19 +85,26 @@ unwrap() {
   '
 }
 
-if [[ -n "$changelog" && -f "$changelog" ]]; then
+# hiss and hiss-apple must have a non-empty `## [<version>]` section: a
+# missing one means Releasing step 2 (hiss) or step 6 (hiss-apple) was
+# skipped, so this stops rather than publish a Release without notes.
+# `--dry-run <tag>` runs the same check before anything is published.
+# hiss-macros has no changelog and always gets the fixed text below.
+if [[ "$crate" == "hiss-macros" ]]; then
+  {
+    echo "\`hiss-macros\` $version: the \`noise!\` proc-macro crate behind \`hiss\`."
+    echo
+    echo "It has no changelog of its own. Its changes are recorded in the \`hiss\` release it shipped with: see [CHANGELOG.md](https://github.com/primetype/hiss/blob/main/CHANGELOG.md)."
+  } >"$notes"
+else
+  if [[ ! -f "$changelog" ]]; then
+    echo "error: $changelog not found" >&2
+    exit 1
+  fi
   section "$version" "$changelog" | unwrap >"$notes"
-fi
-
-if [[ ! -s "$notes" ]]; then
-  if [[ "$crate" == "hiss-macros" ]]; then
-    {
-      echo "\`hiss-macros\` $version: the \`noise!\` proc-macro crate behind \`hiss\`."
-      echo
-      echo "It has no changelog of its own. Its changes are recorded in the \`hiss\` release it shipped with: see [CHANGELOG.md](https://github.com/primetype/hiss/blob/main/CHANGELOG.md)."
-    } >"$notes"
-  else
-    echo "See [${changelog:-CHANGELOG.md}](https://github.com/primetype/hiss/blob/main/${changelog:-CHANGELOG.md})." >"$notes"
+  if [[ ! -s "$notes" ]]; then
+    echo "error: $changelog has no non-empty '## [$version]' section for $tag" >&2
+    exit 1
   fi
 fi
 

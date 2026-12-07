@@ -33,6 +33,11 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --all --check
+      # The README's Quickstart and Providers blocks are not compiled: this
+      # checks they are, line for line, the visible lines of the doctests in
+      # src/lib.rs and src/provider/apple.rs, which are.
+      - name: README code blocks match their doctests
+        run: scripts/check-quickstart-sync.sh
 
   clippy-doc:
     name: clippy + doc-links (${{ matrix.os }})
@@ -56,6 +61,11 @@ jobs:
       # the `--no-default-features` build explicitly to keep it from rotting.
       - name: clippy (no default features — eccoxide X25519 backend)
         run: cargo clippy --no-default-features --all-targets -- -D warnings
+      # The root is a package, so the commands above select only `hiss`:
+      # hiss-macros is built as its dependency, its unit tests never. Lint
+      # the macro crate's own targets explicitly.
+      - name: clippy (hiss-macros, all targets)
+        run: cargo clippy -p hiss-macros --all-targets -- -D warnings
       # `cargo doc` caches, and a link can break in one feature set while
       # the other stays green — so clean and check BOTH with
       # warnings-as-errors to catch broken intra-doc links.
@@ -65,6 +75,12 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - name: doc intra-links (all features)
         run: cargo clean --doc && cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # `--no-deps` above documents `hiss` only; hiss-macros has docs of its
+      # own on docs.rs.
+      - name: doc intra-links (hiss-macros)
+        run: cargo clean --doc && cargo doc -p hiss-macros --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -84,6 +100,10 @@ jobs:
       # eccoxide X25519 backend — cfg'd out under `--all-features`.
       - name: cargo check on the declared MSRV (no default features)
         run: cargo check --no-default-features --all-targets
+      # hiss-macros declares the same rust-version; the steps above build only
+      # its library, as hiss's dependency, not its unit tests.
+      - name: cargo check on the declared MSRV (hiss-macros, all targets)
+        run: cargo check -p hiss-macros --all-targets
 
   deny:
     name: cargo-deny (advisories · licenses · bans · sources)

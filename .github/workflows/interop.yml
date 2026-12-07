@@ -59,6 +59,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
 
       # `hiss-interop/Cargo.lock` is committed, so local and dispatch runs are
       # reproducible and the comparison bench stays comparable across time.
@@ -88,3 +90,9 @@ jobs:
       # drift away from hiss's own bench.
       - name: cargo bench --no-run
         run: cargo bench --no-run
+
+      # Out of the workspace, so the root's `cargo fmt --all --check` in
+      # `Check` never reaches this crate. Last, so a formatting slip never
+      # keeps the interop suite above from running.
+      - name: cargo fmt --check
+        run: cargo fmt --check
