@@ -35,5 +35,6 @@ multiple-versions = "warn"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# No git sources: eccoxide is now consumed from its crates.io release
-# (0.4), so every dependency resolves from the registry (A1.5 done).
+# No git sources: eccoxide is consumed from its crates.io releases (the
+# requirement is in Cargo.toml), so every dependency resolves from the
+# registry (A1.5 done).

@@ -28,8 +28,11 @@ on:
 permissions:
   contents: read
 
+# A newer run cancels an older one on the same pull request. Every push to
+# main gets a group of its own: release commits land minutes apart, and each
+# one's run must finish rather than be cancelled or dropped from the queue.
 concurrency:
-  group: downstream-${{ github.ref }}
+  group: downstream-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:

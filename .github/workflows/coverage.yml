@@ -32,6 +32,11 @@ jobs:
         with:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Restore on every run, save only from a push to main. This runs in
+          # the default branch's context on pull request code too (forks
+          # included), and a cache saved here is the one main restores.
+          save-if: ${{ github.event.workflow_run.event == 'push' }}
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: coverage (gated total, enforced floor)
         run: >

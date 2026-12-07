@@ -13,13 +13,13 @@ name: Audit
 # idle windows in which `Check` never fires.
 #
 # Why a workflow of its own rather than a job in `Check`: the same reason as
-# `Downstream` and `Interop` — it needs a `schedule:`
+# `Downstream`, `Apple` and `Interop` — it needs a `schedule:`
 # trigger, and `Check` is the trigger for `Test` and `Coverage` (both
 # `workflow_run: workflows: ["Check"]`), so a cron on `Check` would drag the
 # full matrix through a run on every tick. A separate name costs exactly the
 # one job below.
 #
-# Why weekly where the other two crons are monthly: those re-measure hiss
+# Why weekly where the other three crons are monthly: those re-measure hiss
 # against a slowly moving ecosystem; this one is the security feed, and it is
 # cheap — a single metadata resolve plus an advisory-DB fetch, no
 # compilation. Why not daily, as it first was: the graph a consumer inherits
@@ -37,7 +37,8 @@ name: Audit
 
 on:
   schedule:
-    # Mondays. (The two monthly crons run on the 1st, at 17 6 / 43 6.)
+    # Mondays. (The three monthly crons run on the 1st, at 17 6 / 29 6 / 43 6:
+    # Downstream, Apple, Interop.)
     - cron: "31 5 * * 1"
   workflow_dispatch:
 

@@ -51,6 +51,10 @@ jobs:
           # a key by default, so without this the configs would evict each
           # other and thrash on every run.
           key: ${{ matrix.features.flags }}
+          # Restore on every run, save only from a push to main. This runs in
+          # the default branch's context on pull request code too (forks
+          # included), and a cache saved here is the one main restores.
+          save-if: ${{ github.event.workflow_run.event == 'push' }}
       - name: "cargo test (${{ matrix.features.label }})"
         run: cargo test ${{ matrix.features.flags }}
       # The macro crate's unit tests pin what the generated docs say a read
