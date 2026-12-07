@@ -715,7 +715,6 @@ impl AppleSecureEnclave {
 
         // Seal the seed to the SE public key.
         let sealed = seal_32(self.clone(), &se_public, seed)
-            .await
             .map_err(|e| SeedError::Seal(error_chain(&e)))?;
 
         // Overwrite any prior item, then store the sealed envelope.
@@ -757,7 +756,6 @@ impl AppleSecureEnclave {
         };
 
         let opened = open_32(self.clone(), se_private, &sealed)
-            .await
             .map_err(|e| SeedError::Seal(error_chain(&e)))?;
         Ok(Some(opened))
     }

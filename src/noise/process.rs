@@ -1,13 +1,11 @@
 //! Shared per-token crypto for the handshake.
 //!
-//! These provider-driven free functions perform the Noise per-token
-//! cryptography on the runtime [`HandshakeInner`] state. The internal
-//! Apple seal helpers ([`seal`](super::seal)) call them directly; the
-//! state machines [`noise!`](crate::noise!) generates reuse the
-//! provider-free helpers here (`recv_e`/`recv_s`/`send_s`/
-//! `send_payload`/`recv_payload`/`do_psk`/`recv_to_transport`) through
-//! [`support`](super::support), which carries its own synchronous
-//! mirrors of the DH/ephemeral steps that call the provider.
+//! These free functions perform the Noise per-token cryptography on the
+//! runtime [`HandshakeInner`] state. Every caller reaches them through
+//! [`support`](super::support) — the state machines
+//! [`noise!`](crate::noise!) generates and the internal Apple seal helpers
+//! alike — which also holds the steps that generate an ephemeral or run a
+//! DH, so each token has one implementation.
 //!
 //! Each function reads/writes the borrowed [`SendBuffer`]/[`RecvBuffer`]
 //! scratch its caller hands it, and threads the symmetric state forward.
@@ -36,13 +34,7 @@ use super::hash::Hash;
 use super::role::Role;
 use super::transport::{Transport, TransportRecv, TransportSend};
 use crate::curve::Curve;
-// `DhCurve`/`DhProviderAsync` are used only by the async DH free functions
-// below, which are gated to the Apple seal helpers.
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-use crate::curve::DhCurve;
 use crate::provider::CryptoKeyProvider;
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-use crate::provider::DhProviderAsync;
 
 // ═══════════════════════════════════════════════════════════════
 //  Payload helpers — EncryptAndHash(payload) / DecryptAndHash(payload)
@@ -117,8 +109,8 @@ where
 
 /// Split the symmetric state into the post-handshake [`Transport`].
 ///
-/// Called by the generated state machines (and the seal helpers) once
-/// the final token of the last message has been processed.
+/// Called through [`support`](super::support) once the final token of the
+/// last message has been processed.
 pub(crate) fn recv_to_transport<Proto, R, CP>(
     inner: HandshakeInner<Proto::Curve, Proto::Cipher, Proto::Hash, CP>,
 ) -> Transport<Proto>
@@ -180,40 +172,6 @@ where
 // ═══════════════════════════════════════════════════════════════
 //  Shared token logic
 // ═══════════════════════════════════════════════════════════════
-
-// This async `send_e` is consumed by the Apple seal helpers (`seal`);
-// `support` carries the synchronous mirror the generated state machines use.
-// Gate it to those callers so a default non-Apple build carries no dead code.
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-pub(crate) async fn send_e<Cu, Ci, H, CP>(
-    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
-    buffer: &mut SendBuffer<'_>,
-) -> Result<Cu::PublicKey, HandshakeError>
-where
-    Cu: DhCurve,
-    Cu::PublicKey: AsRef<[u8]>,
-    Ci: Cipher,
-    H: Hash,
-    CP: DhProviderAsync<Cu>,
-{
-    let e = inner
-        .provider
-        .generate_ephemeral_key_async()
-        .await
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    let e_pub = inner
-        .provider
-        .public_key(&e)
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    buffer.write(e_pub.as_ref());
-    inner.symmetric.mix_hash(e_pub.as_ref());
-    if inner.has_psk {
-        inner.symmetric.mix_key(e_pub.as_ref());
-    }
-    inner.e = Some(e);
-    inner.e_pub = Some(e_pub.clone());
-    Ok(e_pub)
-}
 
 pub(crate) fn recv_e<Cu, Ci, H, CP>(
     inner: &mut HandshakeInner<Cu, Ci, H, CP>,
@@ -321,61 +279,6 @@ where
     let revealed = rs.clone();
     inner.rs = Some(rs);
     Ok(revealed)
-}
-
-// `do_es_*` are consumed by the Apple seal helpers only, now that the async
-// driver is gone; `test` keeps them reachable off-platform.
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-pub(crate) async fn do_es_initiator<Cu, Ci, H, CP>(
-    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
-) -> Result<(), HandshakeError>
-where
-    Cu: DhCurve,
-    Cu::SharedSecret: AsRef<[u8]>,
-    Ci: Cipher,
-    H: Hash,
-    CP: DhProviderAsync<Cu>,
-{
-    let e = inner
-        .e
-        .as_ref()
-        .ok_or(HandshakeError::MissingEphemeralKey)?;
-    let rs = inner
-        .rs
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteStatic)?;
-    let ss = inner
-        .provider
-        .dh_async(e, rs)
-        .await
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
-}
-
-#[cfg(any(target_os = "macos", target_os = "ios", test))]
-pub(crate) async fn do_es_responder<Cu, Ci, H, CP>(
-    inner: &mut HandshakeInner<Cu, Ci, H, CP>,
-) -> Result<(), HandshakeError>
-where
-    Cu: DhCurve,
-    Cu::SharedSecret: AsRef<[u8]>,
-    Ci: Cipher,
-    H: Hash,
-    CP: DhProviderAsync<Cu>,
-{
-    let s = inner.s.as_ref().ok_or(HandshakeError::MissingStaticKey)?;
-    let re = inner
-        .re
-        .as_ref()
-        .ok_or(HandshakeError::MissingRemoteEphemeral)?;
-    let ss = inner
-        .provider
-        .dh_async(s, re)
-        .await
-        .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
-    inner.symmetric.mix_key(ss.as_ref());
-    Ok(())
 }
 
 pub(crate) fn do_psk<Cu, Ci, H, CP>(

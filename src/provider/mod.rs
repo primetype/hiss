@@ -451,315 +451,179 @@ pub struct EphemeralOnly<R> {
     rng: R,
 }
 
-// P-256 (eccoxide, software) ----------------------------------------
+// Each curve's impls come from the macros below, which write the async
+// mirror from the same body as the synchronous method: a curve cannot gain
+// one without the other.
 
-impl<R: CryptoRng> CryptoKeyProvider<P256> for EphemeralOnly<R> {
-    type Error = crate::curve::p256::Error;
-    type PrivateKey = P256r1PrivateKey;
+/// Key generation for one curve, sync and async. `generate` is evaluated
+/// with `$rng` bound to `&mut R`; `public` with `$key` bound to the key.
+macro_rules! ephemeral_only_keys {
+    (
+        $marker:ident, $error:path, $private:ident, $public:ident,
+        generate: |$rng:ident| $generate:expr,
+        public: |$key:ident| $public_of:expr $(,)?
+    ) => {
+        impl<R: CryptoRng> CryptoKeyProvider<$marker> for EphemeralOnly<R> {
+            type Error = $error;
+            type PrivateKey = $private;
 
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<P256r1PublicKey, Self::Error> {
-        Ok(key.public())
-    }
+            fn public_key(&self, $key: &Self::PrivateKey) -> Result<$public, Self::Error> {
+                $public_of
+            }
 
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P256r1PrivateKey::generate(&mut self.rng)
-    }
+            fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                let $rng = &mut self.rng;
+                $generate
+            }
 
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P256r1PrivateKey::generate(&mut self.rng)
-    }
+            fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                let $rng = &mut self.rng;
+                $generate
+            }
+        }
+
+        impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<$marker> for EphemeralOnly<R> {
+            async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
+                let $rng = &mut self.rng;
+                $generate
+            }
+
+            async fn generate_ephemeral_key_async(
+                &mut self,
+            ) -> Result<Self::PrivateKey, Self::Error> {
+                let $rng = &mut self.rng;
+                $generate
+            }
+        }
+    };
 }
 
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<P256> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P256r1PrivateKey::generate(&mut self.rng)
-    }
+/// Diffie–Hellman for one curve, sync and async: `$dh` is evaluated with
+/// `$key` bound to our private key and `$peer` to the peer's public key.
+macro_rules! ephemeral_only_dh {
+    ($marker:ident, $public:ident, $size:literal, |$key:ident, $peer:ident| $dh:expr) => {
+        impl<R: CryptoRng> DhProvider<$marker> for EphemeralOnly<R> {
+            fn dh(
+                &self,
+                $key: &Self::PrivateKey,
+                $peer: &$public,
+            ) -> Result<SharedSecret<$size>, Self::Error> {
+                $dh
+            }
+        }
 
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P256r1PrivateKey::generate(&mut self.rng)
-    }
+        impl<R: CryptoRng + Send + Sync> DhProviderAsync<$marker> for EphemeralOnly<R> {
+            async fn dh_async(
+                &self,
+                $key: &Self::PrivateKey,
+                $peer: &$public,
+            ) -> Result<SharedSecret<$size>, Self::Error> {
+                $dh
+            }
+        }
+    };
 }
 
-impl<R: CryptoRng> DhProvider<P256> for EphemeralOnly<R> {
-    fn dh(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P256r1PublicKey,
-    ) -> Result<SharedSecret<32>, Self::Error> {
-        key.dh(peer)
-    }
+/// Signing for one curve, sync and async: `$sign` is evaluated with `$key`
+/// bound to the private key and `$message` to the message.
+macro_rules! ephemeral_only_sign {
+    ($marker:ident, $signature:ident, |$key:ident, $message:ident| $sign:expr) => {
+        impl<R: CryptoRng> SigningProvider<$marker> for EphemeralOnly<R> {
+            fn sign(
+                &self,
+                $key: &Self::PrivateKey,
+                $message: &[u8],
+            ) -> Result<$signature, Self::Error> {
+                $sign
+            }
+        }
+
+        impl<R: CryptoRng + Send + Sync> SigningProviderAsync<$marker> for EphemeralOnly<R> {
+            async fn sign_async(
+                &self,
+                $key: &Self::PrivateKey,
+                $message: &[u8],
+            ) -> Result<$signature, Self::Error> {
+                $sign
+            }
+        }
+    };
 }
 
-impl<R: CryptoRng + Send + Sync> DhProviderAsync<P256> for EphemeralOnly<R> {
-    async fn dh_async(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P256r1PublicKey,
-    ) -> Result<SharedSecret<32>, Self::Error> {
-        key.dh(peer)
-    }
-}
+// P-256 (eccoxide, software) — the whole family: keys, DH and signing ---
 
-impl<R: CryptoRng> SigningProvider<P256> for EphemeralOnly<R> {
-    fn sign(&self, key: &Self::PrivateKey, message: &[u8]) -> Result<P256Signature, Self::Error> {
-        key.sign(message)
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> SigningProviderAsync<P256> for EphemeralOnly<R> {
-    async fn sign_async(
-        &self,
-        key: &Self::PrivateKey,
-        message: &[u8],
-    ) -> Result<P256Signature, Self::Error> {
-        key.sign(message)
-    }
-}
+ephemeral_only_keys!(
+    P256,
+    crate::curve::p256::Error,
+    P256r1PrivateKey,
+    P256r1PublicKey,
+    generate: |rng| P256r1PrivateKey::generate(rng),
+    public: |key| Ok(key.public()),
+);
+ephemeral_only_dh!(P256, P256r1PublicKey, 32, |key, peer| key.dh(peer));
+ephemeral_only_sign!(P256, P256Signature, |key, message| key.sign(message));
 
 // P-384 (eccoxide, software) — DH-only, no signing -----------------
 
-impl<R: CryptoRng> CryptoKeyProvider<P384> for EphemeralOnly<R> {
-    type Error = crate::curve::p384::Error;
-    type PrivateKey = P384r1PrivateKey;
-
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<P384r1PublicKey, Self::Error> {
-        Ok(key.public())
-    }
-
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P384r1PrivateKey::generate(&mut self.rng)
-    }
-
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P384r1PrivateKey::generate(&mut self.rng)
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<P384> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P384r1PrivateKey::generate(&mut self.rng)
-    }
-
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P384r1PrivateKey::generate(&mut self.rng)
-    }
-}
-
-impl<R: CryptoRng> DhProvider<P384> for EphemeralOnly<R> {
-    fn dh(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P384r1PublicKey,
-    ) -> Result<SharedSecret<48>, Self::Error> {
-        key.dh(peer)
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> DhProviderAsync<P384> for EphemeralOnly<R> {
-    async fn dh_async(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P384r1PublicKey,
-    ) -> Result<SharedSecret<48>, Self::Error> {
-        key.dh(peer)
-    }
-}
+ephemeral_only_keys!(
+    P384,
+    crate::curve::p384::Error,
+    P384r1PrivateKey,
+    P384r1PublicKey,
+    generate: |rng| P384r1PrivateKey::generate(rng),
+    public: |key| Ok(key.public()),
+);
+ephemeral_only_dh!(P384, P384r1PublicKey, 48, |key, peer| key.dh(peer));
 
 // P-521 (eccoxide, software) — DH-only, no signing -----------------
 
-impl<R: CryptoRng> CryptoKeyProvider<P521> for EphemeralOnly<R> {
-    type Error = crate::curve::p521::Error;
-    type PrivateKey = P521r1PrivateKey;
+ephemeral_only_keys!(
+    P521,
+    crate::curve::p521::Error,
+    P521r1PrivateKey,
+    P521r1PublicKey,
+    generate: |rng| P521r1PrivateKey::generate(rng),
+    public: |key| Ok(key.public()),
+);
+ephemeral_only_dh!(P521, P521r1PublicKey, 66, |key, peer| key.dh(peer));
 
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<P521r1PublicKey, Self::Error> {
-        Ok(key.public())
-    }
+// Ed25519 (cryptoxide, software) — signing-only ---------------------
 
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P521r1PrivateKey::generate(&mut self.rng)
-    }
-
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P521r1PrivateKey::generate(&mut self.rng)
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<P521> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P521r1PrivateKey::generate(&mut self.rng)
-    }
-
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        P521r1PrivateKey::generate(&mut self.rng)
-    }
-}
-
-impl<R: CryptoRng> DhProvider<P521> for EphemeralOnly<R> {
-    fn dh(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P521r1PublicKey,
-    ) -> Result<SharedSecret<66>, Self::Error> {
-        key.dh(peer)
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> DhProviderAsync<P521> for EphemeralOnly<R> {
-    async fn dh_async(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &P521r1PublicKey,
-    ) -> Result<SharedSecret<66>, Self::Error> {
-        key.dh(peer)
-    }
-}
-
-// Ed25519 (cryptoxide, software) ------------------------------------
-
-impl<R: CryptoRng> CryptoKeyProvider<Ed25519> for EphemeralOnly<R> {
-    type Error = crate::curve::ed25519::Error;
-    type PrivateKey = SoftwareEd25519PrivateKey;
-
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<Ed25519PublicKey, Self::Error> {
-        Ok(key.public_key())
-    }
-
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareEd25519PrivateKey::generate(&mut self.rng))
-    }
-
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareEd25519PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<Ed25519> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareEd25519PrivateKey::generate(&mut self.rng))
-    }
-
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareEd25519PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng> SigningProvider<Ed25519> for EphemeralOnly<R> {
-    fn sign(
-        &self,
-        key: &Self::PrivateKey,
-        message: &[u8],
-    ) -> Result<Ed25519Signature, Self::Error> {
-        Ok(key.sign(message))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> SigningProviderAsync<Ed25519> for EphemeralOnly<R> {
-    async fn sign_async(
-        &self,
-        key: &Self::PrivateKey,
-        message: &[u8],
-    ) -> Result<Ed25519Signature, Self::Error> {
-        Ok(key.sign(message))
-    }
-}
+ephemeral_only_keys!(
+    Ed25519,
+    crate::curve::ed25519::Error,
+    SoftwareEd25519PrivateKey,
+    Ed25519PublicKey,
+    generate: |rng| Ok(SoftwareEd25519PrivateKey::generate(rng)),
+    public: |key| Ok(key.public_key()),
+);
+ephemeral_only_sign!(Ed25519, Ed25519Signature, |key, message| Ok(
+    key.sign(message)
+));
 
 // X25519 (software, feature-selected backend) — DH-only, no signing -
 
-impl<R: CryptoRng> CryptoKeyProvider<X25519> for EphemeralOnly<R> {
-    type Error = crate::curve::x25519::Error;
-    type PrivateKey = SoftwareX25519PrivateKey;
-
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<X25519PublicKey, Self::Error> {
-        Ok(key.public_key())
-    }
-
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX25519PrivateKey::generate(&mut self.rng))
-    }
-
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX25519PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<X25519> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX25519PrivateKey::generate(&mut self.rng))
-    }
-
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX25519PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng> DhProvider<X25519> for EphemeralOnly<R> {
-    fn dh(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &X25519PublicKey,
-    ) -> Result<SharedSecret<32>, Self::Error> {
-        Ok(key.dh(peer))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> DhProviderAsync<X25519> for EphemeralOnly<R> {
-    async fn dh_async(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &X25519PublicKey,
-    ) -> Result<SharedSecret<32>, Self::Error> {
-        Ok(key.dh(peer))
-    }
-}
+ephemeral_only_keys!(
+    X25519,
+    crate::curve::x25519::Error,
+    SoftwareX25519PrivateKey,
+    X25519PublicKey,
+    generate: |rng| Ok(SoftwareX25519PrivateKey::generate(rng)),
+    public: |key| Ok(key.public_key()),
+);
+ephemeral_only_dh!(X25519, X25519PublicKey, 32, |key, peer| Ok(key.dh(peer)));
 
 // X448 (eccoxide, software) — DH-only, no signing -------------------
 
-impl<R: CryptoRng> CryptoKeyProvider<X448> for EphemeralOnly<R> {
-    type Error = crate::curve::x448::Error;
-    type PrivateKey = SoftwareX448PrivateKey;
-
-    fn public_key(&self, key: &Self::PrivateKey) -> Result<X448PublicKey, Self::Error> {
-        Ok(key.public_key())
-    }
-
-    fn generate_static_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX448PrivateKey::generate(&mut self.rng))
-    }
-
-    fn generate_ephemeral_key(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX448PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> CryptoKeyProviderAsync<X448> for EphemeralOnly<R> {
-    async fn generate_static_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX448PrivateKey::generate(&mut self.rng))
-    }
-
-    async fn generate_ephemeral_key_async(&mut self) -> Result<Self::PrivateKey, Self::Error> {
-        Ok(SoftwareX448PrivateKey::generate(&mut self.rng))
-    }
-}
-
-impl<R: CryptoRng> DhProvider<X448> for EphemeralOnly<R> {
-    fn dh(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &X448PublicKey,
-    ) -> Result<SharedSecret<56>, Self::Error> {
-        Ok(key.dh(peer))
-    }
-}
-
-impl<R: CryptoRng + Send + Sync> DhProviderAsync<X448> for EphemeralOnly<R> {
-    async fn dh_async(
-        &self,
-        key: &Self::PrivateKey,
-        peer: &X448PublicKey,
-    ) -> Result<SharedSecret<56>, Self::Error> {
-        Ok(key.dh(peer))
-    }
-}
+ephemeral_only_keys!(
+    X448,
+    crate::curve::x448::Error,
+    SoftwareX448PrivateKey,
+    X448PublicKey,
+    generate: |rng| Ok(SoftwareX448PrivateKey::generate(rng)),
+    public: |key| Ok(key.public_key()),
+);
+ephemeral_only_dh!(X448, X448PublicKey, 56, |key, peer| Ok(key.dh(peer)));
 
 // ML-KEM-768 and ML-KEM-1024 (cryptoxide, software) — KEM-only ----
 

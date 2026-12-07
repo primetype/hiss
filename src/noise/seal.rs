@@ -8,14 +8,13 @@
 //!
 //! These helpers are **internal** ([`pub(crate)`]) and Apple-scoped:
 //! the sole consumer is [`crate::provider::apple`]. They are written
-//! directly over the shared per-token crypto free functions in
-//! [`super::process`] in fixed Noise-N order (`e, es`) — no generated
-//! state machine and no type-state involved.
+//! directly over the per-token functions in [`super::support`] — the ones
+//! the state machines [`noise!`](crate::noise!) generates call — in fixed
+//! Noise-N order (`e, es`): no generated state machine and no type-state
+//! involved, and no token code of their own.
 //!
-//! Async by construction: matches the `DhProviderAsync<P256>` async-trait
-//! pattern, so callers `.await` directly. No `block_on` or executor
-//! handle is used anywhere — this crate depends on no async runtime, and
-//! these futures run wherever the caller polls them.
+//! Synchronous, over [`DhProvider<P256>`](DhProvider): every Apple
+//! Security-framework call underneath is a blocking C function anyway.
 //!
 //! # Wire format
 //!
@@ -43,15 +42,13 @@
 
 use crate::curve::p256::{P256, P256r1PublicKey};
 use crate::curve::{Curve, DhCurve};
-use crate::noise::buffers::{RecvBuffer, SendBuffer};
-use crate::noise::handshake::HandshakeInner;
-use crate::noise::process::{
-    do_es_initiator, do_es_responder, recv_e, recv_payload, send_e, send_payload, to_recv_only,
-    to_send_only,
-};
 use crate::noise::role::{Initiator, Responder};
+use crate::noise::support::{
+    es_initiator, es_responder, into_recv_only, into_send_only, new_handshake, recv_e, recv_tail,
+    send_e, send_tail, set_rs, set_s,
+};
 use crate::noise::{Blake2b, ChaChaPoly, HandshakeError, Noise, Transport, pattern};
-use crate::provider::DhProviderAsync;
+use crate::provider::DhProvider;
 
 /// Internal alias for the Noise protocol this seal is built on:
 /// `Noise_N_P256_ChaChaPoly_BLAKE2b`. Not public API — the seal is internal
@@ -92,36 +89,32 @@ pub(crate) enum SealError {
 /// is opaque to anyone without that key.
 ///
 /// Runs the Noise-N initiator message (`e, es`) directly over the
-/// shared crypto free functions — no type-state, no state machine.
-pub(crate) async fn seal_32<P>(
+/// `support` token functions — no type-state, no state machine.
+pub(crate) fn seal_32<P>(
     provider: P,
     recipient_pub: &P256r1PublicKey,
     payload: &[u8; SEAL_PAYLOAD_SIZE],
 ) -> Result<[u8; SEALED_SIZE], SealError>
 where
-    P: DhProviderAsync<P256>,
+    P: DhProvider<P256>,
     <P256 as DhCurve>::SharedSecret: AsRef<[u8]>,
     <P256 as Curve>::PublicKey: AsRef<[u8]>,
 {
     let seal = |e: HandshakeError| SealError::Seal(Box::new(e));
 
-    let mut inner = HandshakeInner::new::<N>(provider, &[]);
+    let mut inner = new_handshake::<N, P>(provider, &[]);
 
     // Pre-message `<- s`: the recipient's static is our remote static.
-    inner.symmetric.mix_hash(recipient_pub.as_ref());
-    inner.rs = Some(*recipient_pub);
+    set_rs(&mut inner, *recipient_pub);
 
     // Noise N msg1: `e, es`, then the empty payload tag.
     let mut msg1 = [0u8; NOISE_N_MSG1_SIZE];
-    {
-        let mut buffer = SendBuffer::new(&mut msg1);
-        send_e(&mut inner, &mut buffer).await.map_err(seal)?;
-        do_es_initiator(&mut inner).await.map_err(seal)?;
-        send_payload(&mut inner, &mut buffer, &[]).map_err(seal)?;
-    }
+    let e_len = send_e(&mut inner, &mut msg1).map_err(seal)?;
+    es_initiator(&mut inner).map_err(seal)?;
+    send_tail(&mut inner, &mut msg1[e_len..], &[]).map_err(seal)?;
 
     // One-way (Noise §7.4): the sender's half only.
-    let mut transport = to_send_only::<N, Initiator, P>(inner);
+    let mut transport = into_send_only::<N, Initiator, P>(inner);
 
     let mut sealed_transport = [0u8; SEALED_TRANSPORT_SIZE];
     let sealed_len = transport
@@ -144,14 +137,14 @@ where
 /// (non-exportable).
 ///
 /// Runs the Noise-N responder message (`e, es`) directly over the
-/// shared crypto free functions — no type-state, no state machine.
-pub(crate) async fn open_32<P>(
+/// `support` token functions — no type-state, no state machine.
+pub(crate) fn open_32<P>(
     provider: P,
     recipient_key: P::PrivateKey,
     sealed: &[u8; SEALED_SIZE],
 ) -> Result<[u8; SEAL_PAYLOAD_SIZE], SealError>
 where
-    P: DhProviderAsync<P256>,
+    P: DhProvider<P256>,
     <P256 as DhCurve>::SharedSecret: AsRef<[u8]>,
     <P256 as Curve>::PublicKey: AsRef<[u8]>,
 {
@@ -160,33 +153,20 @@ where
     let msg1 = &sealed[..NOISE_N_MSG1_SIZE];
     let ciphertext = &sealed[NOISE_N_MSG1_SIZE..];
 
-    let mut inner = HandshakeInner::new::<N>(provider, &[]);
+    let mut inner = new_handshake::<N, P>(provider, &[]);
 
     // Pre-message `<- s`: our own static is known to the initiator, so
     // mix its public key into the hash and stash the private key.
-    let s_pub = inner
-        .provider
-        .public_key(&recipient_key)
-        .map_err(|e| SealError::Open(Box::new(HandshakeError::Crypto(Box::new(e)))))?;
-    inner.symmetric.mix_hash(s_pub.as_ref());
-    inner.s = Some(recipient_key);
+    set_s(&mut inner, recipient_key).map_err(open)?;
 
     // Noise N msg1: read `e` (65 bytes), `es`, then verify the payload tag.
-    let e_bytes = &msg1[..<P256 as Curve>::PUBLIC_KEY_SIZE];
-    let tag = &msg1[<P256 as Curve>::PUBLIC_KEY_SIZE..];
-    {
-        let mut e_buffer = RecvBuffer::new(e_bytes);
-        recv_e(&mut inner, &mut e_buffer).map_err(open)?;
-    }
-    do_es_responder(&mut inner).await.map_err(open)?;
-    {
-        let mut tag_buffer = RecvBuffer::new(tag);
-        recv_payload(&mut inner, &mut tag_buffer, &mut []).map_err(open)?;
-    }
+    let (_, e_len) = recv_e(&mut inner, &msg1[..<P256 as Curve>::PUBLIC_KEY_SIZE]).map_err(open)?;
+    es_responder(&mut inner).map_err(open)?;
+    recv_tail(&mut inner, &msg1[e_len..], &mut []).map_err(open)?;
 
     // One-way (Noise §7.4): the recipient's half only — it holds no send
     // cipher.
-    let mut transport = to_recv_only::<N, Responder, P>(inner);
+    let mut transport = into_recv_only::<N, Responder, P>(inner);
 
     let mut payload = [0u8; SEAL_PAYLOAD_SIZE];
     transport.decrypt(ciphertext, &mut payload).map_err(open)?;
@@ -201,8 +181,8 @@ mod tests {
     use crate::provider::EphemeralOnly;
     use rand::{SeedableRng, rngs::StdRng};
 
-    #[tokio::test]
-    async fn seal_open_round_trip() {
+    #[test]
+    fn seal_open_round_trip() {
         let device_key = P256r1PrivateKey::generate(rand::rng()).unwrap();
         let device_pub = device_key.public();
         let payload: [u8; 32] = [0x42; 32];
@@ -212,7 +192,6 @@ mod tests {
             &device_pub,
             &payload,
         )
-        .await
         .unwrap();
         assert_eq!(sealed.len(), SEALED_SIZE);
         assert_eq!(
@@ -229,13 +208,12 @@ mod tests {
             device_key,
             &sealed,
         )
-        .await
         .unwrap();
         assert_eq!(opened, payload);
     }
 
-    #[tokio::test]
-    async fn open_with_wrong_key_fails() {
+    #[test]
+    fn open_with_wrong_key_fails() {
         let device_key = P256r1PrivateKey::generate(rand::rng()).unwrap();
         let device_pub = device_key.public();
         let payload: [u8; 32] = [0x99; 32];
@@ -244,7 +222,6 @@ mod tests {
             &device_pub,
             &payload,
         )
-        .await
         .unwrap();
 
         let other_key = P256r1PrivateKey::generate(rand::rng()).unwrap();
@@ -252,16 +229,15 @@ mod tests {
             EphemeralOnly::new(rand::make_rng::<StdRng>()),
             other_key,
             &sealed,
-        )
-        .await;
+        );
         assert!(
             matches!(result, Err(SealError::Open(_))),
             "opening with wrong key must fail",
         );
     }
 
-    #[tokio::test]
-    async fn fresh_ephemeral_per_seal() {
+    #[test]
+    fn fresh_ephemeral_per_seal() {
         let device_key = P256r1PrivateKey::generate(rand::rng()).unwrap();
         let device_pub = device_key.public();
         let payload: [u8; 32] = [0xAB; 32];
@@ -271,14 +247,12 @@ mod tests {
             &device_pub,
             &payload,
         )
-        .await
         .unwrap();
         let sealed_b = seal_32(
             EphemeralOnly::new(rand::make_rng::<StdRng>()),
             &device_pub,
             &payload,
         )
-        .await
         .unwrap();
 
         // Different ephemeral key each time → different blobs even
@@ -295,8 +269,8 @@ mod tests {
     /// protocol name, the KDF, or the transport framing would break
     /// this and surface as a hard failure rather than a silent
     /// Keychain-incompatibility in the field.
-    #[tokio::test]
-    async fn seal_format_pin() {
+    #[test]
+    fn seal_format_pin() {
         // Fixed recipient P-256 key (deterministic scalar).
         let recipient_key = P256r1PrivateKey::from_bytes([0x07; 32]).unwrap();
         let recipient_pub = recipient_key.public();
@@ -308,7 +282,6 @@ mod tests {
             &recipient_pub,
             &payload,
         )
-        .await
         .unwrap();
 
         const EXPECTED: [u8; SEALED_SIZE] = SEAL_FORMAT_PIN;
@@ -323,7 +296,6 @@ mod tests {
             recipient_key,
             &sealed,
         )
-        .await
         .unwrap();
         assert_eq!(opened, payload);
     }
