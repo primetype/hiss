@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-07
+
+A static ML-KEM key shared between handshakes (`SharedKem`), opt-in hardening
+of handshake randomness (`Hedged`, `HedgedKem`), ML-DSA-87 and ML-DSA-65
+signatures beside the channel, and a guide to choosing a handshake and a suite
+(`docs/choosing.md`, rendered as `hiss::guide`). No documented public item is
+removed, none changes type but `P256r1PublicKey::to_point` (below), and
+nothing on the wire moves for any pattern hiss ships: no frozen vector
+changed. Four entries under Changed can reach an existing build: the
+`eccoxide` and `cryptoxide` requirements move up, to `>=0.6.0, <0.7` and
+`>=0.6.9, <0.7`; the test vectors are no longer in the published package;
+`noise!` refuses a classical handshake message longer than Noise allows; and
+the `#[doc(hidden)]` KEM splitters, which semver does not cover and `noise!`
+never misuses, refuse a one-way pattern or the wrong role at build time. Two
+more change what existing code sees: `HandshakeError`'s `Crypto`,
+`InvalidPublicKey` and `Io` variants and `ConfirmError` no longer repeat their
+cause in their message (it is still their `source()`), and a call to
+`P256r1PublicKey::to_point`, now deprecated and hidden, warns and returns
+`eccoxide` 0.6's `Point`. The entries under Security withdraw statements about
+the software NIST curves and, in the rustdoc, about X448 and X25519 without
+default features: read them if you rely on those. Requires `hiss-macros`
+0.4.3, which carries the `noise!` checks, fixes and generated documentation
+listed below.
+
 ### Added
 
 - **`SharedKem`: one static ML-KEM key shared between handshakes.**
@@ -192,9 +216,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conformant Noise peer accepts. A declaration that compiled before and
   breaks the limit stops compiling: shrink its payload. Declarations
   within the limit, and marker-mode declarations (no suite, so no sizes),
-  are unaffected. The check is in `hiss-macros`, so it ships in the next
-  `hiss-macros` release and reaches every `hiss` 0.5.x whose lockfile
-  updates to it, not only the next `hiss`.
+  are unaffected. The check is in `hiss-macros`, so it ships in `hiss-macros`
+  0.4.3 and reaches every `hiss` 0.5.x whose lockfile updates to it, not
+  only `hiss` 0.5.3.
 - **clatter's frozen PQNoise vectors cover every shared pattern over the
   Quickstart's suite.** `tests/vectors/pqnoise/clatter.json` gains twelve
   vectors, the patterns other than `pqIKpsk1` over
