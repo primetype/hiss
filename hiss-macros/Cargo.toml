@@ -1,6 +1,6 @@
 [package]
 name = "hiss-macros"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 # Keep in lockstep with the `hiss` crate's MSRV policy (see ../Cargo.toml).
 rust-version = "1.97"
