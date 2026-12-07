@@ -731,7 +731,10 @@ provider says nothing about the Secure Enclave.
 
 **Under any provider:**
 
-- **Noise's 65535-byte message-length limit** is enforced at the cipher-state chokepoint.
+- **Noise's 65535-byte message-length limit** holds for every message. A `noise!`
+  declaration fixes each handshake message's size, and one that would exceed the limit
+  fails to compile; at run time the cipher state checks every field it encrypts or
+  decrypts, transport records included.
 - **Peer public keys are parsed and validated by `hiss`** before a provider ever sees
   them; operations on attacker-supplied points return `Result` rather than panicking.
 - **Secret material is zeroized on drop** — pre-shared keys, shared secrets, cipher state

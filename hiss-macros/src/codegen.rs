@@ -484,6 +484,7 @@ fn expand_suite(input: &NoiseInput, suite: &Suite) -> TokenStream {
     let pattern_impl = gen_pattern_impl(ctx.input);
     let protocol_impl = gen_protocol_impl(&ctx);
     let sizes = gen_sizes(&ctx);
+    let cap = gen_size_cap(&ctx, "");
     let entries = gen_entries(&ctx);
     let initiator = gen_role(&ctx, Role::Initiator);
     let responder = gen_role(&ctx, Role::Responder);
@@ -493,6 +494,7 @@ fn expand_suite(input: &NoiseInput, suite: &Suite) -> TokenStream {
         #pattern_impl
         #protocol_impl
         #sizes
+        #cap
         #entries
         #initiator
         #responder
@@ -709,6 +711,26 @@ fn gen_sizes(ctx: &Ctx<'_>) -> TokenStream {
             #consts
         }
     }
+}
+
+/// Every handshake message fits Noise's 65535-byte limit (Noise §3; rule 8
+/// of `docs/pqnoise.md`), DH and KEM patterns alike; `family` prefixes the
+/// error text (`"PQNoise "` for a KEM pattern). A free const item, so it is
+/// evaluated at the invocation (an associated const would not be, unless
+/// used).
+fn gen_size_cap(ctx: &Ctx<'_>, family: &str) -> TokenStream {
+    let mut out = TokenStream::new();
+    for msg in 0..ctx.input.messages.len() {
+        let size = ctx.size_path(msg);
+        let text = format!(
+            "{family}handshake message {} exceeds the Noise maximum of 65535 bytes",
+            msg + 1
+        );
+        out.extend(quote! {
+            const _: () = ::core::assert!(#size <= 65535, #text);
+        });
+    }
+    out
 }
 
 // ═══════════════════════════════════════════════════════════════

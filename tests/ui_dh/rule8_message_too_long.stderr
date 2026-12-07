@@ -1,0 +1,10 @@
+error[E0080]: evaluation panicked: handshake message 1 exceeds the Noise maximum of 65535 bytes
+  --> tests/ui_dh/rule8_message_too_long.rs:5:1
+   |
+ 5 | / hiss::noise! {
+ 6 | |     pub NHuge<X25519, ChaChaPoly, Blake2s> {
+ 7 | |         <- s
+ 8 | |         ...
+...  |
+11 | | }
+   | |_^ evaluation of `_` failed here

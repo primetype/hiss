@@ -112,6 +112,12 @@ use syn::parse_macro_input;
 /// for the sender and a receive-only `TransportRecv` for the recipient,
 /// which never sends (Noise §7.4).
 ///
+/// In suite mode, where every message's size is known, the macro also
+/// holds each handshake message to **Noise §3**: "All Noise messages are
+/// less than or equal to 65535 bytes in length." A declaration whose `[N]`
+/// payload takes a message past it fails to build, with an error at the
+/// declaration naming the message, as a KEM pattern's does (below).
+///
 /// The generated states perform **no I/O**: `write_message_N` returns
 /// the finished message as a `[u8; P::MSGn_SIZE]`, and `read_message_N`
 /// borrows the incoming `&[u8; P::MSGn_SIZE]` for the duration of the

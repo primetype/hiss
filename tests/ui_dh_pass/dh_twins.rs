@@ -123,4 +123,16 @@ hiss::noise! {
     }
 }
 
-fn main() {}
+// rule8_message_too_long twin: the largest payload that fits, the message
+// exactly 65535 bytes.
+hiss::noise! {
+    pub NBig<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+        <- s
+        ...
+        -> e, es [65487]
+    }
+}
+
+fn main() {
+    assert_eq!(NBig::MSG1_SIZE, 65535);
+}

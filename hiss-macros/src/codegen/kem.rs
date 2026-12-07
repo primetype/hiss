@@ -41,9 +41,9 @@ use syn::Path;
 
 use super::{
     Ctx, PUBLIC_KEY_RECEIVING, PUBLIC_KEY_SENDING, Role, SKETCH_NOTE, TailKey, doctest_suite_path,
-    gen_pattern_impl, gen_protocol_impl, gen_sizes, gen_state_struct, has_tok, intro_ident,
-    intro_split, method_ident, pattern_diagram, premessage_params, psk_after_s, psk_at_complete,
-    static_keying_note, tail_keying, verify_on_read, walkthrough_hook, with_ident,
+    gen_pattern_impl, gen_protocol_impl, gen_size_cap, gen_sizes, gen_state_struct, has_tok,
+    intro_ident, intro_split, method_ident, pattern_diagram, premessage_params, psk_after_s,
+    psk_at_complete, static_keying_note, tail_keying, verify_on_read, walkthrough_hook, with_ident,
 };
 use crate::parse::{Dir, Line, NoiseInput, Suite, Tok};
 
@@ -640,7 +640,7 @@ pub(super) fn expand_suite(input: &NoiseInput, suite: &Suite) -> TokenStream {
     let pattern_impl = gen_pattern_impl(ctx.input);
     let protocol_impl = gen_protocol_impl(&ctx);
     let sizes = gen_sizes(&ctx);
-    let cap = gen_size_cap(&ctx);
+    let cap = gen_size_cap(&ctx, "PQNoise ");
     let entries = gen_entries(&ctx);
     let initiator = gen_role(&ctx, &flow, Role::Initiator);
     let responder = gen_role(&ctx, &flow, Role::Responder);
@@ -655,24 +655,6 @@ pub(super) fn expand_suite(input: &NoiseInput, suite: &Suite) -> TokenStream {
         #initiator
         #responder
     }
-}
-
-/// Rule 8: every message fits Noise's 65535-byte limit. A free const item,
-/// so it is evaluated at the invocation (an associated const would not be,
-/// unless used).
-fn gen_size_cap(ctx: &Ctx<'_>) -> TokenStream {
-    let mut out = TokenStream::new();
-    for msg in 0..ctx.input.messages.len() {
-        let size = ctx.size_path(msg);
-        let text = format!(
-            "PQNoise handshake message {} exceeds the Noise maximum of 65535 bytes",
-            msg + 1
-        );
-        out.extend(quote! {
-            const _: () = ::core::assert!(#size <= 65535, #text);
-        });
-    }
-    out
 }
 
 /// What the role's last step returns, as (type, doc phrase).

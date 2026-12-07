@@ -180,6 +180,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the missing or repeated key, as it already did for PQNoise patterns; a
   never-keyed pattern is reported at its name. The same patterns are
   rejected as before, and the `WellFormed` assertion is still generated.
+- **`hiss-macros`: an over-long classical handshake message now fails to
+  compile.** A suite-mode `noise!` declaration for a DH pattern whose `[N]`
+  payload takes a handshake message past Noise's maximum of 65535 bytes
+  (Noise §3) is refused at build time, with an error at the declaration
+  naming the message, as a PQNoise pattern's already was. Before, it
+  compiled, and its `write_message_N` returned a message longer than a
+  conformant Noise peer accepts. A declaration that compiled before and
+  breaks the limit stops compiling: shrink its payload. Declarations
+  within the limit, and marker-mode declarations (no suite, so no sizes),
+  are unaffected.
 - **clatter's frozen PQNoise vectors cover every shared pattern over the
   Quickstart's suite.** `tests/vectors/pqnoise/clatter.json` gains twelve
   vectors, the patterns other than `pqIKpsk1` over
