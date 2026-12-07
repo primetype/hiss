@@ -380,6 +380,28 @@ fn derivation_vectors() {
     );
 }
 
+/// A static key generated through the wrapper is drawn under purpose 3,
+/// its binding the first step of the chain: `d` at offset 0, then `z` at
+/// offset 32.
+#[test]
+fn static_key_blocks_carry_the_static_purpose() {
+    let (x0, x1) = ([0xd0; 32], [0xd1; 32]);
+    let hedged = Hedged::new(&seed(9), Script::of(&[x0, x1])).counting_from(0);
+    let mut p = HedgedKem::new(hedged, EphemeralOnly::new);
+    let key = CryptoKeyProvider::<MlKem1024>::generate_static_key(&mut p).unwrap();
+    let binding = bind_step(&[0u8; 64], 3, "MLKEM1024", &[]);
+    assert_eq!(
+        key.to_seed()[..32],
+        armed_block(9, x0, 0, None, 3, binding, 0),
+        "d"
+    );
+    assert_eq!(
+        key.to_seed()[32..],
+        armed_block(9, x1, 1, None, 3, binding, 32),
+        "z"
+    );
+}
+
 /// Logs every 32-byte fill a provider makes of its generator.
 struct Logged<G> {
     inner: G,

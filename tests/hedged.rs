@@ -346,6 +346,86 @@ fn unbound_inner_provider_is_refused() {
     assert!(matches!(err, HandshakeError::Crypto(_)), "{err:?}");
 }
 
+/// An inner provider that draws `n` bytes from the linked generator during
+/// each encapsulation and ephemeral key generation, then answers from a
+/// source of its own.
+struct Short {
+    linked: Hedged<StdRng>,
+    n: usize,
+    own: EphemeralOnly<StdRng>,
+}
+
+impl Short {
+    fn draw(&mut self) {
+        let mut bytes = vec![0u8; self.n];
+        self.linked.try_fill_bytes(&mut bytes).unwrap();
+    }
+}
+
+impl CryptoKeyProvider<MlKem1024> for Short {
+    type Error = hiss::curve::mlkem::Error;
+    type PrivateKey = MlKem1024PrivateKey;
+    fn public_key(&self, key: &MlKem1024PrivateKey) -> Result<MlKem1024PublicKey, Self::Error> {
+        CryptoKeyProvider::<MlKem1024>::public_key(&self.own, key)
+    }
+    fn generate_static_key(&mut self) -> Result<MlKem1024PrivateKey, Self::Error> {
+        CryptoKeyProvider::<MlKem1024>::generate_static_key(&mut self.own)
+    }
+    fn generate_ephemeral_key(&mut self) -> Result<MlKem1024PrivateKey, Self::Error> {
+        self.draw();
+        CryptoKeyProvider::<MlKem1024>::generate_ephemeral_key(&mut self.own)
+    }
+}
+
+impl KemProvider<MlKem1024> for Short {
+    fn encapsulate(
+        &mut self,
+        peer: &MlKem1024PublicKey,
+    ) -> Result<
+        (
+            <MlKem1024 as KemCurve>::Ciphertext,
+            <MlKem1024 as KemCurve>::SharedSecret,
+        ),
+        Self::Error,
+    > {
+        self.draw();
+        KemProvider::<MlKem1024>::encapsulate(&mut self.own, peer)
+    }
+    fn decapsulate(
+        &self,
+        key: &MlKem1024PrivateKey,
+        ct: &<MlKem1024 as KemCurve>::Ciphertext,
+    ) -> Result<<MlKem1024 as KemCurve>::SharedSecret, Self::Error> {
+        KemProvider::<MlKem1024>::decapsulate(&self.own, key, ct)
+    }
+}
+
+/// The check at its boundary, over ML-KEM-1024: an ephemeral key needs its
+/// 64-byte seed drawn, an encapsulation 32 bytes. One byte short is
+/// `NotBound`; the minimum passes.
+#[test]
+fn draw_minimum_is_checked_at_its_boundary() {
+    let s = seed(9);
+    let short = |n: usize| {
+        HedgedKem::new(Hedged::new(&s, StdRng::seed_from_u64(42)), |linked| Short {
+            linked,
+            n,
+            own: plain(7),
+        })
+    };
+    let peer = static_key(31).public_key().clone();
+    assert!(matches!(
+        CryptoKeyProvider::<MlKem1024>::generate_ephemeral_key(&mut short(63)),
+        Err(HedgedKemError::NotBound)
+    ));
+    assert!(CryptoKeyProvider::<MlKem1024>::generate_ephemeral_key(&mut short(64)).is_ok());
+    assert!(matches!(
+        KemProvider::<MlKem1024>::encapsulate(&mut short(31), &peer),
+        Err(HedgedKemError::NotBound)
+    ));
+    assert!(KemProvider::<MlKem1024>::encapsulate(&mut short(32), &peer).is_ok());
+}
+
 /// "A `HedgedKem` wrapped around another `HedgedKem` built on the same
 /// generator always fails this check": the generator is linked to the
 /// inner wrapper, the last it was given to, so the outer one sees no draw.
