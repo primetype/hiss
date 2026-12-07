@@ -186,12 +186,17 @@ server is exposed, prefer a pattern whose first static decapsulation comes
 after a round trip and one software decapsulation (pqXX).
 
 A handshake reports an enclave decapsulation error as
-`HandshakeError::Crypto`, whose source downcasts to this crate's `Error`
-(`Error::Enclave { operation: Operation::Decapsulate, .. }`); a forged
-message is `DecryptionFailed`. Treat `Crypto` exactly like a failed tag in
-what you send back to the peer. A responder may retry message 1 a bounded
-number of times with a new responder state and the same bytes; a fault in a
-later read, such as an enclave initiator's pqIK message 2, ends that
+`HandshakeError::Crypto`. With `SecureEnclaveKem` used directly, its source
+downcasts to this crate's `Error`
+(`Error::Enclave { operation: Operation::Decapsulate, .. }`). With the
+provider wrapped in `hiss`'s `HedgedKem`, the source is
+`HedgedKemError<Error>`: downcast to that type and match `Provider(e)`, or
+take the source's own `source()` and downcast that.
+`HedgedKemError::NotBound` is not an enclave error and is not worth a
+retry. A forged message is `DecryptionFailed`. Treat `Crypto` exactly like
+a failed tag in what you send back to the peer. On an enclave error, a
+responder may retry message 1 a bounded number of times with a new
+responder state and the same bytes; a fault in a later read, such as an enclave initiator's pqIK message 2, ends that
 handshake, which restarts from message 1. `enclave_decapsulation_failures()`
 counts the enclave's own errors, and `SecureEnclaveKem::check::<C>(&key)`
 runs a pairwise check that returns the error itself: both remain as

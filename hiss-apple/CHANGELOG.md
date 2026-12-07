@@ -18,6 +18,11 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - The plain-clang staticlib link check is `ci/staticlib-link.sh`, which
   ships in the package; the Apple workflow runs it, and the release check of
   the packaged crate runs the same script.
+- A new unit test compares the Swift shim's status codes with the Rust
+  table that maps them, by reading both sources: a code renumbered on one
+  side only (for example an enclave failure landing on `OS_TOO_OLD`, which
+  falls back to software under `PreferEnclave`) now fails `cargo test` on
+  every target.
 
 ### Documentation
 
@@ -25,13 +30,12 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
   initiator: its pqIK identity hook accepts only an enrolled client key and
   returns `HandshakeError::PeerRejected` otherwise, and says that a hook
   returning `Ok(())` for every claim accepts anyone.
-
-### Fixed
-
-- A unit test compares the Swift shim's status codes with the Rust table
-  that maps them, by reading both sources: a code renumbered on one side only
-  (for example an enclave failure landing on `OS_TOO_OLD`, which falls back
-  to software under `PreferEnclave`) now fails `cargo test` on every target.
+- `SecureEnclaveKem::check`, `enclave_decapsulation_failures` and the
+  README's operational advice say what a handshake's error source is when
+  the provider is wrapped in `hiss`'s `HedgedKem`: `HedgedKemError`, which
+  holds this crate's `Error` in its `Provider` variant. Its `NotBound`
+  variant is not an enclave error, and the README's retry advice no longer
+  covers it.
 
 ## [0.1.0] - 2026-12-05
 

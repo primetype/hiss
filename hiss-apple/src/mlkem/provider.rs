@@ -25,7 +25,10 @@ static DECAPSULATION_FAILURES: AtomicU64 = AtomicU64::new(0);
 ///
 /// A handshake reports an enclave decapsulation failure as
 /// [`HandshakeError::Crypto`](hiss::noise::HandshakeError::Crypto), with this
-/// crate's [`Error`] as its source. The counter remains as a diagnostic: it
+/// crate's [`Error`] as its source. Wrapped in `hiss`'s `HedgedKem`, the
+/// source is that wrapper's `HedgedKemError`, which holds this crate's
+/// [`Error`] in its `Provider` variant; its `NotBound` variant is not an
+/// enclave error and is not worth a retry. The counter remains as a diagnostic: it
 /// also covers the pairwise checks, and errors an application discarded.
 pub fn enclave_decapsulation_failures() -> u64 {
     DECAPSULATION_FAILURES.load(Ordering::Relaxed)
@@ -110,7 +113,8 @@ impl<R: CryptoRng> SecureEnclaveKem<R> {
     /// [`HandshakeError::Crypto`](hiss::noise::HandshakeError::Crypto) with
     /// this crate's [`Error`] as its source. Wrapped in `hiss`'s `HedgedKem`,
     /// the source is that wrapper's `HedgedKemError`, which holds this
-    /// crate's [`Error`] in its `Provider` variant. An enclave key's check
+    /// crate's [`Error`] in its `Provider` variant; its `NotBound` variant is
+    /// not an enclave error and is not worth a retry. An enclave key's check
     /// makes one enclave request.
     pub fn check<C: KemCurve>(
         &mut self,
