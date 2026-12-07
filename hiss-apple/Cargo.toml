@@ -47,7 +47,7 @@ targets = ["aarch64-apple-ios", "x86_64-unknown-linux-gnu"]
 # path's version against it, so it must always admit the version in
 # ../Cargo.toml: a hiss release that leaves it raises the upper bound first
 # (CLAUDE.md, "Releasing").
-hiss = { version = ">=0.5.0, <0.6", path = "..", default-features = false }
+hiss = { version = ">=0.5.3, <0.6", path = "..", default-features = false }
 thiserror = "2"          # same requirement as hiss; already in its graph
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

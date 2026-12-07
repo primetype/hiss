@@ -9,8 +9,15 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-07
+
+Requires `hiss` `>=0.5.3, <0.6`.
+
 ### Changed
 
+- The `hiss` requirement is `>=0.5.3, <0.6` (it was `>=0.5.0, <0.6`): 0.5.3
+  is the release this crate is verified with, and the one that has the
+  `HedgedKem` wrapper the documentation below refers to.
 - Cross-compiling for macOS or iOS from a host that is not a Mac now fails
   with a message that names the build-script override
   (`[target.<triple>.hiss_apple_shim]`, which builds software-only), instead
