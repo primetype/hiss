@@ -555,20 +555,19 @@ classical one; KEM patterns have validity rules of their own, also checked at co
 time):
 
 ```text
-error[E0277]: this Noise pattern never keys the cipher: it performs no DH
-              (ee/es/se/ss) and no psk token, so it provides no confidentiality
-              or authentication
- --> src/main.rs:3:9
+error: `Unkeyed` never keys the cipher: it has no DH token (`ee`, `es`, `se`, `ss`) and no `psk`, so its transport keys would derive only from the public protocol name, with neither confidentiality nor authentication; add a DH token
+ --> src/main.rs:6:9
   |
-3 |     pub Bad<X25519, ChaChaPoly, Blake2b> {
-  |         ^^^ pattern finalises with an unkeyed cipher
+6 |     pub Unkeyed<hiss::noise::X25519, hiss::noise::ChaChaPoly, hiss::noise::Blake2s> {
+  |         ^^^^^^^
 ```
 
-That second one is the point. It is not a type error dressed up — it is the compiler
-telling you your protocol is insecure, at the definition, before anything else compiles.
-The same guard rejects a Diffie–Hellman over a key that has not been transmitted yet, a
-key sent twice, and a Diffie–Hellman in a pre-message — the rules of Noise §7.3, checked
-by the type system. The macro adds Noise §7.1's message order (the initiator sends
+That second one is the point: the compiler telling you your protocol is insecure, at the
+definition, before anything else compiles. `noise!` checks the rules of Noise §7.3
+itself: it also rejects a Diffie–Hellman over a key that has not been transmitted yet, a
+key sent twice, and a Diffie–Hellman in a pre-message. The `WellFormed` guard it
+generates checks the same structure in the type system, as a backstop. The macro adds
+Noise §7.1's message order (the initiator sends
 first, then the two sides alternate), the order of pre-messages (the initiator's first,
 which is the order Noise §7.1 lists and hashes them in) and the two rules that are about encryption
 rather than structure — Noise §7.3 rule 4 (no encrypting after a DH with your static key
@@ -576,10 +575,10 @@ unless your ephemeral has met the same remote key) and §9.3 (no encrypting afte
 before sending an `e`) — and names the token where the pattern breaks one. Every classical
 pattern `hiss` ships passes them all; they matter for patterns you write yourself.
 
-The first message is pinned verbatim by `tests/ui/duplicate_token.stderr`. For the
-second, a `compile_fail` doctest on `WellFormed` pins that such a pattern is rejected,
-though not the wording. (Diagnostic text verbatim; paths and line wrapping tidied for
-print.)
+The first message is pinned verbatim by `tests/ui/duplicate_token.stderr`, the second by
+`tests/ui_dh/structure_never_keyed.stderr`; a `compile_fail` doctest on `WellFormed`
+pins that the backstop rejects such a pattern too. (Diagnostic text verbatim; only the
+file paths tidied for print.)
 
 ## Providers
 
@@ -752,8 +751,8 @@ files these rows replay (known-answer, Wycheproof, CAVP) live in the repository,
 | **ML-DSA, Wycheproof** | The verification vectors (241 for ML-DSA-87, 210 for ML-DSA-65) and the sign-from-seed vectors (96 and 105), verbatim, at one pinned commit: wrong lengths, norm violations, invalid hint encodings, modified signatures, boundary cases. The verification vectors are replayed through the public `from_bytes` and `verify`, and the sign-from-seed vectors through the public signing path (`MlDsaSigner`), except the cases whose 256-byte context no domain type can carry (five per set in the verification files, one per set in the signing files), which go through the crate-private entry points. The 17 signing cases per set that carry only `μ` are not replayed; this crate has no such entry. The three per set with a wrong seed length cannot be expressed through the public API, whose seed is a 32-byte array. |
 | **ML-DSA, accumulated** | The C2SP/CCTV accumulated test for ML-DSA-87 and ML-DSA-65: keys from a published seed stream, each public key and each deterministic signature of the empty message (made through `MlDsaSigner`) folded into one published 32-byte value. 100 iterations run as a library unit test; 10,000 as an ignored test, run by hand. The same source's accumulated value for ML-DSA's internal field operations is not replayed: this crate's API does not reach those functions. |
 | **P-384 and P-521** | The DH primitive is pinned by RFC 5903 §8.2/§8.3, the Wycheproof row above, and NIST's 25 CAVP ECC CDH vectors per curve. Above it there is no second source: no other Noise implementation is known to speak `P384` or `P521`, so their handshakes are tested `hiss` ↔ `hiss` (`XX`, `IK` and `IKpsk1` through the staged read, `IN`, `N` with a tamper sweep), plus a small **regression lock** — handshake hashes and a transport message `hiss` itself produced for `N`, `IK` and `XX` with pinned keys. That lock proves no conformance; it holds the wire format still. |
-| **Negative tests** | 26 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
-| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 17 more pin Noise §7.1's message order, the order of pre-messages, §7.3 rule 4, §9.3 and the one-way transports, 32 the PQNoise rules, wire names and API misuse, and 5 the ML-DSA conventions — each of those 54 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case, and three ML-DSA cases whose message differs between machines; no ML-DSA private key implements `SecretKey`, which the crate checks when it builds. |
+| **Negative tests** | 27 tests assert the *failures*. Twenty-one are tamper sweeps — every byte of every handshake message of the eleven patterns swept, plus every byte of a transport record; the rest reject a non-canonical ephemeral, a non-canonical static, a wrong PSK, a replay, and an out-of-order record, and pin the twenty on-wire message sizes of those eleven. (The sweeps stop at eleven deliberately: every message token list in the other six already appears among them, so extending would re-test identical machinery.) There is deliberately no truncation sweep: a wrong-length message is a compile error, not a runtime rejection, so that case is pinned by a `compile_fail` doctest instead. |
+| **Compile-fail tests** | 12 `trybuild` cases pin the compiler diagnostics for malformed patterns, so "it will not build" stays true *and* keeps saying something useful; 22 more pin Noise §7.1's message order, the order of pre-messages, the §7.3 structure rules, §7.3 rule 4, §9.3, the 65535-byte message limit and the one-way transports, 38 the PQNoise rules (the same message limit among them), wire names and API misuse, and 5 the ML-DSA conventions — each of those 65 beside a compiling twin. Separate `compile_fail` doctests cover the §7.3 pattern guard and the wrong-length message case, three ML-DSA cases whose message differs between machines, and nine on `SharedKem`'s handles and five on the `Hedged` types (not `Clone`, among other rules), each beside a compiling twin; no ML-DSA private key implements `SecretKey`, which the crate checks when it builds. |
 | **PQNoise** | Round trips of all fourteen patterns over nine suites (both parameter sets, both ciphers, all four hashes, the Quickstart's `MlKem768` / `ChaChaPoly` / `Blake2b` among them), tamper sweeps, replay tests for every interactive pattern, the run-time freshness guard driven by hand, the message sizes, and `trybuild` cases for every KEM-pattern rule and for the `PendingTransport` / `Claimed` API. There are no standard PQNoise vectors. The wire bytes are pinned against one third-party implementation, clatter 2.3.0: `tests/pqnoise_kat.rs` replays, in both roles, 52 frozen vectors clatter generated with hiss taking no part (the thirteen patterns `hiss` shares with clatter over three suites, the Quickstart's among them, and `pqIKpsk1` over all sixteen) and go-clatter's two published plain-PQNoise vectors (`pqIK`, `pqXX`), with the `pqIK` and `pqIKpsk1` responder vectors replayed again through the staged message-1 read, and `hiss-interop` runs live interop with clatter (not under `cargo test`). That is agreement with one implementation, not conformance. `pqN`, which clatter lacks, is held only by a lock of `hiss`'s own output. |
 | **`Hedged` generator (opt-in, unreviewed)** | Its HKDF core is run against the Wycheproof HKDF-SHA-512 vectors above. Above that core, derivation rows (each purpose, a zero and a non-zero offset, context and binding, the binding chain over both parameter sets) and a `pqIKpsk1` handshake through `HedgedKem` over both parameter sets, its messages pinned by digest, lock `hiss`'s own output; the derivation rows were checked once by a computation that does not use `cryptoxide`. `tests/hedged.rs` runs real handshakes over `Hedged` and `HedgedKem` through the public API. A lock, not conformance: no other implementation of this construction is known. |
 | **Coverage floor** | CI fails the build below 80% lines / 75% regions. |
