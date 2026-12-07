@@ -41,3 +41,25 @@ fn mldsa_private_key_debug_is_redacted() {
     let key = MlDsa65PrivateKey::from_seed(&[0x11; 32]).unwrap();
     assert_eq!(format!("{key:?}"), "MlDsa65PrivateKey(..)");
 }
+
+#[test]
+fn x25519_x448_ed25519_private_key_debug_is_redacted() {
+    use hiss::curve::ed25519::SoftwareEd25519PrivateKey;
+    use hiss::curve::x448::SoftwareX448PrivateKey;
+    use hiss::curve::x25519::SoftwareX25519PrivateKey;
+    let key = SoftwareX25519PrivateKey::from_bytes([0x11; 32]);
+    assert_eq!(format!("{key:?}"), "SoftwareX25519PrivateKey { .. }");
+    let key = SoftwareX448PrivateKey::from_bytes([0x11; 56]);
+    assert_eq!(format!("{key:?}"), "SoftwareX448PrivateKey { .. }");
+    let key = SoftwareEd25519PrivateKey::from_seed([0x11; 32]);
+    assert_eq!(format!("{key:?}"), "SoftwareEd25519PrivateKey { .. }");
+}
+
+/// Not a private key, but as secret: a PSK and a DH or KEM shared secret.
+#[test]
+fn psk_and_shared_secret_debug_are_redacted() {
+    let psk = hiss::psk::Psk::from_bytes([0x11; 32]);
+    assert_eq!(format!("{psk:?}"), "Psk(..)");
+    let secret = hiss::curve::SharedSecret::new([0x11; 32]);
+    assert_eq!(format!("{secret:?}"), "SharedSecret(..)");
+}

@@ -98,8 +98,16 @@ mod tests {
         assert_ne!(*psk.as_bytes(), [0u8; 32]);
     }
 
+    /// The bytes are wiped in place when the `Psk` drops.
+    #[test]
+    fn wiped_on_drop() {
+        // SAFETY: a `Psk` is a `[u8; 32]` and nothing else.
+        unsafe { crate::zeroize::test_probe::expect_wiped_on_drop(Psk::from_bytes([0xAB; 32])) };
+    }
+
     /// The crate's own test builds print the hex (the `cfg(test)` impl above);
-    /// every other build prints `Psk(..)`.
+    /// every other build prints `Psk(..)`, which `tests/private_key_debug.rs`
+    /// pins.
     #[test]
     fn test_only_debug_shows_hex() {
         let psk = Psk::from_bytes([0xAB; 32]);

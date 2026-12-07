@@ -231,6 +231,17 @@ mod tests {
         hex::decode(s).unwrap().try_into().unwrap()
     }
 
+    /// The scalar is wiped in place when the key drops.
+    #[test]
+    fn private_key_wiped_on_drop() {
+        // SAFETY: the key is a `[u8; 56]` and nothing else.
+        unsafe {
+            crate::zeroize::test_probe::expect_wiped_on_drop(SoftwareX448PrivateKey::from_bytes(
+                [0x11; 56],
+            ));
+        }
+    }
+
     /// RFC 7748 §6.2 — the authoritative X448 ECDH known-answer test: derive
     /// both public keys from the listed scalars and agree on the listed
     /// shared secret, both directions.

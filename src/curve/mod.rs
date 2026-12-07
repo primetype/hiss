@@ -306,3 +306,22 @@ impl<const N: usize> std::fmt::Debug for SharedSecret<N> {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SharedSecret;
+
+    /// The bytes are wiped in place when the secret drops, at every size a
+    /// curve uses.
+    #[test]
+    fn shared_secret_wiped_on_drop() {
+        // SAFETY: a `SharedSecret<N>` is a `[u8; N]` and nothing else.
+        unsafe {
+            use crate::zeroize::test_probe::expect_wiped_on_drop;
+            expect_wiped_on_drop(SharedSecret::new([0x11; 32]));
+            expect_wiped_on_drop(SharedSecret::new([0x11; 48]));
+            expect_wiped_on_drop(SharedSecret::new([0x11; 56]));
+            expect_wiped_on_drop(SharedSecret::new([0x11; 66]));
+        }
+    }
+}

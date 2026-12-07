@@ -240,6 +240,53 @@ pub(crate) mod wipe_log {
     }
 }
 
+/// Test-only probe for the wipe-on-drop contract of an inline secret type.
+#[cfg(test)]
+pub(crate) mod test_probe {
+    /// Drop `value` in place and assert that every byte of its storage is
+    /// zero afterwards.
+    ///
+    /// Pins the wipe-on-drop **contract** of a secret type (reading the
+    /// storage back keeps even an elidable store alive; what makes the wipe
+    /// survive optimisation is `zeroize_array`'s volatile loop). It sees only
+    /// the value's own bytes, so it fits a type that holds its secret inline,
+    /// not one that holds it behind a pointer.
+    ///
+    /// # Safety
+    ///
+    /// `T` must have no padding and no pointer to elsewhere: its bytes are
+    /// read before and after the drop. The types it is used on are byte
+    /// arrays with nothing else but zero-sized markers: the NIST curves'
+    /// `PrivateScalar`, the X25519, X448 and Ed25519 private keys,
+    /// `SharedSecret` and `Psk`.
+    pub(crate) unsafe fn expect_wiped_on_drop<T>(value: T) {
+        use core::mem::MaybeUninit;
+
+        /// # Safety
+        ///
+        /// `p` must be valid for reads of `n` initialised bytes.
+        unsafe fn count_nonzero(p: *mut u8, n: usize) -> usize {
+            // SAFETY: the caller guarantees `n` readable initialised bytes
+            // from `p`. Volatile so the reads are not folded against the
+            // destructor's stores.
+            (0..n)
+                .filter(|&i| unsafe { p.add(i).read_volatile() } != 0)
+                .count()
+        }
+
+        let n = size_of::<T>();
+        let mut slot = MaybeUninit::new(value);
+        // SAFETY: `slot` holds an initialised `T` with no padding (caller).
+        let before = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>(), n) };
+        assert!(before > 0, "the probe must see the live key first");
+        // SAFETY: initialised above and dropped exactly once, here.
+        unsafe { slot.assume_init_drop() };
+        // SAFETY: still our storage; `MaybeUninit` permits any contents.
+        let after = unsafe { count_nonzero(slot.as_mut_ptr().cast::<u8>(), n) };
+        assert_eq!(after, 0, "the key bytes must be wiped on drop");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -289,6 +289,19 @@ mod tests {
 
     // ── Direct API tests ─────────────────────────────────────────
 
+    /// The seed and the cached keypair are both wiped in place when the key
+    /// drops. The keypair holds the seed too, so neither wipe alone passes.
+    #[test]
+    fn private_key_wiped_on_drop() {
+        // SAFETY: the key is a `[u8; 32]` and a `[u8; 64]`, alignment 1, so
+        // no padding, and nothing else.
+        unsafe {
+            crate::zeroize::test_probe::expect_wiped_on_drop(SoftwareEd25519PrivateKey::from_seed(
+                [0x11; 32],
+            ));
+        }
+    }
+
     #[test]
     fn generate_and_sign_verify() {
         let sk = SoftwareEd25519PrivateKey::generate(rand::rng());
