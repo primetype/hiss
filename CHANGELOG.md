@@ -380,6 +380,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The README's `duplicate()` example and the `hiss-macros` README's example
   gain their `use` lines. The MSRV section no longer names the current
   stable.
+- **Crate docs, `Transport` and `hiss::provider` catch up.** The crate docs
+  say when to use `MlKem1024`, and to use `X25519` with a classical peer
+  unless it requires another curve; that a pattern marker cannot run a
+  handshake (declare the pattern with `noise!`; start with `pqXX`); how to
+  persist a static ML-KEM key, and that `SharedKem` keeps one copy of a
+  reused one; that `psk` serves `pqIKpsk1` too; and that clatter's frozen
+  vectors pin the Quickstart's suite for every pattern the two share. They
+  no longer justify `Blake2b` by a crate-internal helper, nor say it is
+  pinned as a primitive against a standard, which it is not. The `noise!` page
+  links its Syntax and What is generated sections, and its wrong-length
+  example has a compiling twin. `Transport::rekey` says to rekey only with
+  no record in flight, or else to split the transport and rekey each
+  direction after a record count the protocol fixes; the `session_id()`
+  methods say they return the handshake hash. The provider `PrivateKey`
+  doc covers ML-KEM keys, and `EphemeralOnly` points to `hiss-apple` for
+  Secure Enclave custody of static ML-KEM keys. The mentions of
+  `docs/pqnoise.md` in `Transport`, `Transport::vouch` and
+  `PendingTransport` are now links.
 
 ## [0.5.2] - 2026-12-06
 

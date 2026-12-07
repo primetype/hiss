@@ -267,12 +267,16 @@
 //! declaration names all three.
 //!
 //! For key agreement, **use ML-KEM** with a PQNoise pattern:
-//! [`MlKem768`](noise::MlKem768), what the Quickstart uses, or
-//! [`MlKem1024`](noise::MlKem1024), the larger parameter set, with larger
-//! keys and ciphertexts again. Either way the handshake is pure ML-KEM,
+//! [`MlKem768`](noise::MlKem768) (ML-KEM-768, NIST security category 3),
+//! what the Quickstart uses, for its smaller messages, or
+//! [`MlKem1024`](noise::MlKem1024) (ML-KEM-1024, category 5), the larger
+//! parameter set, when a peer or a policy requires it; with empty payloads a
+//! whole `MlKem1024` handshake is 37% to 44% larger than its `MlKem768`
+//! counterpart. Either way the handshake is pure ML-KEM,
 //! with no hybrid mode, and PQNoise is not yet a standard; an ML-KEM-768
 //! handshake message is 1104 to 3488 bytes. Use a classical curve when the
-//! peer speaks classical Noise: [`X25519`](noise::X25519) and [`X448`](noise::X448)
+//! peer speaks classical Noise: [`X25519`](noise::X25519) unless the peer
+//! requires another. [`X25519`](noise::X25519) and [`X448`](noise::X448)
 //! are the Noise specification's own curves; [`P256`](noise::P256) is the
 //! one curve the classical Apple Secure Enclave provider speaks;
 //! [`P384`](noise::P384) and [`P521`](noise::P521) are for a peer or a
@@ -281,9 +285,10 @@
 //! to speak them.
 //!
 //! Both of the specification's ciphers ship. [`ChaChaPoly`](noise::ChaChaPoly)
-//! is what the Quickstart uses, it is in the PQNoise suite clatter's
-//! frozen vectors pin for every shared pattern (`MlKem768` / `ChaChaPoly` /
-//! `Sha256`), and it is what every frozen P-256 vector was generated over;
+//! is what the Quickstart uses, it is in the two PQNoise suites on which
+//! clatter's frozen vectors pin every pattern `hiss` and clatter share
+//! (`MlKem768` / `ChaChaPoly`, over `Sha256` and over the Quickstart's
+//! `Blake2b`), and it is what every frozen P-256 vector was generated over;
 //! [`AesGcm`](noise::AesGcm) (§12.4) is pinned by the same
 //! third-party `cacophony` corpus over `25519` and `448`, and is over five
 //! times as fast on Apple Silicon, where `cryptoxide` reaches the ARMv8 AES
@@ -297,15 +302,15 @@
 //! hashes ship: [`Blake2b`](noise::Blake2b) and [`Sha512`](noise::Sha512) at
 //! HASHLEN 64, [`Sha256`](noise::Sha256) and [`Blake2s`](noise::Blake2s)
 //! at HASHLEN 32. **Use `Blake2b`**, as the Quickstart and the examples
-//! do. It is what the crate's own sealed-message helper uses and, with a
-//! classical pattern, the only hash carrying the full seventeen-pattern
-//! frozen P-256 matrix; with a PQNoise pattern clatter's frozen vectors pin
-//! the Quickstart's suite for `pqIKpsk1` only, `hiss`'s own round trips run
-//! all fourteen patterns on it, and the suites clatter pins for every
-//! shared pattern are `MlKem768` / `ChaChaPoly` / `Sha256` and
-//! `MlKem1024` / `AesGcm` / `Sha512`. Pick another when a peer requires
-//! it. Every one of the four is pinned as a primitive
-//! against the relevant standard, and as a classical Noise suite by frozen
+//! do. With a classical pattern it is the only hash carrying the full
+//! seventeen-pattern frozen P-256 matrix; with a PQNoise pattern clatter's
+//! frozen vectors pin the Quickstart's suite (`MlKem768` / `ChaChaPoly` /
+//! `Blake2b`) for every pattern the two implementations share, as they do
+//! `MlKem768` / `ChaChaPoly` / `Sha256` and `MlKem1024` / `AesGcm` /
+//! `Sha512`, and `hiss`'s own round trips run all fourteen patterns on it.
+//! Pick another when a peer requires it. `Sha256`, `Sha512` and `Blake2s`
+//! are pinned as primitives against the relevant standard (`Blake2b` has no
+//! such vector in-tree), and all four as a classical Noise suite by frozen
 //! third-party (`cacophony`)
 //! known-answer vectors over `25519` and `448` across all seventeen patterns.
 //! If you use `X448`, prefer a 512-bit hash with it (`Blake2b` or
@@ -317,7 +322,14 @@
 //! of Diffie–Hellman, are markers in [`noise::pattern::pq`]: the thirteen
 //! the PQNoise paper defines (pqN, pqNN, pqNK, pqNX, pqKN, pqKK, pqKX,
 //! pqXN, pqXK, pqXX, pqIN, pqIK, pqIX) and `pqIKpsk1`, an extension the paper
-//! does not define.
+//! does not define. A marker cannot run a handshake: it has no
+//! constructors, and [`Noise<P, Cu, Ci, H>`](noise::Noise) gives only a
+//! pattern's sizes and protocol name. Declare the pattern with a suite
+//! through [`noise!`], which generates the state machine, as the Quickstart
+//! does. Start with pqXX; if the initiator already holds the responder's
+//! static key, pqIK takes two handshake messages instead of four: the
+//! responder is proven by message 2, the initiator by its first transport
+//! record.
 //! There is no PQNoise K, X or Kpsk0. Authentication in PQNoise is
 //! deferred: in most patterns one side finishes before its peer has proven
 //! its static key, and gets a [`PendingTransport`](noise::PendingTransport)
@@ -335,8 +347,8 @@
 //! Seventeen classical patterns, over elliptic-curve Diffie–Hellman, are
 //! provided as markers in
 //! [`noise::pattern`] — **all fifteen** of Noise's fundamental patterns plus
-//! two PSK variants. Each is combined with a suite
-//! through [`Noise<P, Cu, Ci, H>`](noise::Noise):
+//! two PSK variants, each declared the same way, with a suite through
+//! [`noise!`]:
 //! [`N`](noise::pattern::N), [`K`](noise::pattern::K),
 //! [`Kpsk0`](noise::pattern::Kpsk0), [`IKpsk1`](noise::pattern::IKpsk1),
 //! [`IK`](noise::pattern::IK), [`NK`](noise::pattern::NK),
@@ -390,6 +402,21 @@
 //!   caller-supplied CSPRNG `R`, for ML-DSA-87, the recommended set beside
 //!   ML-KEM-1024, and ML-DSA-65. Not a handshake provider: the handshake
 //!   never signs.
+//!
+//! For a static ML-KEM key, store
+//! [`to_seed()`](curve::mlkem::MlKem768PrivateKey::to_seed) (64 bytes: the
+//! private key) as a secret, in an OS keystore or a file with mode 0600
+//! excluded from backups; at start-up, rebuild the key with `from_seed` and
+//! compare it with what you pinned at enrolment, somewhere the seed's store
+//! cannot rewrite: its public key, and a digest of the whole seed, since the
+//! seed's second half does not show in the public key. `to_seed`'s
+//! documentation shows how. A responder that reuses one static key across
+//! handshakes can keep a single copy of it: hold the key in a
+//! [`SharedKemStatic`](provider::SharedKemStatic), wrap each handshake's
+//! provider in [`SharedKem`](provider::SharedKem), and give each handshake a
+//! [`handle()`](provider::SharedKemStatic::handle).
+//! [`duplicate()`](curve::mlkem::MlKem768PrivateKey::duplicate) is the other
+//! way, at one more copy of the secret per handshake in flight.
 //!
 //! A backend `hiss` has never heard of — an HSM, a cloud KMS, a key store
 //! you already have — plugs in by implementing the provider traits,
@@ -483,8 +510,10 @@
 //!   monomorphisation time.
 //!
 //! * **[`psk`]** — Pre-shared keys for the `*psk*` patterns
-//!   ([`Kpsk0`](noise::pattern::Kpsk0), [`IKpsk1`](noise::pattern::IKpsk1)): a
-//!   fixed-size [`Psk`](psk::Psk) mixed into the handshake hash.
+//!   ([`PqIKpsk1`](noise::pattern::pq::PqIKpsk1), and for peers that speak
+//!   classical Noise [`Kpsk0`](noise::pattern::Kpsk0) and
+//!   [`IKpsk1`](noise::pattern::IKpsk1)): a fixed-size [`Psk`](psk::Psk)
+//!   mixed into the handshake hash.
 //!
 //! * **[`zeroize`]** — Volatile zeroing of secret material.
 //!   Prevents the compiler from eliding zero-fills via
@@ -549,7 +578,8 @@ mod test_vectors;
 pub use rand_core;
 
 /// Define a Noise handshake in the specification's own pattern notation
-/// — see the macro's documentation for the DSL and the generated API.
+/// — the DSL is under [Syntax](#syntax) and the generated API under
+/// [What is generated](#what-is-generated), below the examples.
 ///
 /// Naming a suite generates a documented, sans-io state machine with
 /// fixed-size messages; omitting it defines a suite-generic pattern
@@ -642,6 +672,23 @@ pub use rand_core;
 ///     // error[E0308]: mismatched types — expected `&[u8; 1184]`, found `&[u8; 8]`
 ///     let _ = PqNN::responder(EphemeralOnly::new(rand::rng()), &[])
 ///         .read_message_1(&truncated);
+/// }
+/// ```
+///
+/// The same call with a buffer of the right length compiles:
+///
+/// ```rust
+/// use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+/// use hiss::provider::EphemeralOnly;
+///
+/// hiss::noise! {
+///     pub PqNN as "pqNN"<MlKem768, ChaChaPoly, Blake2b> { -> e <- ekem }
+/// }
+///
+/// fn main() {
+///     let msg1 = [0u8; PqNN::MSG1_SIZE];
+///     let _ = PqNN::responder(EphemeralOnly::new(rand::rng()), &[])
+///         .read_message_1(&msg1);
 /// }
 /// ```
 ///

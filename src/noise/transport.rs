@@ -91,8 +91,10 @@ use crate::curve::Curve;
 /// Every statement here that a read, [`confirm`](PendingTransport::confirm) or
 /// [`vouch`](Transport::vouch) proves something assumes that neither party's
 /// random number generator is predictable and that neither party's generator
-/// state repeats (`SECURITY.md`, "Threat model"; `docs/pqnoise.md`,
+/// state repeats (`SECURITY.md`, "Threat model"; [`docs/pqnoise.md`][pqnoise],
 /// § Randomness: a state that repeats).
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 pub struct Transport<Proto: Protocol> {
     send: CipherState<Proto::Cipher>,
     recv: CipherState<Proto::Cipher>,
@@ -140,11 +142,13 @@ impl<Proto: Protocol> Transport<Proto> {
     /// message confirmed it, or through
     /// [`PendingTransport::confirm`] — so the claims of **its** handshake
     /// are now facts, and `vouch` hands them over. Why that is sound is
-    /// argued in `docs/pqnoise.md` (§ "Why `vouch` is sound (derived)").
+    /// argued in [`docs/pqnoise.md`][pqnoise] (§ "Why `vouch` is sound (derived)").
     /// That argument assumes that neither party's randomness repeats: a
     /// party whose generator state repeats (a forked process, a restored
     /// snapshot, a cloned provider) can vouch for a payload its peer never
-    /// sent (`docs/pqnoise.md`, § Randomness: a state that repeats).
+    /// sent ([`docs/pqnoise.md`][pqnoise], § Randomness: a state that repeats).
+    ///
+    /// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
     ///
     /// # Errors
     ///
@@ -240,6 +244,15 @@ impl<Proto: Protocol> Transport<Proto> {
     /// — a rekey on one side that the other does not mirror desynchronises
     /// that direction.
     ///
+    /// Call it only at a point where neither side has a record in flight:
+    /// a record sent under the old key and opened after the rekey fails,
+    /// and a receive failure is terminal. To rekey without that
+    /// coordination, [`split`](Self::split) the transport and rekey each
+    /// direction on its own ([`TransportSend::rekey`],
+    /// [`TransportRecv::rekey`]) after a record count your protocol fixes:
+    /// the sender after sending its Nth record, the receiver after opening
+    /// the Nth.
+    ///
     /// # Errors
     ///
     /// Never with hiss's own ciphers: a transport is always keyed, and their
@@ -252,10 +265,13 @@ impl<Proto: Protocol> Transport<Proto> {
         Ok(())
     }
 
-    /// The unique identifier for this session.
+    /// The unique identifier for this session: the Noise handshake hash.
     ///
-    /// Derived from the Noise handshake hash — both peers produce the
-    /// same value from a completed handshake.
+    /// Exactly the handshake hash `h` after the final handshake message
+    /// (Noise §5.2), with no further derivation:
+    /// [`Hash::HASH_LEN`](crate::noise::Hash::HASH_LEN) bytes, the value
+    /// `snow` returns from `get_handshake_hash()`. Public, the same on both
+    /// peers, usable as channel binding. See [`SessionId`].
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
     }
@@ -411,6 +427,11 @@ impl<Proto: Protocol> TransportSend<Proto> {
 
     /// Re-key the send cipher.
     ///
+    /// The peer must rekey its receive direction
+    /// ([`TransportRecv::rekey`]) after opening the last record sent before
+    /// this call; see [`Transport::rekey`] for a record count that keeps
+    /// both sides at the same point.
+    ///
     /// # Errors
     ///
     /// Never with hiss's own ciphers: the half is always keyed, and their
@@ -420,7 +441,8 @@ impl<Proto: Protocol> TransportSend<Proto> {
         self.cipher.rekey()
     }
 
-    /// The session identifier — same value on both halves.
+    /// The session identifier — same value on both halves: the Noise
+    /// handshake hash `h` (see [`Transport::session_id`]).
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
     }
@@ -519,6 +541,12 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 
     /// Re-key the receive cipher.
     ///
+    /// Call it after opening the last record the peer sent before its own
+    /// send-side rekey ([`TransportSend::rekey`]); a record opened under the
+    /// wrong key fails, and a receive failure is terminal. See
+    /// [`Transport::rekey`] for a record count that keeps both sides at the
+    /// same point.
+    ///
     /// # Errors
     ///
     /// Never with hiss's own ciphers: the half is always keyed, and their
@@ -528,7 +556,8 @@ impl<Proto: Protocol> TransportRecv<Proto> {
         self.cipher.rekey()
     }
 
-    /// The session identifier — same value on both halves.
+    /// The session identifier — same value on both halves: the Noise
+    /// handshake hash `h` (see [`Transport::session_id`]).
     pub fn session_id(&self) -> &SessionId {
         &self.session_id
     }
@@ -575,7 +604,7 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 /// proof is the peer's **first transport record**.
 /// `noise!` returns this type to that side (the responder of pqKN, pqKK,
 /// pqXN, pqXK, pqXX, pqIN, pqIK and pqIKpsk1; the initiator of pqNX, pqKX
-/// and pqIX — see `docs/pqnoise.md`).
+/// and pqIX — see [`docs/pqnoise.md`][pqnoise]).
 ///
 /// It can [`send`](Self::send): what it sends is readable only by the
 /// holder of the claimed key's private half, but has only **weak forward
@@ -610,8 +639,10 @@ impl<Proto: Protocol> TransportRecv<Proto> {
 /// Every statement here that a read, [`confirm`](PendingTransport::confirm) or
 /// [`vouch`](Transport::vouch) proves something assumes that neither party's
 /// random number generator is predictable and that neither party's generator
-/// state repeats (`SECURITY.md`, "Threat model"; `docs/pqnoise.md`,
+/// state repeats (`SECURITY.md`, "Threat model"; [`docs/pqnoise.md`][pqnoise],
 /// § Randomness: a state that repeats).
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 #[must_use = "a pending transport's peer is proven only by `confirm()`, or by the application after `into_unverified()`"]
 pub struct PendingTransport<Proto: Protocol> {
     transport: Transport<Proto>,

@@ -166,8 +166,9 @@ pub trait CryptoKeyProvider<C: Curve> {
 
     /// Opaque private key handle.
     ///
-    /// On macOS this wraps a `SecKey`; in software it holds raw
-    /// scalar bytes. Callers never inspect the key material
+    /// On macOS this wraps a `SecKey`; in software it holds the secret
+    /// itself (scalar bytes, or an ML-KEM seed and expanded key). Callers
+    /// never inspect the key material
     /// directly — all operations go through these traits.
     ///
     /// Intentionally **not** `Clone`: secret keys should not be silently
@@ -441,8 +442,8 @@ pub trait KemProvider<C: KemCurve>: CryptoKeyProvider<C> {
 /// "Ephemeral-only" means *no built-in persistence*, not "no static
 /// keys": it still **generates long-term (static) keys in software** for a
 /// handshake — persisting their bytes, if wanted, is the caller's job. For
-/// hardware-backed, persistent keys on Apple platforms use
-/// `AppleSecureEnclave`.
+/// Secure Enclave custody on Apple platforms, use the companion crate
+/// `hiss-apple` for static ML-KEM keys, or `AppleSecureEnclave` for P-256.
 ///
 /// Owns a caller-supplied CSPRNG `R: CryptoRng` — the trait from
 /// [`rand_core`], re-exported at the crate root so you can name the exact
