@@ -357,10 +357,14 @@ mod tests {
     fn wiped_wipes_on_drop() {
         use core::mem::MaybeUninit;
         let mut slot = MaybeUninit::new(Wiped::new([0xA5u8; 32]));
-        // SAFETY: initialised; a `Wiped<[u8; 32]>` is 32 plain bytes.
         let bytes = |s: &mut MaybeUninit<Wiped<[u8; 32]>>| -> [u8; 32] {
             let p = s.as_mut_ptr().cast::<u8>();
-            core::array::from_fn(|i| unsafe { p.add(i).read_volatile() })
+            core::array::from_fn(|i| {
+                // SAFETY: `i < 32` and the slot's storage stays ours; a
+                // `Wiped<[u8; 32]>` is 32 plain bytes, written by `new` and,
+                // after the drop, by its wipe, so each byte is initialised.
+                unsafe { p.add(i).read_volatile() }
+            })
         };
         assert_eq!(bytes(&mut slot), [0xA5; 32]);
         // SAFETY: initialised above, dropped exactly once.

@@ -325,7 +325,9 @@ macro_rules! mlkem_set {
         // and the checks in `WipeInPlace::new` and `Secret::boxed` confirm at
         // compile time.
         unsafe impl PlainBytes for mlkem::$cx_ek {}
+        // SAFETY: as for the encapsulation key, above.
         unsafe impl PlainBytes for mlkem::$cx_dk {}
+        // SAFETY: as for the encapsulation key, above.
         unsafe impl PlainBytes for mlkem::$cx_ct {}
         const _: () = {
             assert!(size_of::<mlkem::$cx_ek>() == mlkem::$cx_ek::LENGTH);

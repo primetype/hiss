@@ -38,9 +38,13 @@ thread_local! {
 
 struct Probe;
 
+// SAFETY: every allocation and free is passed to `System` unchanged; the
+// probe only counts, and reads a block before it is freed.
 unsafe impl GlobalAlloc for Probe {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
+        // SAFETY: our caller upholds `alloc`'s contract for `layout`, which
+        // is passed on unchanged.
         unsafe { System.alloc(layout) }
     }
 
@@ -52,6 +56,8 @@ unsafe impl GlobalAlloc for Probe {
                 let _ = FREED_WITH_PATTERN.try_with(|c| c.set(c.get() + 1));
             }
         }
+        // SAFETY: our caller upholds `dealloc`'s contract for `ptr` and
+        // `layout`, which are passed on unchanged.
         unsafe { System.dealloc(ptr, layout) }
     }
 }

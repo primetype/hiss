@@ -1,4 +1,7 @@
 //! Shared helpers for the integration test suite.
+//!
+//! `heap_probe.rs`, beside this file, is not a module of it: the heap tests
+//! include it by path, so their binaries compile nothing else from here.
 
 #![allow(dead_code)] // each test binary uses a different subset
 

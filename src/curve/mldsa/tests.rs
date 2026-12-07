@@ -400,11 +400,12 @@ macro_rules! per_set {
                 }));
                 let len = size_of::<Wiped<Secret<mldsa::$cx_sk>>>();
                 assert_eq!(len, 32 + $sk_len, "no padding to miss");
-                // SAFETY: `slot` is initialised (or, after the drop, still
-                // allocated); `Secret` is plain bytes with no padding.
                 let read = |slot: &mut MaybeUninit<Wiped<Secret<mldsa::$cx_sk>>>| -> Vec<u8> {
                     let p = slot.as_mut_ptr().cast::<u8>();
                     (0..len)
+                        // SAFETY: `slot` is initialised (or, after the drop,
+                        // still allocated), and `i < len`, its size;
+                        // `Secret` is plain bytes with no padding.
                         .map(|i| unsafe { p.add(i).read_volatile() })
                         .collect()
                 };

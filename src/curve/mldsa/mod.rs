@@ -430,6 +430,7 @@ macro_rules! mldsa_set {
         // only, as the size assertions below and the checks in
         // `WipeInPlace::new` and `Secret::boxed` confirm at compile time.
         unsafe impl PlainBytes for mldsa::$cx_sk {}
+        // SAFETY: as for the signing key, above.
         unsafe impl PlainBytes for mldsa::$cx_vk {}
         const _: () = {
             assert!(size_of::<mldsa::$cx_sk>() == $sk_len);

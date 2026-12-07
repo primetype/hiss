@@ -406,11 +406,18 @@ macro_rules! per_set {
                 }));
                 let len = size_of::<Wiped<Secret<mlkem::$cx_dk>>>();
                 assert_eq!(len, 64 + mlkem::$cx_dk::LENGTH, "no padding to miss");
-                // SAFETY: `slot` is initialised (or, after the drop, still
-                // allocated); `Secret` is plain bytes with no padding.
                 let read = |slot: &mut MaybeUninit<Wiped<Secret<mlkem::$cx_dk>>>| -> Vec<u8> {
                     let p = slot.as_mut_ptr().cast::<u8>();
-                    (0..len).map(|i| unsafe { p.add(i).read_volatile() }).collect()
+                    (0..len)
+                        .map(|i| {
+                            // SAFETY: `i < len`, the size of the slot's
+                            // storage, which stays ours; `Secret` is plain
+                            // bytes with no padding (asserted above), written
+                            // by `new` and, after the drop, by its wipe, so
+                            // each byte is initialised.
+                            unsafe { p.add(i).read_volatile() }
+                        })
+                        .collect()
                 };
                 assert!(read(&mut slot).windows(64).any(|w| w == seed(15)));
                 // SAFETY: initialised above, dropped exactly once.
