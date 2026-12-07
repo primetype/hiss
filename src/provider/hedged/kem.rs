@@ -36,16 +36,19 @@ use crate::provider::{CryptoKeyProvider, KemProvider};
 /// provider, and are not established for another inner provider; the
 /// second needs the seed to be secret.
 ///
-/// One consequence is measured, on pqIKpsk1, by a test in this crate. A
-/// holder of the pre-shared key was sent a responder's coin in a session
-/// of its own, the responder's whole state repeated, and that party then
-/// claimed another party's static key, using the coin where that key's
-/// holder would decapsulate. Over [`Hedged`] alone the responder
-/// confirmed it as that other party. With this provider the coin was not
-/// the one the responder used: the party did not read the responder's
-/// answer, and nothing was confirmed. That is one test of one attempt on
-/// one pattern, and it is what this type adds. The construction has not
-/// been reviewed.
+/// One consequence is measured, on pqIKpsk1, by tests in this crate, in
+/// two cases. In the first, a holder of the pre-shared key was sent a
+/// responder's coin in a session of its own, the responder's whole state
+/// repeated, and that party then claimed another party's static key,
+/// using the coin where that key's holder would decapsulate. Over
+/// [`Hedged`] alone the responder confirmed it as that other party. With
+/// this provider the coin was not the one the responder used: the party
+/// did not read the responder's answer, and nothing was confirmed. The
+/// second is its mirror: an initiator's whole state repeated, and the
+/// earlier responder that [`Hedged`] alone let answer it as another
+/// responder did not read the first message when the initiator used this
+/// provider. That is two cases on one pattern, and it is what this type
+/// adds. The construction has not been reviewed.
 ///
 /// # What it needs
 ///
@@ -87,8 +90,52 @@ use crate::provider::{CryptoKeyProvider, KemProvider};
 /// the repeat does not repeat: system randomness that really differs, or
 /// a context from outside the repeated state, public or impossible to
 /// guess and never a secret that can be guessed
-/// ([`Hedged::with_context`]). See `docs/pqnoise.md`, "Randomness: a
-/// state that repeats".
+/// ([`Hedged::with_context`]). See [`docs/pqnoise.md`][pqnoise],
+/// "Randomness: a state that repeats".
+///
+/// # With `SharedKem`
+///
+/// [`SharedKem`](crate::provider::SharedKem) may sit inside this provider,
+/// around `EphemeralOnly`, or around this provider. Both placements are
+/// measured, and no preference between them is stated.
+///
+/// ```
+/// use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+/// use hiss::provider::{EphemeralOnly, Hedged, HedgedKem, HedgedSeed, SharedKem};
+/// # use hiss::provider::{ProviderExt, SharedKemStatic};
+/// use hiss::rand_core::UnwrapErr;
+/// # use hiss::rand_core::TryRng;
+/// use rand::rngs::SysRng;
+///
+/// hiss::noise! {
+///     pub PqIK as "pqIK"<MlKem768, ChaChaPoly, Blake2b> {
+///         <- s
+///         ...
+///         -> skem, e, s
+///         <- ekem, skem
+///     }
+/// }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let mut bytes = [0u8; HedgedSeed::SIZE];
+/// # SysRng.try_fill_bytes(&mut bytes)?;
+/// # let seed = HedgedSeed::from_bytes(&bytes)?;
+/// # let server =
+/// #     SharedKemStatic::new(EphemeralOnly::new(rand::rng()).generate::<MlKem768>()?);
+/// // `seed`: the device's HedgedSeed, loaded from its storage. `server`: the
+/// // SharedKemStatic that holds the responder's static key.
+/// let inside = HedgedKem::new(Hedged::new(&seed, UnwrapErr(SysRng)), |g| {
+///     SharedKem::new(EphemeralOnly::new(g))
+/// });
+/// let around = SharedKem::new(HedgedKem::new(
+///     Hedged::new(&seed, UnwrapErr(SysRng)),
+///     EphemeralOnly::new,
+/// ));
+/// let _one = PqIK::responder(inside, b"example-protocol/1", server.handle())?;
+/// let _other = PqIK::responder(around, b"example-protocol/1", server.handle())?;
+/// # Ok(())
+/// # }
+/// ```
 ///
 /// # Errors
 ///
@@ -101,6 +148,8 @@ use crate::provider::{CryptoKeyProvider, KemProvider};
 /// Not `Clone`. KEM only: for the classical curves use the generator
 /// directly. It implements the synchronous provider traits, which are the
 /// ones a PQNoise handshake asks for.
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 pub struct HedgedKem<P> {
     inner: P,
     /// The register shared with the linked generator.

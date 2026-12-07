@@ -144,6 +144,9 @@ use crate::provider::{CryptoKeyProvider, KemProvider, SecretKey};
 ///     PqIK::responder(SharedKem::new(EphemeralOnly::new(rand::rng())), b"", server.handle())?;
 /// // A mid-state parked here holds the handle, not a copy of the key.
 /// let (_claimed, mid) = responder.read_message_1_intro(&m1)?;
+/// // `_claimed` is the client's static key, still a claim: compare it with
+/// // the keys your trust policy expects before `complete()`. As written, this
+/// // example accepts any client.
 /// let (m2, pending) = mid.complete()?.write_message_2()?; // the handle is dropped here
 /// let mut client = client.read_message_2(&m2)?;
 ///

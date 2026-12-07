@@ -173,6 +173,12 @@ fn lock(register: &Mutex<Register>) -> MutexGuard<'_, Register> {
 /// was or becomes known is known too. Replace it when you replace the
 /// static key.
 ///
+/// Nothing reads the seed back out of this type:
+/// [`from_bytes`](Self::from_bytes) is the only way in. Store the 32 bytes
+/// as a secret on this device alone before you wipe your buffer, and load
+/// them and pass them to `from_bytes` again at every start. A seed drawn at
+/// every run is not one the device keeps.
+///
 /// One seed per device is not one block counter per device. The counter
 /// that keeps two blocks apart is kept per process, and per copy of this
 /// crate linked into it. Two processes that use the same seed, such as an
@@ -284,8 +290,8 @@ impl std::error::Error for HedgedSeedError {}
 /// every read, or zeros, is not detected, and handshakes keep working.
 /// The construction has not been reviewed. The paper that defines PQNoise
 /// calls this role `GenRand`; its results are about the paper's protocol,
-/// which hiss's handshakes differ from (`docs/pqnoise.md`), and are not
-/// claimed here.
+/// which hiss's handshakes differ from ([`docs/pqnoise.md`][pqnoise]), and
+/// are not claimed here.
 ///
 /// # What it needs
 ///
@@ -325,8 +331,8 @@ impl std::error::Error for HedgedSeedError {}
 /// of the transcript; so whatever its earlier keys protected can be
 /// exposed or accepted again, and hiss offers it no protection, with this
 /// generator or without. The only thing that helps is an input that the
-/// repeat does not repeat. See `docs/pqnoise.md`, "Randomness: a state
-/// that repeats".
+/// repeat does not repeat. See [`docs/pqnoise.md`][pqnoise], "Randomness:
+/// a state that repeats".
 ///
 /// # What is wiped
 ///
@@ -341,6 +347,8 @@ impl std::error::Error for HedgedSeedError {}
 /// [`HedgedKem`], and a copy of a stateful `E` repeats its output. A
 /// provider that derives `Clone` from its generator is therefore not
 /// `Clone` either.
+///
+/// [pqnoise]: https://github.com/primetype/hiss/blob/main/docs/pqnoise.md
 pub struct Hedged<E> {
     /// One more holder of the seed's allocation.
     seed: Arc<Wiped<[u8; 32]>>,
