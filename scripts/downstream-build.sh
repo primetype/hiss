@@ -60,7 +60,7 @@
 #      a fourth, `mldsa_sign`, the one ```rust block of README.md's
 #      "## Signatures" followed by the ML-DSA-65 choice.
 #   3. Resolves and builds it WITHOUT `--offline`, so Cargo picks the newest
-#      semver-compatible release of every dependency, then runs all three
+#      semver-compatible release of every dependency, then runs all four
 #      binaries.
 #   4. Builds a lib target — the README's `hiss::noise!` invocation (pqXX)
 #      plus eight classical and six more PQNoise patterns chosen to reach every

@@ -106,12 +106,11 @@ independently audited: new docs make no stronger claim.
   `tests/ui_pq/kem_over_dh_curve.stderr` for an ML-KEM parameter set.
 - **silent**: the curve list in the `CurveFamily` diagnostic note in
   `src/curve/mod.rs`.
-- **gated**: `EphemeralOnly` implementations of `CryptoKeyProvider` and
-  `DhProvider` in `src/provider/mod.rs`, once any handshake test over
-  `EphemeralOnly` uses the curve.
-- **silent**: `CryptoKeyProviderAsync` and `DhProviderAsync` for it in the
-  same file. No handshake takes the async traits, so nothing fails without
-  them.
+- **gated**: an `ephemeral_only_keys!` and an `ephemeral_only_dh!`
+  invocation in `src/provider/mod.rs` (and `ephemeral_only_sign!` for a
+  curve that signs), once any handshake test over `EphemeralOnly` uses the
+  curve. Each writes the synchronous impl and its async mirror from one
+  body, so the async traits come with it.
 - **silent**: the private key wipes itself on drop, pinned in the module's
   tests with `expect_wiped_on_drop` (`src/zeroize.rs`).
 - **silent**: the private key's `Debug` is redacted outside `cfg(test)`,
