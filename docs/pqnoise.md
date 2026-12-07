@@ -476,11 +476,13 @@ same recipient key, after the same recipient keys before it. A party
 that was sent a coin in an earlier session of its own does not thereby
 hold a coin encapsulated to another key. This is measured for
 encapsulations made through `HedgedKem`'s own `encapsulate`, with
-`EphemeralOnly` as the inner provider, alone or under `SharedKem`,
-which draws every coin from the generator during the call that uses
-it, for the key that call was given (`HedgedKem` checks that bytes
-were drawn, not that they became the coin), and with nothing else
-drawing from that generator. With any other inner provider it is not
+`EphemeralOnly` as the inner provider, which draws every coin from
+the generator during the call that uses it, for the key that call was
+given (`HedgedKem` checks that bytes were drawn, not that they became
+the coin), and with nothing else drawing from that generator; and
+with `SharedKem` in either place, inside `HedgedKem` around
+`EphemeralOnly` or around `HedgedKem`, which it forwards each call
+to. With any other inner provider it is not
 established. A coin that a provider draws inside any other call, or
 in a call made on the inner provider directly (through `get_mut`), is
 not bound to a key. The second sentence is for a

@@ -317,6 +317,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and what never to do. Its code runs as a doctest, and `tests/guide.rs`
   checks that it places every shipped pattern and that its size figures are
   those of `docs/pqnoise.md`.
+- **`hiss::guide`: the guide in the crate docs.** `docs/choosing.md` is now
+  the documentation of an empty public module, `hiss::guide`, linked from
+  the end of the Quickstart and from "Suite and breadth"; its examples run
+  as that module's doctests. The guide now also places `pqNX` and `pqXN`,
+  as the README's three questions do, says when to move to `MlKem1024`, and
+  covers `SharedKem`, the opt-in `Hedged` and `HedgedKem` (in the words of
+  `SECURITY.md` and `docs/pqnoise.md`), and ML-DSA beside the channel, with
+  a compiled example for each of the last two. `llms.txt` quotes the new
+  rules.
 - **`llms.txt`: an index for agents** at the repository root. It links the
   guide, the security documents, the API reference and the examples; the
   only rules it states are quotes of the guide, which `tests/guide.rs`

@@ -1,8 +1,8 @@
 //! Holds `docs/choosing.md` (the guide to choosing a pattern and a suite)
 //! and `llms.txt` (the index for agents) to the repository they describe.
 //!
-//! The guide's code blocks are compiled and run as doctests through
-//! `hiss::noise::ChoosingGuide`, a `cfg(doctest)` item: rustdoc collects
+//! The guide is the documentation of the module `hiss::guide`, so its code
+//! blocks are compiled and run as that module's doctests: rustdoc collects
 //! doctests from the library alone, so an item in this file would compile
 //! nothing. What is checked here is what a doctest cannot check: that the
 //! hook is there, that every pattern `hiss` ships is placed by the guide and
@@ -87,12 +87,10 @@ fn guide_code_blocks_are_doctests() {
              block, which the doctest runs (```text for anything that is not Rust)",
         );
     }
-    let hook = squash(
-        r#"#[cfg(doctest)] #[doc = include_str!("../../docs/choosing.md")] pub struct ChoosingGuide;"#,
-    );
+    let hook = squash(r#"#[doc = include_str!("../docs/choosing.md")] pub mod guide {}"#);
     assert!(
-        squash(&read("src/noise/mod.rs")).contains(&hook),
-        "src/noise/mod.rs no longer includes {GUIDE} as a doctest; nothing compiles its examples",
+        squash(&read("src/lib.rs")).contains(&hook),
+        "src/lib.rs no longer renders {GUIDE} as `hiss::guide`; nothing compiles its examples",
     );
 }
 

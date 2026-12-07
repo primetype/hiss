@@ -333,15 +333,6 @@ where
     type Hash = H;
 }
 
-/// `docs/choosing.md`, the guide to choosing a pattern and a suite, as
-/// doctests: rustdoc collects doctests from the library alone, so this item
-/// is what compiles and runs the guide's code blocks. It exists only while
-/// rustdoc collects them (`cfg(doctest)`), and is in no build or API.
-/// `tests/guide.rs` checks that it is here.
-#[cfg(doctest)]
-#[doc = include_str!("../../docs/choosing.md")]
-pub struct ChoosingGuide;
-
 #[cfg(test)]
 mod tests {
     use super::*;

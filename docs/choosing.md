@@ -15,6 +15,10 @@ It needs nothing arranged in advance and ends with both sides proven: the
 responder by message 4, the initiator by its first transport record. The
 crate's Quickstart runs it end to end.
 Move off it only when a row under Which pattern describes your situation better.
+Move to `MlKem1024` when a peer or a policy requires it.
+If you also sign beside the channel, ML-DSA-87 beside ML-KEM-1024 is the
+recommended pairing (see
+[Signatures beside the channel](#signatures-beside-the-channel)).
 
 Each side keeps a long-term ML-KEM key. Generate it once, store its seed as a
 secret, and check it every time you load it:
@@ -71,19 +75,21 @@ claimed, never that it is a key you trust: that check is yours (see
 | As `pqIK`, but the initiator's static key should go in message 3 rather than message 1 | `pqXK` | 4 messages: an extra round trip. Message 1's payload has no forward secrecy against a later compromise of the responder's static key. |
 | Both public keys were exchanged in advance (paired devices) | `pqKK` | 2 messages; neither static key goes on the wire. Message 1's payload has no forward secrecy against a later compromise of the responder's static key. |
 | Anonymous client, known server | `pqNK` | 2 messages. Only the server is proven. Message 1's payload has no forward secrecy against a later compromise of the server's static key. |
+| Anonymous client; the server proves who it is, but the client does not hold its key in advance | `pqNX` | 3 messages. Only the server is proven, by its first transport record: the client finishes first, holding a `PendingTransport`. The server's static key goes in message 2. |
+| The client proves who it is; the server need not | `pqXN` | 4 messages. Only the client is proven, by its first transport record: the server finishes first, holding a `PendingTransport`. |
 | Nothing arranged in advance, and the initiator's identity need not be private | `pqIX` | 3 messages. The initiator's static key goes out in the clear in message 1. Here it is the initiator that finishes first, holding a `PendingTransport`: the responder is proven only by its first transport record. |
 | A single sealed message to a known public key, no reply | `pqN` | 1 message. The sender is anonymous. Nothing it carries, the transport data after it included, has forward secrecy against a later compromise of the recipient's static key. No replay protection. |
 | No authentication in the handshake | `pqNN` | 2 messages. Proves neither side: use it only with authentication layered on top. |
-| The peer speaks only classical Noise | the classical pattern of the same letters (`XX`, `IK`, `IKpsk1`, `XK`, `KK`, `NK`, `IX`, `N`, `NN`) | Its properties are the classical pattern's, not the row's: see the README's classical tables. The suite is the peer's too (below). |
+| The peer speaks only classical Noise | the classical pattern of the same letters (`XX`, `IK`, `IKpsk1`, `XK`, `KK`, `NK`, `NX`, `XN`, `IX`, `N`, `NN`) | Its properties are the classical pattern's, not the row's: see the README's classical tables. The suite is the peer's too (below). |
 
 In `pqXX`, `pqIK`, `pqIKpsk1`, `pqXK` and `pqKK` the responder finishes first,
 holding a `PendingTransport`: the initiator is proven by its first transport
 record, and the responder by a handshake message (message 4 in `pqXX`,
 message 2 in the others). In `pqIX` the initiator is proven by message 3.
 
-A message-1 payload of `pqXX`, `pqIX` or `pqNN` is not encrypted at all, and no
-message-1 payload, in any pattern, is replay-protected when read. Identity
-hiding is not analysed for any PQNoise pattern.
+A message-1 payload of `pqXX`, `pqIX`, `pqNX`, `pqXN` or `pqNN` is not
+encrypted at all, and no message-1 payload, in any pattern, is replay-protected
+when read. Identity hiding is not analysed for any PQNoise pattern.
 
 What the `pqIK` row says of the cost of message 1 holds for every pattern whose
 message 1 starts with `skem`: `pqIKpsk1` (the decapsulation comes before the PSK
@@ -93,9 +99,8 @@ is proven, so moving from `pqIK` to one of these does not help an exposed
 server: rate-limit before reading message 1, or use `pqXX`.
 
 `pqIKpsk1` is the only PQNoise pattern with a PSK that `hiss` ships. The other
-shipped patterns (`pqNX`, `pqKN`, `pqKX`, `pqXN`, `pqIN`, and the classical
-`K`, `X`, `Kpsk0`, `NX`, `XN`, `KN`, `KX`, `IN`) are for situations no row
-above describes; read their rows in [docs/pqnoise.md] (§ Patterns) and
+shipped patterns (`pqKN`, `pqKX`, `pqIN`, and the classical `K`, `X`, `Kpsk0`,
+`KN`, `KX`, `IN`) are for situations no row above describes; read their rows in [docs/pqnoise.md] (§ Patterns) and
 [SECURITY.md] first.
 
 ## Declaring and running it
@@ -202,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | KEM | **`MlKem768`** (ML-KEM-768, NIST security category 3), for its smaller messages | `MlKem1024` (ML-KEM-1024, category 5), the larger parameter set, when a peer or a policy requires it. With empty payloads a whole handshake is 37% to 44% larger, pattern by pattern (a single message, 31% to 44%): `pqXX` sends 9520 bytes in all, against 6928 ([docs/pqnoise.md], § Message sizes). |
 | Cipher | **`ChaChaPoly`** | `AesGcm` when a peer requires it or you have measured it faster on your hardware. |
 | Hash | **`Blake2b`** | `Sha256`, `Sha512` or `Blake2s` when a peer requires it. With `X448`, `P384` or `P521`, prefer a 512-bit hash (`Blake2b` or `Sha512`). |
-| Randomness | a CSPRNG you choose: `hiss` never picks one | — |
+| Randomness | a CSPRNG you choose: `hiss` never picks one | Where the process can be forked, read the system at every draw, `hiss::rand_core::UnwrapErr(SysRng)`, or reseed in the child: a generator seeded earlier and kept in the process, such as `rand::rng()` or a `StdRng`, continues from the same state in a forked child, a restored snapshot or a cloned image and draws the same values again, and a party that draws the same values again has no protection from `hiss` ([SECURITY.md], § Randomness requirements). |
 | Curve (classical peers only) | the peer's | `X25519` and `X448` are the Noise specification's own curves (`25519`, `448`); `P256` is the one curve `AppleSecureEnclave` speaks; `P384` and `P521` are for a peer or a policy that requires a NIST curve above P-256, and no other Noise implementation is known to speak them. |
 | Wire name | the pattern's own name | After `as` for a PQNoise pattern, where it must start with `pq`; for a classical pattern, as the identifier or after `as`. Any other classical name interoperates with nothing but itself. |
 
@@ -230,12 +235,116 @@ handshake.
 - **A server reusing one static key:** hand each handshake a `duplicate()` of
   it, one more copy of the secret per handshake in flight; or, for a single
   copy, keep it in a `SharedKemStatic`, wrap the provider in `SharedKem`, and
-  give each handshake a `handle()`.
+  give each handshake a `handle()`. The key is wiped once, when its last
+  holder is dropped: a retired key stays in memory until every unfinished
+  handshake that holds it completes or is dropped. `SharedKem` does not change
+  what a handshake proves, or anything on the wire.
 - **PSKs:** `Psk::generate` from a CSPRNG at enrolment, one per device, stored
   as a secret. Never a constant, a password, or a hash of a password or short
   code.
 - **Prologue:** context both sides already agree on, such as your protocol's
   name and version; a mismatch fails the handshake.
+
+## Hardening the generator
+
+Every coin of a handshake comes from the provider's generator, and `hiss` does
+not harden it by default. Two opt-in types do, quoted here from [SECURITY.md]:
+"`hiss::provider::Hedged` mixes a secret the device keeps into every draw, so
+that system randomness an attacker predicts or later learns does not reveal a
+coin, and `hiss::provider::HedgedKem` tells it which key each encapsulation
+coin is for. Both are opt-in and unreviewed. Neither protects a party whose
+whole state repeats": a forked process, a restored snapshot or a cloned machine
+in which the system source repeats as well.
+
+- **Use:** a `HedgedSeed` made once per device from 32 bytes of full entropy,
+  kept on that device alone (never synchronised, backed up or restored onto
+  another device); `Hedged` over a source that reads the system at every draw,
+  `UnwrapErr(SysRng)`, never a generator seeded earlier; for PQNoise,
+  `HedgedKem` around the provider; for a classical handshake, `Hedged` as
+  `EphemeralOnly`'s generator. `AppleSecureEnclave` takes no caller generator,
+  so it cannot be hardened this way.
+- **What `HedgedKem` adds,** in [docs/pqnoise.md]'s words: "With `HedgedKem`, a
+  coin that is computed again because the generator's whole state repeated is
+  only ever the coin of an encapsulation to the same recipient key, after the
+  same recipient keys before it." That is stated for encapsulations made
+  through `HedgedKem`'s own `encapsulate`, with `EphemeralOnly` as the inner
+  provider, and nothing else drawing from that generator. `SharedKem` may sit
+  in either place, both measured: inside `HedgedKem`, around `EphemeralOnly`,
+  or around `HedgedKem`, which it forwards each `encapsulate` to. "With any
+  other inner provider it is not established."
+- **What it does not change:** "If the generator's whole input repeats, its
+  output repeats, whatever the seed" ([docs/pqnoise.md], § Randomness: a state
+  that repeats, and § Randomness: hardening the generator).
+
+```rust
+use hiss::noise::{Blake2b, ChaChaPoly, MlKem768};
+use hiss::provider::{EphemeralOnly, Hedged, HedgedKem, HedgedSeed};
+use hiss::rand_core::{TryRng, UnwrapErr};
+use rand::rngs::SysRng;
+
+hiss::noise! {
+    /// Mutual authentication; neither side pre-knows the other's key.
+    pub Channel as "pqXX"<MlKem768, ChaChaPoly, Blake2b> {
+        -> e
+        <- ekem, s
+        -> skem, s
+        <- skem
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Once per device: 32 bytes from the system, stored as a secret on this
+    // device alone.
+    let mut bytes = [0u8; HedgedSeed::SIZE];
+    SysRng.try_fill_bytes(&mut bytes)?;
+    let seed = HedgedSeed::from_bytes(&bytes)?;
+
+    // Per handshake: the system read at every draw, and HedgedKem around the
+    // provider, so that each encapsulation coin is bound to its recipient key.
+    let keys = HedgedKem::new(Hedged::new(&seed, UnwrapErr(SysRng)), EphemeralOnly::new);
+    let (msg1, _initiator) = Channel::initiator(keys, b"example-protocol/1").write_message_1()?;
+    assert_eq!(msg1.len(), Channel::MSG1_SIZE);
+    Ok(())
+}
+```
+
+## Signatures beside the channel
+
+The Noise handshake never signs: PQNoise authenticates with ML-KEM, and no
+`hiss` handshake message carries a signature. For identity signing beside the
+channel, `hiss::curve::mldsa` has ML-DSA (FIPS 204), and `MlDsaSigner`
+generates its keys and signs, hedged, in software. ML-DSA-87 beside ML-KEM-1024
+is the recommended pairing. ML-DSA-65 beside ML-KEM-768 is offered as a choice,
+not as the recommendation; ML-DSA-44 is not offered. A signing domain, the
+FIPS 204 context string, is declared with `mldsa_context!` and named in the
+scheme (`MlDsa87<Release>`); there is no default. What `hiss` signs is the
+bytes it is given: binding a signature to a handshake, key distribution and any
+certificate format are yours.
+
+```rust
+use hiss::curve::mldsa::{MlDsa87, MlDsa87Signature};
+use hiss::provider::{MlDsaSigner, ProviderExt, SigningProvider};
+
+hiss::mldsa_context! {
+    /// Signatures over release manifests.
+    pub struct Release = b"example.org/release/v1";
+}
+type Scheme = MlDsa87<Release>;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut signer = MlDsaSigner::new(rand::rng());
+    let key = signer.generate::<Scheme>()?;
+    let public = key.public_key().clone();
+
+    let signature = SigningProvider::<Scheme>::sign(&signer, &key, b"manifest bytes")?;
+    let wire: &[u8; 4627] = signature.to_bytes();
+
+    // The verifier: the signature from bytes, under the same domain.
+    let received = MlDsa87Signature::<Release>::from_bytes(wire)?;
+    assert!(public.verify(&received, b"manifest bytes"));
+    Ok(())
+}
+```
 
 ## Authentication you must finish yourself
 
@@ -277,7 +386,8 @@ handshake.
 - Hard-code a PSK or a static private key (its seed). A public key is not a
   secret: shipping the server's inside the client is what `pqIK` expects.
 - Use a predictable random generator: in PQNoise it costs authentication as
-  well as confidentiality.
+  well as confidentiality (see
+  [Hardening the generator](#hardening-the-generator)).
 
 [README.md]: https://github.com/primetype/hiss/blob/main/README.md
 [SECURITY.md]: https://github.com/primetype/hiss/blob/main/SECURITY.md

@@ -31,8 +31,10 @@ use crate::provider::{CryptoKeyProvider, KemProvider};
 /// in an earlier session of its own does not thereby hold a coin
 /// encapsulated to another key. Both sentences are about encapsulations
 /// made through this provider, are measured with `EphemeralOnly` as the
-/// inner provider and are not established for another; the second needs
-/// the seed to be secret.
+/// inner provider, and with [`SharedKem`](crate::provider::SharedKem)
+/// either around `EphemeralOnly` inside this provider or around this
+/// provider, and are not established for another inner provider; the
+/// second needs the seed to be secret.
 ///
 /// One consequence is measured, on pqIKpsk1, by a test in this crate. A
 /// holder of the pre-shared key was sent a responder's coin in a session

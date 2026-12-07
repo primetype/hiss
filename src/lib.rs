@@ -257,7 +257,14 @@
 //! pattern instead; `tcp_xx_channel` and `tcp_ikpsk1_ceremony` are the
 //! classical counterparts.
 //!
+//! When the Quickstart's pattern or suite does not fit, the [`guide`] says
+//! which to use instead, the checks you must write yourself, and what never
+//! to do.
+//!
 //! # Suite and breadth
+//!
+//! The [`guide`] gives the recommended starting point, pattern and suite, and
+//! when to move off it.
 //!
 //! **There is no default suite.** [`Noise<P, Cu, Ci, H>`](noise::Noise)
 //! declares no default type parameters, and a [`noise!`](crate::noise!)
@@ -509,6 +516,9 @@
 //!   types so all buffer sizes and operations are known at
 //!   monomorphisation time.
 //!
+//! * **[`guide`]** — Choosing a handshake and a suite: no code, a page of
+//!   documentation.
+//!
 //! * **[`psk`]** — Pre-shared keys for the `*psk*` patterns
 //!   ([`PqIKpsk1`](noise::pattern::pq::PqIKpsk1), and for peers that speak
 //!   classical Noise [`Kpsk0`](noise::pattern::Kpsk0) and
@@ -550,6 +560,9 @@ pub mod noise;
 pub mod provider;
 pub mod psk;
 pub mod zeroize;
+
+#[doc = include_str!("../docs/choosing.md")]
+pub mod guide {}
 
 // The unit tests that replay vendored vectors read them through the same
 // helper as the integration tests: the vectors are in the repository, not in

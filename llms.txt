@@ -14,14 +14,18 @@ below is copied word for word from the guide, docs/choosing.md.
 
 ## Start here
 
-- [Choosing a handshake and a suite](https://github.com/primetype/hiss/blob/main/docs/choosing.md): which pattern, which suite, keys, the checks you must write, limits, what never to do.
+- [Choosing a handshake and a suite](https://github.com/primetype/hiss/blob/main/docs/choosing.md): which pattern, which suite, keys, hardening the generator, signatures, the checks you must write, limits, what never to do. Also rendered in the crate docs as `hiss::guide`.
   - "There is no default suite: every `noise!` declaration names its own."
   - "Start with `pqXX` over `MlKem768`, `ChaChaPoly` and `Blake2b`, with `EphemeralOnly` over a CSPRNG you supply."
   - "Move off it only when a row under Which pattern describes your situation better."
+  - "Move to `MlKem1024` when a peer or a policy requires it."
   - "With a classical peer, every part of the suite is the peer's: copy its protocol name."
   - "Read every message that reveals a peer key with `read_message_N_with`, and return `Err` unless the key is one your trust policy expects."
   - "A `Claimed` value is a claim: reject on it, never act on it."
   - "If `confirm` rejects the record, tear the session down."
+  - `SharedKem`, one static ML-KEM key for every handshake of a responder: "`SharedKem` does not change what a handshake proves, or anything on the wire."
+  - `Hedged` and `HedgedKem`, randomness hardening: "Both are opt-in and unreviewed. Neither protects a party whose whole state repeats"
+  - ML-DSA: "The Noise handshake never signs: PQNoise authenticates with ML-KEM, and no `hiss` handshake message carries a signature." "ML-DSA-87 beside ML-KEM-1024 is the recommended pairing." "ML-DSA-65 beside ML-KEM-768 is offered as a choice, not as the recommendation"
 - [Quickstart](https://docs.rs/hiss/latest/hiss/#quickstart): `pqXX` end to end, in four compiled steps.
 - [`noise!`](https://docs.rs/hiss/latest/hiss/macro.noise.html): the pattern notation, wire names, and the API it generates.
 
