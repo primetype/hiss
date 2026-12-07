@@ -18,12 +18,14 @@ link neither.
 |---|---|
 | `tests/snow_interop.rs` | 28 tests, P-256: one side `hiss`, the other `snow`, across the pattern and hash matrix |
 | `tests/snow_interop_25519.rs` | 5 tests, X25519, same shape |
-| `tests/snow_aesgcm.rs` | 43 tests, X25519 × **AESGCM** × all four hashes: `N`/`NN`/`XX`/`IK`/`Kpsk0` in both role assignments against snow's RustCrypto AES-GCM, plus three guards |
+| `tests/snow_aesgcm.rs` | 43 tests, X25519 × **AESGCM** × the specification's four hashes: `N`/`NN`/`XX`/`IK`/`Kpsk0` in both role assignments against snow's RustCrypto AES-GCM, plus three guards |
+| `tests/snow_sha384.rs` | 7 tests, SHA-384 through the adapter in `tests/snow_adapter/` (snow does not ship SHA-384 and its parser refuses the name): `XX` in both role assignments and `IKpsk1` over X25519, `N` over P-256, each against snow byte for byte; plus a guard that snow still refuses `SHA384`, RFC 4231 cases 1 to 5 through snow's HMAC over the adapter, and a negative control |
+| `tests/snow_adapter/` | the SHA-384 adapter for snow, shared by `snow_sha384.rs` and `generate_p256_vectors.rs`: a `Hash` over RustCrypto `sha2`, a resolver, and a builder that hand-builds `NoiseParams` for a `…_SHA384` name |
 | `tests/snow_diag.rs` | 2 primitive/handshake diagnostics against snow's own dependencies |
-| `tests/generate_p256_vectors.rs` | the `#[ignore]` regenerators for hiss's frozen P-256 corpora |
-| `tests/clatter_interop.rs` | 24 tests, PQNoise: one side `hiss`, the other `clatter` 2.3.0 over RustCrypto's `ml-kem`. The 13 hiss patterns clatter also implements (the paper's 12 interactive ones and pqIKpsk1; clatter has 13 further PSK variants hiss does not ship) × ML-KEM-768/1024 × ChaChaPoly/AESGCM × the four hashes × both role assignments — 416 runs, each byte for byte against a clatter-to-clatter run on the same coins: every handshake message, four transport records, the handshake hash, and the number of coins drawn. Plus clatter's built-in constructors against the pattern table (pinning that its `noise_pqkn()` is named "pqNK"), that built-in pqKN failing against hiss's, go-clatter's two published plain-PQNoise vectors (pqIK, pqXX) against clatter, `Rekey` after the handshake against clatter's (both ciphers), and three negative controls |
-| `tests/generate_pqnoise_vectors.rs` | the `#[ignore]` regenerators for hiss's frozen PQNoise corpus (`clatter.json` driven by clatter alone; the pqN self-lock driven by hiss), and `clatter_still_writes_the_frozen_corpus`, which is not ignored |
-| `tests/pq_clatter/` | the clatter side shared by those two: coin streams, the pattern table, a clatter party, the reference run |
+| `tests/generate_p256_vectors.rs` | the `#[ignore]` regenerators for hiss's frozen P-256 corpora, the SHA-384 one through `tests/snow_adapter/` |
+| `tests/clatter_interop.rs` | 29 tests, PQNoise: one side `hiss`, the other `clatter` 2.3.0 over RustCrypto's `ml-kem`. The 13 hiss patterns clatter also implements (the paper's 12 interactive ones and pqIKpsk1; clatter has 13 further PSK variants hiss does not ship) × ML-KEM-768/1024 × ChaChaPoly/AESGCM × the specification's four hashes, and two suites over SHA-384 through the adapter in `tests/pq_clatter/`, × both role assignments — 468 runs, each byte for byte against a clatter-to-clatter run on the same coins: every handshake message, four transport records, the handshake hash, and the number of coins drawn. Plus clatter's built-in constructors against the pattern table (pinning that its `noise_pqkn()` is named "pqNK"), that built-in pqKN failing against hiss's, go-clatter's two published plain-PQNoise vectors (pqIK, pqXX) against clatter, `Rekey` after the handshake against clatter's (both ciphers), one protocol name longer than 48 bytes, which both sides hash (over SHA-384), RFC 4231 cases 1 to 5 through clatter's HMAC over the adapter, and four negative controls (one pairs hiss's `Sha384` with clatter's SHA-512) |
+| `tests/generate_pqnoise_vectors.rs` | the `#[ignore]` regenerators for hiss's frozen PQNoise corpus (`clatter.json` driven by clatter alone; `clatter_sha384.json`, clatter alone through the SHA-384 adapter; the pqN self-lock driven by hiss), and `clatter_still_writes_the_frozen_corpus` and `clatter_still_writes_the_frozen_sha384_corpus`, which are not ignored |
+| `tests/pq_clatter/` | the clatter side shared by those two: coin streams, the pattern table, a clatter party, the reference run, and the SHA-384 adapter |
 | `benches/comparison.rs` | the hiss-vs-snow benchmark, both arms in one Criterion run — handshakes over five curves, transport over **both ciphers** (round trip, encrypt-only, decrypt-only) |
 | `benches/suite_25519_aesgcm_sha256.rs` | one suite end to end, `Noise_*_25519_AESGCM_SHA256`: `N`/`IK`/`XX` handshakes and transport at 64 B / 1 KiB / 16 KiB / 65519 B, hiss vs snow, with bytes-per-second throughput |
 | `benches/pq_comparison.rs` | the hiss-vs-clatter PQNoise benchmark, both arms in one Criterion run — `pqN`/`pqIK`/`pqXX` handshakes over ML-KEM-768 and ML-KEM-1024 (ChaChaPoly, BLAKE2b) through to two confirmed transports (for pqIK and pqXX that includes the initiator's first record, on which the pending responder confirms, on both arms); `pqN` is hiss only, clatter has none. Each party reuses one long-lived static, and the timed routine includes what reusing it costs per handshake: a `KeyPair` clone on clatter's arm, a `duplicate` on hiss's — hiss's ML-KEM private key is not `Clone` and the handshake consumes it, so a hiss caller reusing a static hands each handshake a `duplicate` (a copy of the seed and the expanded key into a fresh heap allocation, with no key expansion and no pairwise consistency test), one per handshake per party holding a static |
@@ -235,7 +237,11 @@ benchmark whose `snow` version moves silently is not comparable across time.
 ```sh
 cargo test --test generate_p256_vectors generate_noise_kat_vectors -- --ignored
 cargo test --test generate_p256_vectors generate_noise_kat_sha256_vectors -- --ignored
+cargo test --test generate_p256_vectors generate_noise_kat_sha384_vectors -- --ignored
 ```
+
+`p256_chachapoly_sha384.json` is snow over SHA-384, which snow does not ship,
+through the adapter in `tests/snow_adapter/`.
 
 Then, from the repo root, inspect the diff:
 
@@ -262,8 +268,13 @@ cross-implementation lock; `pqn_hiss.json` is hiss's own pqN, which clatter
 does not implement, so its bytes have been compared with no other
 implementation, and its `note` says it is self-generated.
 
+`clatter_sha384.json` is clatter alone over SHA-384, which clatter does not
+ship, through the SHA-384 adapter in `tests/pq_clatter/`: the hiss library
+computes none of its bytes, but the name and the lengths are hiss's choice.
+
 ```sh
 cargo test --test generate_pqnoise_vectors generate_pqnoise_clatter_vectors -- --ignored
+cargo test --test generate_pqnoise_vectors generate_pqnoise_clatter_sha384_vectors -- --ignored
 cargo test --test generate_pqnoise_vectors generate_pqnoise_pqn_vectors -- --ignored
 ```
 

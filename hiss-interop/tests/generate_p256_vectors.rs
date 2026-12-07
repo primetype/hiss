@@ -8,6 +8,11 @@
 //! Run them, and read the additions-only discipline that governs the diff,
 //! per `hiss-interop/README.md`.
 //!
+//! `p256_chachapoly_sha384.json` is snow over SHA-384, which snow does not
+//! ship, through the adapter in `tests/snow_adapter/`. Every builder here
+//! goes through `snow_adapter::builder`, which hands any name not ending
+//! `_SHA384` to snow's own parser unchanged.
+//!
 //! # Why the schema is duplicated
 //!
 //! `VectorFile` / `Vector` / `HandshakeMessage` / `TransportMessage` and the
@@ -17,6 +22,8 @@
 //! remove. The duplication is safe because its failure mode is loud: a schema
 //! that drifts writes JSON that hiss's replays cannot deserialize, and the KAT
 //! gate goes red on the next run.
+
+mod snow_adapter;
 
 use hiss::noise::{Curve, P256};
 use hiss::provider::{CryptoKeyProvider, EphemeralOnly, ProviderExt};
@@ -38,6 +45,11 @@ const VECTORS_PATH: &str = concat!(
 const SHA256_VECTORS_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../tests/vectors/noise/p256_chachapoly_sha256.json"
+);
+
+const SHA384_VECTORS_PATH: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/vectors/noise/p256_chachapoly_sha384.json"
 );
 
 // ── Fixed inputs (frozen) ────────────────────────────────────────
@@ -157,12 +169,26 @@ fn hh(bytes: &[u8]) -> String {
     hex::encode(bytes)
 }
 
+/// The P-256 public key snow derives for a fixed private scalar, through
+/// snow's own resolver, so that no key handed to snow comes from hiss.
+fn snow_public(private: &[u8; 32]) -> Vec<u8> {
+    use snow::resolvers::CryptoResolver;
+    let mut dh = snow::resolvers::DefaultResolver
+        .resolve_dh(&snow::params::DHChoice::P256)
+        .expect("snow's P-256");
+    dh.set(private);
+    let public = dh.pubkey().to_vec();
+    // hiss derives the same key: its replays set it from the same scalar.
+    assert_eq!(public, public_key(private).to_bytes().to_vec());
+    public
+}
+
 fn resp_pub_bytes() -> Vec<u8> {
-    public_key(&RESP_STATIC).to_bytes().to_vec()
+    snow_public(&RESP_STATIC)
 }
 
 fn init_pub_bytes() -> Vec<u8> {
-    public_key(&INIT_STATIC).to_bytes().to_vec()
+    snow_public(&INIT_STATIC)
 }
 
 /// Run a one-message pattern through snow and capture msg1, the
@@ -426,13 +452,13 @@ fn three_message_vector(
 }
 
 fn vector_n(proto: &str) -> Vector {
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .remote_public_key(&resp_pub_bytes())
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .build_responder()
@@ -442,7 +468,7 @@ fn vector_n(proto: &str) -> Vector {
 
 fn vector_k() -> Vector {
     let proto = "Noise_K_P256_ChaChaPoly_BLAKE2b";
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -450,7 +476,7 @@ fn vector_k() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .remote_public_key(&init_pub_bytes())
@@ -462,7 +488,7 @@ fn vector_k() -> Vector {
 
 fn vector_kpsk0() -> Vector {
     let proto = "Noise_Kpsk0_P256_ChaChaPoly_BLAKE2b";
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -472,7 +498,7 @@ fn vector_kpsk0() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .remote_public_key(&init_pub_bytes())
@@ -491,7 +517,7 @@ fn vector_kpsk0() -> Vector {
 }
 
 fn vector_ikpsk1(proto: &str) -> Vector {
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -501,7 +527,7 @@ fn vector_ikpsk1(proto: &str) -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .psk(1, &PSK_BYTES)
@@ -520,7 +546,7 @@ fn vector_ikpsk1(proto: &str) -> Vector {
 
 fn vector_ik() -> Vector {
     let proto = "Noise_IK_P256_ChaChaPoly_BLAKE2b";
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -528,7 +554,7 @@ fn vector_ik() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -541,13 +567,13 @@ fn vector_nk() -> Vector {
     let proto = "Noise_NK_P256_ChaChaPoly_BLAKE2b";
     // NK: anonymous initiator (no local static), responder static
     // known up front.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .remote_public_key(&resp_pub_bytes())
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -561,13 +587,13 @@ fn vector_ix() -> Vector {
     // IX: no pre-messages. Both sides carry a local static (sent
     // in-handshake) and neither pre-knows the other's static, so
     // there is no `remote_public_key` on either builder.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -582,7 +608,7 @@ fn vector_xk() -> Vector {
     // static (remote_public_key) and carries its own static, sent
     // encrypted in msg3. The responder carries its own static (pre-known
     // to the peer) and does NOT pre-know the initiator's static.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -590,7 +616,7 @@ fn vector_xk() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -603,11 +629,11 @@ fn vector_nn() -> Vector {
     let proto = "Noise_NN_P256_ChaChaPoly_BLAKE2b";
     // NN: both parties anonymous — no static keys, no pre-messages, no
     // PSK. Only the fixed ephemerals are pinned on each side.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
         .build_responder()
         .unwrap();
@@ -619,13 +645,13 @@ fn vector_xx(proto: &str) -> Vector {
     // in-handshake, encrypted after `ee`) and neither pre-knows the
     // other's static, so there is no `remote_public_key` on either
     // builder.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -641,7 +667,7 @@ fn vector_x() -> Vector {
     // encrypted in msg1. Unlike K, the responder does NOT pre-know the
     // initiator's static (it is transmitted in-handshake), so there is no
     // `remote_public_key` on the responder builder.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -649,7 +675,7 @@ fn vector_x() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .build_responder()
@@ -661,11 +687,11 @@ fn vector_nx() -> Vector {
     let proto = "Noise_NX_P256_ChaChaPoly_BLAKE2b";
     // NX: no pre-messages. The initiator is anonymous (no local static);
     // the responder carries its own, sent encrypted in msg2.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -679,13 +705,13 @@ fn vector_xn() -> Vector {
     // XN: no pre-messages, three messages. The mirror of NX — the
     // initiator carries the only static, sent encrypted in msg3, and the
     // responder is anonymous.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
         .build_responder()
         .unwrap();
@@ -696,13 +722,13 @@ fn vector_kn() -> Vector {
     let proto = "Noise_KN_P256_ChaChaPoly_BLAKE2b";
     // KN: pre-message `-> s` — the responder pre-knows the initiator's
     // static and holds none of its own.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .remote_public_key(&init_pub_bytes())
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
@@ -715,7 +741,7 @@ fn vector_kk() -> Vector {
     let proto = "Noise_KK_P256_ChaChaPoly_BLAKE2b";
     // KK: both pre-messages — each side holds its own static and
     // pre-knows the other's, so msg1's payload is already encrypted.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .remote_public_key(&resp_pub_bytes())
@@ -723,7 +749,7 @@ fn vector_kk() -> Vector {
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .remote_public_key(&init_pub_bytes())
@@ -738,13 +764,13 @@ fn vector_kx() -> Vector {
     let proto = "Noise_KX_P256_ChaChaPoly_BLAKE2b";
     // KX: pre-message `-> s` as in KN, but the responder also carries a
     // static of its own, sent encrypted in msg2.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .local_private_key(&RESP_STATIC)
         .unwrap()
         .remote_public_key(&init_pub_bytes())
@@ -759,13 +785,13 @@ fn vector_in() -> Vector {
     let proto = "Noise_IN_P256_ChaChaPoly_BLAKE2b";
     // IN: no pre-messages. The initiator's static rides msg1 in the
     // clear; the responder is anonymous.
-    let init = snow::Builder::new(proto.parse().unwrap())
+    let init = snow_adapter::builder(proto)
         .local_private_key(&INIT_STATIC)
         .unwrap()
         .fixed_ephemeral_key_for_testing_only(&INIT_EPHEMERAL)
         .build_initiator()
         .unwrap();
-    let resp = snow::Builder::new(proto.parse().unwrap())
+    let resp = snow_adapter::builder(proto)
         .fixed_ephemeral_key_for_testing_only(&RESP_EPHEMERAL)
         .build_responder()
         .unwrap();
@@ -835,4 +861,35 @@ fn generate_noise_kat_sha256_vectors() {
     let json = serde_json::to_string_pretty(&file).unwrap();
     std::fs::write(SHA256_VECTORS_PATH, json + "\n").unwrap();
     eprintln!("wrote {SHA256_VECTORS_PATH}");
+}
+
+/// Regenerate the frozen SHA-384 vectors from snow, through the adapter in
+/// `tests/snow_adapter/` (snow does not ship SHA-384, and its name parser
+/// refuses `SHA384`). The same three patterns as the SHA-256 file. Ignored:
+/// run manually with `cargo test --test generate_p256_vectors
+/// generate_noise_kat_sha384_vectors -- --ignored`.
+#[test]
+#[ignore]
+fn generate_noise_kat_sha384_vectors() {
+    let file = VectorFile {
+        note: "Noise KAT vectors for P256/ChaChaPoly/SHA384, generated by snow \
+               0.10.3 with fixed keys and pinned ephemerals, over SHA-384, which \
+               snow does not ship and whose name its parser refuses: RustCrypto \
+               sha2's Sha384 behind snow's Hash trait, through an adapter written \
+               in hiss-interop that sets the name SHA384, HASHLEN 48 and BLOCKLEN \
+               128, with NoiseParams built by hand. The hiss library computed none \
+               of these bytes; the name and the lengths are hiss's choice. HMAC, \
+               HKDF, InitializeSymmetric and the cipher-key truncation are snow's \
+               own. Agreement with snow driven outside its supported surface, not \
+               conformance; all three names are padded at HASHLEN 48."
+            .to_string(),
+        vectors: vec![
+            vector_n("Noise_N_P256_ChaChaPoly_SHA384"),
+            vector_ikpsk1("Noise_IKpsk1_P256_ChaChaPoly_SHA384"),
+            vector_xx("Noise_XX_P256_ChaChaPoly_SHA384"),
+        ],
+    };
+    let json = serde_json::to_string_pretty(&file).unwrap();
+    std::fs::write(SHA384_VECTORS_PATH, json + "\n").unwrap();
+    eprintln!("wrote {SHA384_VECTORS_PATH}");
 }

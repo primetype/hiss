@@ -35,7 +35,8 @@ x25519-cryptoxide = ["hiss/x25519-cryptoxide"]
 [dev-dependencies]
 # The comparison target. Feature list mirrors what hiss's dev-dependency
 # carried before this crate existed: `use-p256` is what makes every P-256 test
-# resolve at all, and `use-blake2`/`use-sha2` cover the four hashes.
+# resolve at all, and `use-blake2`/`use-sha2` cover the specification's four
+# hashes, and SHA-384 through an adapter (`sha2` below).
 # `use-aes-gcm` is what makes snow's resolver hand back a `CipherAesGcm`
 # (RustCrypto `aes_gcm::Aes256Gcm`) for `tests/snow_aesgcm.rs` and the
 # AESGCM bench arms — an AES-GCM genuinely independent of cryptoxide's.
@@ -55,11 +56,19 @@ snow = { version = "0.10.3", features = ["default-resolver", "use-p256", "use-ch
 # before it is compared against. Default features off: they pull clatter's
 # second ML-KEM backend (PQClean, C code) and `getrandom`. `use-rust-crypto-ml-kem`
 # selects RustCrypto's `ml-kem`, an ML-KEM independent of hiss's cryptoxide one;
-# the cipher and hash features cover the two ciphers and four hashes hiss ships.
+# the cipher and hash features cover the two ciphers and the specification's
+# four hashes, and SHA-384 through an adapter (`sha2` below).
 clatter = { version = ">=2.3.0, <2.4", default-features = false, features = ["alloc", "use-aes-gcm", "use-chacha20poly1305", "use-sha", "use-blake2", "use-rust-crypto-ml-kem"] }
 # clatter's `Rng` trait is rand_core 0.6's `RngCore + CryptoRng`; the scripted
 # coin stream it draws from implements it directly.
 rand_core06 = { package = "rand_core", version = ">=0.6.4, <0.7" }
+# SHA-384, which neither snow nor clatter ships, behind each one's own `Hash`
+# trait: the adapters in `tests/snow_adapter/` and `tests/pq_clatter/`.
+# RustCrypto's, so neither adapter shares code with hiss's cryptoxide
+# SHA-384. The 0.10 line, which clatter's `use-sha` already resolves (0.10.9
+# when this was added), so no new crate enters the graph. snow's `use-sha2`
+# resolves 0.11; its adapter needs only snow's trait, not snow's `sha2`.
+sha2 = { version = ">=0.10.9, <0.11", default-features = false }
 
 criterion = { version = "0.8.2", features = ["html_reports"] }
 # `tests/snow_diag.rs` reaches for these two directly: it derives a P-256

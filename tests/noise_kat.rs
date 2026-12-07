@@ -11,6 +11,16 @@
 //! reach anything new in — N, IKpsk1 and XX (`generate_noise_kat_sha256_vectors`,
 //! `#[ignore]`); it is replayed by [`mod sha256`].
 //!
+//! `tests/vectors/noise/p256_chachapoly_sha384.json` is the same three
+//! patterns over `P256 / ChaChaPoly / SHA384` (`generate_noise_kat_sha384_vectors`,
+//! `#[ignore]`), replayed by [`mod sha384`]. snow does not ship SHA-384 and
+//! its name parser refuses `SHA384`, so these came through an adapter
+//! written in `hiss-interop` (`hiss-interop/tests/snow_adapter/`): RustCrypto
+//! `sha2`'s SHA-384 behind snow's `Hash` trait, with the name `SHA384`,
+//! HASHLEN 48 and BLOCKLEN 128. The hiss library computed none of the bytes;
+//! the name and the lengths are hiss's choice; snow's own HMAC, HKDF,
+//! `InitializeSymmetric` and cipher-key truncation produced them.
+//!
 //! [`noise_kat_*`] replay each vector through this crate: a [`ScriptedRng`]
 //! injects the recorded ephemeral, statics are set from the recorded key
 //! bytes, and every handshake-message ciphertext, the final handshake
@@ -20,7 +30,8 @@
 //!
 //! Provenance note: P-256 is not in the Noise spec and no third-party
 //! P-256 Noise vectors exist, so these are "agreement with snow", not
-//! agreement with a standards body.
+//! agreement with a standards body. For SHA-384 it is agreement with snow
+//! driven outside the surface it supports.
 //!
 //! The vectors are in the repository only: the published crate leaves
 //! `tests/vectors/` out, and a test run from it checks nothing here (see
@@ -29,7 +40,7 @@
 mod common;
 use common::{ScriptedRng, private_key, public_key};
 
-use hiss::noise::{Blake2b, ChaChaPoly, P256, Sha256};
+use hiss::noise::{Blake2b, ChaChaPoly, P256, Sha256, Sha384};
 use hiss::provider::EphemeralOnly;
 use hiss::psk::Psk;
 use serde::{Deserialize, Serialize};
@@ -75,6 +86,8 @@ const TRANSPORT_R2I: &[u8] = b"hiss KAT: responder -> initiator";
 const VECTORS_PATH: &str = "noise/p256_chachapoly_blake2b.json";
 
 const SHA256_VECTORS_PATH: &str = "noise/p256_chachapoly_sha256.json";
+
+const SHA384_VECTORS_PATH: &str = "noise/p256_chachapoly_sha384.json";
 
 // ── Vector schema ────────────────────────────────────────────────
 
@@ -986,6 +999,153 @@ mod sha256 {
             &pt[..pn],
             TRANSPORT_R2I,
             "XX/SHA256 transport r->i plaintext"
+        );
+    }
+}
+
+// ── SHA-384 replay tests ─────────────────────────────────────────
+
+/// The same replay, over `P256 / ChaChaPoly / SHA384`, the same three
+/// patterns as [`mod sha256`]: HKDF-2 (`N`), `split` plus both transport
+/// directions (`XX`), and HKDF-3 via the PSK (`IKpsk1`). Every name here is
+/// at most 48 bytes, so padded.
+///
+/// The frozen bytes came from snow through a SHA-384 adapter written in
+/// `hiss-interop` (module docs): agreement with snow given the same name,
+/// HASHLEN and BLOCKLEN, which are hiss's choice, not conformance.
+mod sha384 {
+    use super::*;
+
+    hiss::noise! { pub N<P256, ChaChaPoly, Sha384>      { <- s ... -> e, es } }
+    hiss::noise! { pub IKpsk1<P256, ChaChaPoly, Sha384> { <- s ... -> e, es, s, ss, psk <- e, ee, se } }
+    hiss::noise! { pub XX<P256, ChaChaPoly, Sha384>     { -> e <- e, ee, s, es -> s, se } }
+
+    fn load() -> Option<VectorFile> {
+        let raw = common::vectors::read_to_string(SHA384_VECTORS_PATH)?;
+        Some(serde_json::from_str(&raw).expect("valid noise KAT json"))
+    }
+
+    #[test]
+    fn noise_kat_sha384_n() {
+        let Some(file) = load() else {
+            return;
+        };
+        let v = vector(&file, "Noise_N_P256_ChaChaPoly_SHA384");
+
+        let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
+        let (msg1, mut transport) = N::initiator(provider, &[], public_key(&RESP_STATIC))
+            .write_message_1()
+            .unwrap();
+        assert_wire(&msg1, &v.messages[0].ciphertext, "N/SHA384 msg1");
+
+        // 48 bytes here, where the BLAKE2b twin sees 64.
+        assert_eq!(
+            transport.session_id().as_ref(),
+            decode(&v.handshake_hash),
+            "N/SHA384 handshake hash"
+        );
+
+        let mut ct = [0u8; 256];
+        let n = transport.encrypt(TRANSPORT_I2R, &mut ct).unwrap();
+        assert_eq!(
+            &ct[..n],
+            decode(&v.transport[0].ciphertext),
+            "N/SHA384 transport i->r"
+        );
+    }
+
+    #[test]
+    fn noise_kat_sha384_ikpsk1() {
+        let Some(file) = load() else {
+            return;
+        };
+        // 35 bytes: at HASHLEN 48 this name is padded, like the other two.
+        // The hashing branch at 48 is pinned by the unit tests in
+        // `src/noise/mod.rs` and `src/noise/symmetric_state.rs` instead.
+        let v = vector(&file, "Noise_IKpsk1_P256_ChaChaPoly_SHA384");
+
+        let psk = Psk::from_bytes(PSK_BYTES);
+        let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
+
+        // msg1: -> e, es, s, ss, psk
+        let (msg1, hs) = IKpsk1::initiator(provider, &[], public_key(&RESP_STATIC))
+            .write_message_1(private_key(&INIT_STATIC), &psk)
+            .unwrap();
+        assert_wire(&msg1, &v.messages[0].ciphertext, "IKpsk1/SHA384 msg1");
+
+        // msg2: <- e, ee, se — final, so the reader yields the `Transport`.
+        let msg2 = frozen(&v.messages[1].ciphertext);
+        let mut transport = hs.read_message_2(&msg2).unwrap();
+
+        assert_eq!(
+            transport.session_id().as_ref(),
+            decode(&v.handshake_hash),
+            "IKpsk1/SHA384 handshake hash"
+        );
+
+        let mut ct = [0u8; 256];
+        let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+        assert_eq!(
+            &ct[..n],
+            decode(&v.transport[0].ciphertext),
+            "IKpsk1/SHA384 transport i->r"
+        );
+
+        let r2i = decode(&v.transport[1].ciphertext);
+        let mut pt = [0u8; 256];
+        let pn = transport.receive(&r2i, &mut pt).unwrap();
+        assert_eq!(
+            &pt[..pn],
+            TRANSPORT_R2I,
+            "IKpsk1/SHA384 transport r->i plaintext"
+        );
+    }
+
+    #[test]
+    fn noise_kat_sha384_xx() {
+        let Some(file) = load() else {
+            return;
+        };
+        let v = vector(&file, "Noise_XX_P256_ChaChaPoly_SHA384");
+
+        let provider = EphemeralOnly::new(ScriptedRng::new(&[&INIT_EPHEMERAL]));
+        let (msg1, hs) = XX::initiator(provider, &[]).write_message_1().unwrap();
+        assert_wire(&msg1, &v.messages[0].ciphertext, "XX/SHA384 msg1");
+
+        // msg2: <- e, ee, s, es — the `s` token reveals the responder's static.
+        let msg2 = frozen(&v.messages[1].ciphertext);
+        let hs = hs.read_message_2(&msg2).unwrap();
+        assert_eq!(
+            hs.remote_static().to_bytes(),
+            public_key(&RESP_STATIC).to_bytes(),
+            "XX/SHA384 revealed responder static"
+        );
+
+        // msg3: -> s, se
+        let (msg3, mut transport) = hs.write_message_3(private_key(&INIT_STATIC)).unwrap();
+        assert_wire(&msg3, &v.messages[2].ciphertext, "XX/SHA384 msg3");
+
+        assert_eq!(
+            transport.session_id().as_ref(),
+            decode(&v.handshake_hash),
+            "XX/SHA384 handshake hash"
+        );
+
+        let mut ct = [0u8; 256];
+        let n = transport.send(TRANSPORT_I2R, &mut ct).unwrap();
+        assert_eq!(
+            &ct[..n],
+            decode(&v.transport[0].ciphertext),
+            "XX/SHA384 transport i->r"
+        );
+
+        let r2i = decode(&v.transport[1].ciphertext);
+        let mut pt = [0u8; 256];
+        let pn = transport.receive(&r2i, &mut pt).unwrap();
+        assert_eq!(
+            &pt[..pn],
+            TRANSPORT_R2I,
+            "XX/SHA384 transport r->i plaintext"
         );
     }
 }

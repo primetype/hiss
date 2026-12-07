@@ -15,7 +15,7 @@
 //! | Dimension | Covered here | Why |
 //! |---|---|---|
 //! | Curve | 25519 only | `snow`'s default resolver returns `None` for `DHChoice::Curve448`, so X448 interop is not possible at all. Cacophony is X448's only cross-check. |
-//! | Hash | all four (BLAKE2b, BLAKE2s, SHA256, SHA512) | `use-sha2`/`use-blake2` are in the dev-dependency for exactly this. |
+//! | Hash | the specification's four (BLAKE2b, BLAKE2s, SHA256, SHA512) | `use-sha2`/`use-blake2` are in the dev-dependency for exactly this. |
 //! | Pattern | `N`, `NN`, `XX`, `IK`, `Kpsk0` | the structurally distinct shapes: one-way, mutual-with-ephemerals, deferred-static, pre-shared-static, and psk. |
 //!
 //! Exhaustiveness is the corpus's job and the corpus is exhaustive (20 × 8
@@ -515,8 +515,9 @@ interop_suite!(sha512, Sha512, "25519_AESGCM_SHA512");
 interop_suite!(blake2s, Blake2s, "25519_AESGCM_BLAKE2s");
 interop_suite!(blake2b, Blake2b, "25519_AESGCM_BLAKE2b");
 
-/// All four hashes are instantiated — the same compile-time teeth the corpus
-/// harness uses: removing an `interop_suite!` line stops this compiling.
+/// The specification's four hashes are all instantiated — the same
+/// compile-time teeth the corpus harness uses: removing an `interop_suite!`
+/// line stops this compiling.
 #[test]
 fn every_hash_is_instantiated() {
     let instantiated = [sha256::SUITE, sha512::SUITE, blake2s::SUITE, blake2b::SUITE];

@@ -6,6 +6,9 @@
 //! Shared by `clatter_interop.rs` (live, hiss against clatter) and
 //! `generate_pqnoise_vectors.rs` (the `#[ignore]` generators of hiss's
 //! frozen corpus).
+//!
+//! Also [`ClatterSha384`], the SHA-384 adapter: clatter does not ship
+//! SHA-384.
 
 #![allow(dead_code)] // each including test binary uses a different subset
 
@@ -516,4 +519,33 @@ pub fn reference<K: CKem, C: CCipher, H: CHash>(
     assert_eq!(i.hash(), r.hash(), "clatter handshake hashes");
     t.push(i.hash());
     t
+}
+
+// ── SHA-384 ─────────────────────────────────────────────────────────
+
+/// RustCrypto `sha2::Sha384` behind clatter's public `Hash` trait, which
+/// clatter does not ship. The adapter sets the name `SHA384`, HASHLEN 48
+/// (`Output`) and BLOCKLEN 128 (`Block`); those choices are hiss's.
+/// clatter's own HMAC, HKDF, `InitializeSymmetric` and cipher-key truncation
+/// (the first `key_len()` bytes of each HKDF output) run over it.
+#[derive(Default, Clone)]
+pub struct ClatterSha384(sha2::Sha384);
+
+impl clatter::traits::CryptoComponent for ClatterSha384 {
+    fn name() -> &'static str {
+        "SHA384"
+    }
+}
+
+impl CHash for ClatterSha384 {
+    type Block = [u8; 128];
+    type Output = clatter::bytearray::SensitiveByteArray<[u8; 48]>;
+
+    fn input(&mut self, data: &[u8]) {
+        sha2::Digest::update(&mut self.0, data);
+    }
+
+    fn result(self) -> Self::Output {
+        Self::Output::from_slice(&sha2::Digest::finalize(self.0))
+    }
 }

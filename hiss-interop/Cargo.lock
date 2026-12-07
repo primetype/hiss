@@ -793,7 +793,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hiss"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "core-foundation",
  "cryptoxide",
@@ -821,13 +821,14 @@ dependencies = [
  "rand_core 0.6.4",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "snow",
  "tokio",
 ]
 
 [[package]]
 name = "hiss-macros"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "proc-macro2",
  "quote",

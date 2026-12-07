@@ -1,11 +1,13 @@
 //! Live PQNoise interop: one side hiss, the other clatter 2.3.0 over its
 //! own ML-KEM (RustCrypto `ml-kem`, independent of hiss's cryptoxide).
 //!
-//! For each suite (all sixteen: ML-KEM-768 and -1024 × ChaChaPoly and
-//! AESGCM × SHA256, SHA512, BLAKE2s, BLAKE2b) and each of the 13 hiss
-//! patterns clatter also implements (the paper's 12 interactive patterns and
-//! pqIKpsk1; clatter has 13 further PSK variants hiss does not ship), three
-//! runs over the same coins:
+//! For each suite (the sixteen over the specification's four hashes:
+//! ML-KEM-768 and -1024 × ChaChaPoly and AESGCM × SHA256, SHA512, BLAKE2s,
+//! BLAKE2b; and two over SHA-384 through an adapter,
+//! `MLKEM768_ChaChaPoly_SHA384` and `MLKEM1024_AESGCM_SHA384`) and each of
+//! the 13 hiss patterns clatter also implements (the paper's 12 interactive
+//! patterns and pqIKpsk1; clatter has 13 further PSK variants hiss does not
+//! ship), three runs over the same coins:
 //!
 //! ```text
 //!   reference  clatter initiator  <->  clatter responder
@@ -33,6 +35,18 @@
 //!
 //! Also: Noise `Rekey` after a PQNoise handshake, against clatter's. The
 //! negative controls at the end show that each kind of check can fail.
+//!
+//! # SHA-384
+//!
+//! clatter does not ship SHA-384. [`pq_clatter::ClatterSha384`] puts
+//! RustCrypto `sha2::Sha384` behind clatter's `Hash` trait, with the name
+//! `SHA384`, HASHLEN 48 and BLOCKLEN 128, which are hiss's choices; clatter's
+//! own HMAC, HKDF, `InitializeSymmetric` and cipher-key truncation run over
+//! it. Two suites run the full check above (416 + 52 = 468 runs in all).
+//! Every protocol name they use is padded at HASHLEN 48, so one more run
+//! takes a name longer than 48 bytes, which both sides hash; a negative
+//! control pairs hiss's `Sha384` with clatter's SHA-512; and RFC 4231 cases
+//! 1 to 5 check the adapter through clatter's own HMAC.
 
 #[path = "../../tests/pqnoise_common/mod.rs"]
 #[macro_use]
@@ -135,6 +149,8 @@ hiss_suite!(h1024_aesgcm_sha256, MlKem1024, AesGcm, Sha256, MlKem1024PrivateKey,
 hiss_suite!(h1024_aesgcm_sha512, MlKem1024, AesGcm, Sha512, MlKem1024PrivateKey, [200 1 64 33]);
 hiss_suite!(h1024_aesgcm_blake2s, MlKem1024, AesGcm, Blake2s, MlKem1024PrivateKey, [3 5 16 1]);
 hiss_suite!(h1024_aesgcm_blake2b, MlKem1024, AesGcm, Blake2b, MlKem1024PrivateKey, [200 1 64 33]);
+hiss_suite!(h768_chachapoly_sha384, MlKem768, ChaChaPoly, Sha384, MlKem768PrivateKey, [3 5 16 1]);
+hiss_suite!(h1024_aesgcm_sha384, MlKem1024, AesGcm, Sha384, MlKem1024PrivateKey, [200 1 64 33]);
 
 type Drive = fn(&str, &Inputs, &mut dyn Peer) -> Tr;
 
@@ -338,6 +354,140 @@ interop_tests! {
     interop_mlkem1024_aesgcm_sha512: 13, h1024_aesgcm_sha512, MlKem1024, AesGcm, Sha512, [200, 1, 64, 33];
     interop_mlkem1024_aesgcm_blake2s: 14, h1024_aesgcm_blake2s, MlKem1024, AesGcm, Blake2s, [3, 5, 16, 1];
     interop_mlkem1024_aesgcm_blake2b: 15, h1024_aesgcm_blake2b, MlKem1024, AesGcm, Blake2b, [200, 1, 64, 33];
+}
+
+// ── SHA-384, through the adapter ────────────────────────────────────
+
+#[test]
+fn interop_mlkem768_chachapoly_sha384() {
+    use clatter::crypto::cipher::ChaChaPoly;
+    use clatter::crypto::kem::rust_crypto_ml_kem::MlKem768;
+    use pq_clatter::ClatterSha384;
+    assert_eq!(<ClatterSha384 as CHash>::hash_len(), 48);
+    assert_eq!(<ClatterSha384 as CHash>::block_len(), 128);
+    let n = check_suite::<MlKem768, ChaChaPoly, ClatterSha384>(
+        16,
+        h768_chachapoly_sha384::initiator,
+        h768_chachapoly_sha384::responder,
+        [3, 5, 16, 1],
+    );
+    assert_eq!(n, 2 * SHAPES.len());
+}
+
+#[test]
+fn interop_mlkem1024_aesgcm_sha384() {
+    use clatter::crypto::cipher::AesGcm;
+    use clatter::crypto::kem::rust_crypto_ml_kem::MlKem1024;
+    use pq_clatter::ClatterSha384;
+    let n = check_suite::<MlKem1024, AesGcm, ClatterSha384>(
+        17,
+        h1024_aesgcm_sha384::initiator,
+        h1024_aesgcm_sha384::responder,
+        [200, 1, 64, 33],
+    );
+    assert_eq!(n, 2 * SHAPES.len());
+}
+
+/// A protocol name longer than HASHLEN 48, so `InitializeSymmetric` takes
+/// its hashing branch on both sides: pqNN's tokens under the wire name
+/// `pqNNhashbranchprobe`, hiss against clatter's `HandshakePattern::new`
+/// under the same name. Every name the two suites above use is at most 42
+/// bytes, so padded; this is the live check of the other branch.
+#[test]
+#[allow(dead_code)] // message-size types `noise!` declares, unused here
+fn long_protocol_name_takes_the_hash_branch_sha384() {
+    use clatter::crypto::cipher::ChaChaPoly as CC;
+    use clatter::crypto::kem::rust_crypto_ml_kem::MlKem768 as CK;
+    use clatter::handshakepattern::Token;
+    use hiss::noise::{ChaChaPoly, MlKem768, Sha384};
+    use hiss::provider::EphemeralOnly;
+    use pq_clatter::ClatterSha384;
+    use pqnoise_common::arr;
+    const WIRE: &str = "pqNNhashbranchprobe";
+    let full = format!("Noise_{WIRE}_MLKEM768_ChaChaPoly_SHA384");
+    assert!(full.len() > 48, "{full}: {} bytes", full.len());
+    hiss::noise! { pub Long as "pqNNhashbranchprobe"<MlKem768, ChaChaPoly, Sha384> { -> e [3] <- ekem [5] } }
+    // The name hiss mixes in is the one checked above.
+    assert_eq!(
+        hiss::noise::Noise::<Long, MlKem768, ChaChaPoly, Sha384>::new().to_string(),
+        full
+    );
+    let r = Run {
+        shape: pq_clatter::shape("pqNN"),
+        pattern: HandshakePattern::new(WIRE, &[], &[], &[&[Token::E]], &[&[Token::Ekem]]),
+        prologue: b"hiss x clatter long name",
+        psk: None,
+        i_label: 0x9200,
+        r_label: 0x9201,
+    };
+    reset();
+    let (_, mut cr) = cparties::<CK, CC, ClatterSha384>(&r);
+    let coins = Coins::new(Stream::take(r.i_label, 64));
+    let (m1, hs) = Long::initiator(EphemeralOnly::new(coins.clone()), r.prologue)
+        .write_message_1(&[1, 2, 3])
+        .unwrap();
+    assert_eq!(cr.read(&m1), [1, 2, 3]);
+    let (_, mut tr) = hs.read_message_2(arr(&cr.write(&[9; 5]))).unwrap();
+    assert_eq!(coins.used(), coins.len());
+    exchange(&mut tr, &mut cr, b"after the long name");
+    assert_eq!(tr.session_id().as_bytes().len(), 48);
+    assert_eq!(tr.session_id().as_bytes(), &cr.hash()[..]);
+}
+
+/// clatter's own HMAC (`Hash::hmac`) over [`pq_clatter::ClatterSha384`]
+/// gives RFC 4231's HMAC-SHA-384 values (§4, cases 1 to 5; case 5 compared
+/// on its first 16 bytes). Cases 6 and 7 use 131-byte keys, longer than the
+/// block, which clatter's `hmac_many` does not accept (`assert!(key.len()
+/// <= block_len)`). This checks the adapter against the standard with no
+/// hiss code involved.
+#[test]
+fn clatter_hmac_over_the_sha384_adapter_matches_rfc4231() {
+    use pq_clatter::ClatterSha384;
+    for (n, key, data, want) in rfc4231_cases_1_to_5() {
+        let got = <ClatterSha384 as CHash>::hmac(&key, &data);
+        assert_eq!(
+            hex::encode(&got.as_slice()[..want.len() / 2]),
+            want,
+            "RFC 4231 case {n}"
+        );
+    }
+}
+
+/// RFC 4231 §4 test cases 1 to 5 for HMAC-SHA-384: `(case, key, data,
+/// expected hex)`; case 5's expected value is its 128-bit truncation.
+fn rfc4231_cases_1_to_5() -> [(u8, Vec<u8>, Vec<u8>, &'static str); 5] {
+    [
+        (
+            1,
+            vec![0x0b; 20],
+            b"Hi There".to_vec(),
+            "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6",
+        ),
+        (
+            2,
+            b"Jefe".to_vec(),
+            b"what do ya want for nothing?".to_vec(),
+            "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649",
+        ),
+        (
+            3,
+            vec![0xaa; 20],
+            vec![0xdd; 50],
+            "88062608d3e6ad8a0aa2ace014c8a86f0aa635d947ac9febe83ef4e55966144b2a5ab39dc13814b94e3ab6e101a34f27",
+        ),
+        (
+            4,
+            (0x01..=0x19).collect(),
+            vec![0xcd; 50],
+            "3e8a69b7783c25851933ab6290af6ca77a9981480850009cc5577c6e1f573b4e6801dd23c4a7d679ccf8a386c674cffb",
+        ),
+        (
+            5,
+            vec![0x0c; 20],
+            b"Test With Truncation".to_vec(),
+            "3abf34c3503b2a23a46efc619baef897",
+        ),
+    ]
 }
 
 // ── clatter's own constructors, and its pqKN ────────────────────────
@@ -646,6 +796,31 @@ fn negative_control_tampered_clatter_message_is_refused() {
         3 * SHAPES.iter().map(|s| s.n_msgs()).sum::<usize>()
     );
     assert_eq!((by_hiss, later), (81, 3 * CLEAR_MSG1.len()));
+}
+
+/// hiss over `Sha384` against clatter over its own SHA-512 (another hash
+/// under another name), same coins: no run is byte-exact, in any pattern
+/// or role. The comparison the SHA-384 suites pass is not one any pair of
+/// hashes would pass.
+#[test]
+fn negative_control_sha384_against_clatter_sha512_never_matches() {
+    use clatter::crypto::cipher::ChaChaPoly;
+    use clatter::crypto::hash::Sha512;
+    use clatter::crypto::kem::rust_crypto_ml_kem::MlKem768;
+    let r = guarded(|| {
+        check_suite::<MlKem768, ChaChaPoly, Sha512>(
+            16,
+            h768_chachapoly_sha384::initiator,
+            h768_chachapoly_sha384::responder,
+            [3, 5, 16, 1],
+        )
+    });
+    let e = r.expect_err("hiss Sha384 matched clatter SHA-512");
+    // `check_suite` lists every failing run: all 26 failed.
+    assert!(
+        e.starts_with(&format!("{} failures:", 2 * SHAPES.len())),
+        "{e}"
+    );
 }
 
 /// A different prologue on the hiss side, and (pqIKpsk1) a different PSK:

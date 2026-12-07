@@ -6,12 +6,13 @@ no second implementation at run time.
 
 **What these are, and are not.** There is no standard PQNoise and no
 standards-body test vector for it (see `docs/pqnoise.md`, § What is
-unstandardised or unproven). Nothing here is a conformance vector. The three
+unstandardised or unproven). Nothing here is a conformance vector. The four
 sources below differ in what they prove:
 
 | File | Produced by | What a passing replay shows |
 |---|---|---|
 | `clatter.json` | **clatter 2.3.0, a third-party implementation**; hiss took no part | hiss writes and reads the same bytes as clatter for the same coins — a cross-implementation regression lock |
+| `clatter_sha384.json` | **clatter 2.3.0, a third-party implementation**, over SHA-384, which clatter does not ship, through an adapter written in `hiss-interop`; the hiss library computed none of these bytes | hiss writes and reads the same bytes as clatter over SHA-384 when both make the same choices (name `SHA384`, HASHLEN 48, BLOCKLEN 128), and those choices are hiss's — a cross-implementation regression lock |
 | `go-clatter/*.txt` | go-clatter's published vectors, generated from Rust clatter 2.2.0 | the same, against vectors a third party published; not independent of `clatter.json` (same lineage) |
 | `pqn_hiss.json` | **hiss itself**: clatter has no pqN, so hiss's pqN bytes have been compared with no other implementation | hiss's pqN bytes have not moved; nothing about their correctness |
 
@@ -52,26 +53,57 @@ sources below differ in what they prove:
   `T_R #1 (longer than the first)`, initiator empty, responder `T_R #2`.
   All are recorded in each vector.
 
+## `clatter_sha384.json`
+
+- **Generator:** `hiss-interop/tests/generate_pqnoise_vectors.rs`,
+  `generate_pqnoise_clatter_sha384_vectors` (`#[ignore]`), as committed
+  alongside this file. Both parties are clatter's `PqHandshakeCore`, as for
+  `clatter.json`; hiss is not called. The hash is
+  `hiss-interop/tests/pq_clatter/mod.rs`'s `ClatterSha384`: RustCrypto
+  `sha2`'s SHA-384 behind clatter's public `Hash` trait, which sets the name
+  `SHA384`, HASHLEN 48 (`Output`) and BLOCKLEN 128 (`Block`). clatter's own
+  HMAC, HKDF, `InitializeSymmetric` and cipher-key truncation run over it.
+  Those three choices are hiss's, which is why this file is separate from
+  `clatter.json`, whose note says hiss took no part.
+- **Versions** (`hiss-interop/Cargo.lock` at generation): as for
+  `clatter.json`, and `sha2` 0.10.9 for SHA-384. rustc 1.100.0.
+- **sha256 at generation:**
+  `f45dccb8641f2acb856770928f09c7c690af7e97a995d0f5298c078a1e637d42`
+  (26 vectors, 374,389 bytes).
+- **Matrix:** the same 13 patterns as `clatter.json`, over
+  `MLKEM768_ChaChaPoly_SHA384` and `MLKEM1024_AESGCM_SHA384` (both
+  parameter sets, both ciphers), in that order. Every protocol name is at
+  most 48 bytes, so padded; the hashing branch at HASHLEN 48 is pinned by
+  hiss's unit tests and checked live in `hiss-interop`.
+- **Coin labels:** each vector's coins derive from its index plus `0x80`
+  (`SHA384_FIRST_INDEX`), past the 52 of `clatter.json` with room for that
+  file to grow, so no vector draws another file's coins.
+- **Fixed inputs:** those of `clatter.json`.
+
 ## `pqn_hiss.json`
 
 - **Generator:** the same file, `generate_pqnoise_pqn_vectors`
   (`#[ignore]`): hiss's own pqN, initiator and responder.
 - **sha256 at generation:**
-  `d68fd94e5c5c0bcfd80c4d39b8515018488fead30a1e706d88b919da36dc8e6e`
-  (4 vectors).
+  `02ffef99bc9ae357cae05f37140f45fce33cbecc0c0456eb94742eddbc9b6751`
+  (5 vectors, 19,622 bytes). The first 4 are byte for byte those of the
+  earlier lock
+  (`d68fd94e5c5c0bcfd80c4d39b8515018488fead30a1e706d88b919da36dc8e6e`);
+  the fifth, over SHA-384, was appended after it.
 - **Matrix:** pqN over `MLKEM768_ChaChaPoly_SHA256`,
-  `MLKEM1024_AESGCM_SHA512`, `MLKEM768_AESGCM_BLAKE2b` and
-  `MLKEM1024_ChaChaPoly_BLAKE2s`; a 13-byte payload; two initiator records
-  (`T_I #1`, empty). The `implicit_rejection` value of the recipient's
-  static seed is computed with clatter's ML-KEM (RustCrypto `ml-kem`), not
-  hiss's: only the pqN handshake itself is hiss's own output.
+  `MLKEM1024_AESGCM_SHA512`, `MLKEM768_AESGCM_BLAKE2b`,
+  `MLKEM1024_ChaChaPoly_BLAKE2s` and `MLKEM768_ChaChaPoly_SHA384`, in that
+  order (each vector's coins derive from its index); a 13-byte payload; two
+  initiator records (`T_I #1`, empty). The `implicit_rejection` value of
+  the recipient's static seed is computed with clatter's ML-KEM (RustCrypto
+  `ml-kem`), not hiss's: only the pqN handshake itself is hiss's own output.
   For the first two of these suites, `tests/pqnoise_kat.rs` also flips one
   bit in every byte of the frozen message 1 and of each record through
   hiss's reader, and tries the message under a wrong prologue and to a
   wrong recipient and each record truncated, extended and replayed: each is
   refused.
 
-## Schema (both JSON files)
+## Schema (the three JSON files)
 
 `{ "note": …, "vectors": [ … ] }`; each vector has exactly these fields
 (the replay denies any other):
@@ -142,6 +174,7 @@ From `hiss-interop/`:
 
 ```sh
 cargo test --test generate_pqnoise_vectors generate_pqnoise_clatter_vectors -- --ignored
+cargo test --test generate_pqnoise_vectors generate_pqnoise_clatter_sha384_vectors -- --ignored
 cargo test --test generate_pqnoise_vectors generate_pqnoise_pqn_vectors -- --ignored
 ```
 
@@ -149,13 +182,15 @@ then, from the repository root, `git diff --stat tests/vectors/pqnoise/`
 and `git diff tests/vectors/pqnoise/`.
 
 **Only additions are legitimate.** A change to a vector already here means
-the generator's output moved — for `clatter.json`, that clatter changed its
-bytes; for `pqn_hiss.json`, that hiss did. That is a stop-and-investigate,
+the generator's output moved — for `clatter.json` and `clatter_sha384.json`,
+that clatter (or, for the latter, RustCrypto `sha2`) changed its bytes; for
+`pqn_hiss.json`, that hiss did. That is a stop-and-investigate,
 not a re-freeze: a regenerated corpus and its replay passing together
 prove nothing, since one run produced both. To add a vector, extend the
 generator's matrix and the replay's instantiation together, and expect
 exactly the new entries in the diff. `clatter_still_writes_the_frozen_corpus`
-in `hiss-interop` regenerates `clatter.json` in memory on every run of that
-crate's tests and fails if clatter's output has moved. The go-clatter files
-are never regenerated here; replace them only from upstream, recording the
-new commit and hashes above.
+and `clatter_still_writes_the_frozen_sha384_corpus` in `hiss-interop`
+regenerate `clatter.json` and `clatter_sha384.json` in memory on every run
+of that crate's tests and fail if clatter's output has moved. The
+go-clatter files are never regenerated here; replace them only from
+upstream, recording the new commit and hashes above.
