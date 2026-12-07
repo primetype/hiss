@@ -84,9 +84,8 @@ pub struct Diag {
 ///
 /// The card shows a little and discloses the rest: the summary, the cost,
 /// what you get and the cautions that matter most are always visible; the
-/// full-length cautions sit behind "More to know before you rely on it", and
-/// the API notes, declaration and trace behind "In your code, and the
-/// real bytes on the wire".
+/// full-length cautions sit behind "All cautions, in full", and the API
+/// notes, declaration and trace behind "In your code, and the real bytes".
 ///
 /// In every string, "you" are the side opening the connection and "the
 /// peer" the side answering. Text between backticks renders as code.
@@ -102,14 +101,15 @@ pub struct Info {
     /// the ones that matter most when choosing, in the reserved warning
     /// colour.
     pub cautions: &'static [&'static str],
-    /// "More to know before you rely on it", behind a disclosure: the
-    /// remaining cautions and the full sentence behind every shortened one.
-    /// [`EVERY_CARD`] is appended to it on every card.
+    /// "All cautions, in full", behind a disclosure: the remaining cautions
+    /// and the full sentence behind every shortened one.
+    /// `copy::EVERY_CARD` is appended to it on every card.
     pub more: &'static [&'static str],
     /// "In your code": how hiss surfaces the pattern, behind the second
     /// disclosure with the declaration and the trace.
     pub code: &'static [&'static str],
     pub alternates: &'static [Alt],
+    /// Shown on the page (section 2), not on the card.
     pub diag: Option<Diag>,
 }
 
@@ -117,13 +117,9 @@ pub struct Info {
 /// exact file hiss's `ui_pq` trybuild test pins.
 const RULE4_DIAG: &str = include_str!("../../tests/ui_pq/rule4_unconfirmable_static.stderr");
 
-/// The cautions every pattern shares, closing every card's "More to know"
-/// (docs/pqnoise.md, "No randomness hardening by default"; README, "Security").
-pub const EVERY_CARD: &[&str] = &[
-    "A predictable random-number generator on either side breaks both secrecy and \
-     authentication.",
-    "Unaudited and pre-1.0: use hiss at your own risk.",
-];
+// The cautions every pattern shares, which close every card's "All
+// cautions, in full", are `copy::EVERY_CARD`: gated lines, resolved at build
+// time.
 
 const MSG1_CLEAR: &str =
     "Message 1 is not encrypted: put nothing in its payload that needs to stay secret.";
@@ -466,6 +462,16 @@ pub fn pick(you: bool, peer: bool, known: bool) -> &'static str {
     }
 }
 
+/// The message sizes of a trace, e.g. "1184, 2304, 2320 and 1120".
+pub fn sizes(f: &Fixture) -> String {
+    let all: Vec<String> = f.msgs.iter().map(|m| m.size.to_string()).collect();
+    match all.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The pattern's cost, from the pinned trace: e.g. "Four messages · 6928
 /// bytes of handshake, with empty payloads".
 pub fn cost(f: &Fixture) -> String {
@@ -548,13 +554,110 @@ mod tests {
         }
     }
 
+    /// Every variant of the lines every card ends with, shown or not: both
+    /// sides of the release gate follow the wording rules.
+    fn every_card_variants() -> impl Iterator<Item = &'static str> {
+        use crate::copy::*;
+        [
+            EVERY_CARD_RNG_LINES,
+            EVERY_CARD_PQ_LINES,
+            EVERY_CARD_AUDIT_LINES,
+        ]
+        .into_iter()
+        .flatten()
+        .map(|l| l.text)
+    }
+
     fn blocks_of(i: &Info) -> impl Iterator<Item = &'static str> + '_ {
         std::iter::once(i.summary)
             .chain(i.gets.iter().copied())
             .chain(i.cautions.iter().copied())
             .chain(i.more.iter().copied())
             .chain(i.code.iter().copied())
-            .chain(EVERY_CARD.iter().copied())
+            .chain(every_card_variants())
+    }
+
+    fn words(t: &str) -> usize {
+        t.split_whitespace()
+            .filter(|w| w.chars().any(char::is_alphanumeric))
+            .count()
+    }
+
+    /// The closed card's own prose: summary, cost, what you get and the
+    /// cautions shown. On top come the same 19 words of headings and
+    /// disclosure titles on every card, and, on an alternate, one "Compared
+    /// with" line (at most 20 words). Set to the measured maximum rounded up
+    /// to 5, never above 140.
+    const CLOSED_CARD_CAP: usize = 135;
+
+    /// Each reachable card, as it can be shown: closed, it stays under
+    /// `CLOSED_CARD_CAP` words; every sentence behind a disclosure stays
+    /// under 40 words; at most three tabs.
+    #[test]
+    fn card_budgets() {
+        use crate::copy::{CARD_CAUTIONS, CARD_CODE, CARD_GETS, CARD_MORE};
+        let headings = [CARD_GETS, CARD_CAUTIONS, CARD_MORE, CARD_CODE];
+        assert_eq!(
+            headings.map(words).iter().sum::<usize>(),
+            19,
+            "the card's fixed titles"
+        );
+        let mut worst = 0;
+        for you in [false, true] {
+            for peer in [false, true] {
+                for known in [false, true] {
+                    let rec = pick(you, peer, known);
+                    let alts = info(rec).alternates;
+                    assert!(
+                        alts.len() <= 2,
+                        "{rec}: at most three tabs, the recommendation's included"
+                    );
+                    let shown = std::iter::once((rec, None))
+                        .chain(alts.iter().map(|a| (a.name, Some(a.note))));
+                    for (n, note) in shown {
+                        let i = info(n);
+                        let cost = cost(fixture(n));
+                        let context = note.map(|c| {
+                            format!(
+                                "{} {c}",
+                                crate::copy::CARD_COMPARED.replace("{pattern}", rec)
+                            )
+                        });
+                        assert!(
+                            context.as_deref().map_or(0, words) <= 20,
+                            "{n}: a short comparison"
+                        );
+                        let total = words(i.summary)
+                            + words(&cost)
+                            + i.gets.iter().map(|t| words(t)).sum::<usize>()
+                            + i.cautions.iter().map(|t| words(t)).sum::<usize>();
+                        worst = worst.max(total);
+                        assert!(
+                            total <= CLOSED_CARD_CAP,
+                            "{n} after {rec}: {total} words closed"
+                        );
+                    }
+                }
+            }
+        }
+        const { assert!(CLOSED_CARD_CAP <= 140, "the cap is never raised above 140") };
+        assert!(
+            CLOSED_CARD_CAP - worst < 5,
+            "CLOSED_CARD_CAP is the measured maximum ({worst}) rounded up to 5"
+        );
+        for i in INFO {
+            for t in i
+                .more
+                .iter()
+                .chain(i.code)
+                .copied()
+                .chain(every_card_variants())
+            {
+                for s in t.split_inclusive(". ") {
+                    assert!(words(s) <= 40, "{}: a sentence over 40 words: {s}", i.name);
+                }
+            }
+        }
     }
 
     /// The always-visible cautions stay short enough to read at a glance;

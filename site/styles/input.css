@@ -47,13 +47,19 @@
     );
     background-attachment: fixed;
   }
+  /* keyboard focus is always visible, and cyan (interactive) */
+  :where(a, button, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-cyan);
+    outline-offset: 3px;
+  }
   @media (prefers-reduced-motion: reduce) {
     html {
       scroll-behavior: auto;
     }
-    /* trace rows still appear stepwise, but without any transition */
+    /* the trace shows at once: no stepping, no fade */
     .trace-row {
-      transition: none !important;
+      animation: none !important;
+      opacity: 1 !important;
     }
   }
 }
@@ -84,8 +90,19 @@
     );
   }
 
-  /* the result card's disclosures: a quiet chevron instead of the native
-     marker, turned when open; keyboard focus stays visible */
+  /* the trace: each row fades in at its step (an inline animation-delay) */
+  .trace-row {
+    opacity: 0;
+    animation: trace-in 0.5s ease forwards;
+  }
+  @keyframes trace-in {
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* disclosures: a quiet chevron instead of the native marker, turned when
+     open; keyboard focus stays visible */
   .disclose {
     display: flex;
     align-items: baseline;
@@ -98,14 +115,14 @@
   .disclose::before {
     content: "▸";
     display: inline-block;
-    color: var(--color-silver-faint);
+    color: var(--color-silver-dim);
     transition: transform 0.15s;
   }
   details[open] > .disclose::before {
     transform: rotate(90deg);
   }
   .disclose:focus-visible {
-    outline: 1px solid var(--color-cyan);
+    outline: 2px solid var(--color-cyan);
     outline-offset: 2px;
   }
 }

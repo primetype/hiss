@@ -1,8 +1,6 @@
 name: Deploy site
 
-# Builds the one-page site (`/site`) and publishes it to GitHub Pages. This
-# workflow REPLACED demo-pages.yml — a repository has exactly one Pages slot,
-# and the site now owns it.
+# Builds the one-page site (`/site`) and publishes it to GitHub Pages.
 #
 # This is INDEPENDENT of the core-crate pipeline (`check.yml` → `test.yml` →
 # `coverage.yml`). The site is its own cargo workspace, excluded from the
@@ -10,7 +8,10 @@ name: Deploy site
 # touches the crate's build or release gates. The paths include `src/**` and
 # `hiss-macros/**` because the fixture-pinning test (site/tests/fixtures.rs)
 # has a dev-dependency on hiss: an API or wire change must re-run the pin —
-# and fail loudly here — rather than leave the page claiming stale bytes.
+# and fail loudly here — rather than leave the page claiming stale bytes. The
+# docs are in the paths because site/tests/page.rs holds the page to them
+# (quotes, the README's suite and pattern blocks, anchors, the CHANGELOG's
+# release gate): a docs edit that breaks a pin fails on its own push.
 #
 # Prerequisites (one-time, on GitHub) before this can actually deploy:
 #   1. The repo must be PUBLIC, or on a paid plan (Pages from a private repo
@@ -30,6 +31,16 @@ on:
       - "Cargo.toml"
       - "hiss-macros/**"
       - "tests/ui_pq/**"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "SECURITY.md"
+      - "docs/**"
+      - "examples/quickstart.rs"
+      # build.rs reads hiss-apple's version and the hiss range its CHANGELOG
+      # requires: its release commit brings its sentences back to the page.
+      - "hiss-apple/Cargo.toml"
+      - "hiss-apple/CHANGELOG.md"
+      - "hiss-apple/README.md"
       - ".github/workflows/site-pages.yml"
   workflow_dispatch:
 
@@ -57,6 +68,10 @@ jobs:
         working-directory: site
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The tags: links_resolve checks every link at the release tag the
+          # page shows (`git show v<version>:<path>`).
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -76,8 +91,15 @@ jobs:
       # with `/hiss/` or they 404 against the domain root. For a custom domain
       # or a user/org page, change this to `/`.
       - run: trunk build --release --public-url "/hiss/"
-      # Payload budget from the site plan: 100 KB gzipped across wasm+js+css.
-      # A landing page that outgrows this has stopped being slick.
+      # llms.txt: the page in plain text, rendered from the same strings and
+      # the same release gate.
+      - run: HISS_LLMS_OUT=dist/llms.txt cargo test --test page -- --ignored write_llms_txt
+      # Nothing the page does not show at this version is in the files
+      # deployed: no hidden variant of a line, no unreleased name.
+      - run: cargo test --test page -- --ignored dist_carries_no_unreleased_text
+      # Payload budget: 100 KB gzipped across wasm+js+css fails the deploy;
+      # above 97 KB, a warning. A landing page that outgrows this has stopped
+      # being calm (site/README.md, "Keeping the page calm").
       - name: check payload budget (100 KB gz)
         run: |
           total=0
@@ -87,7 +109,10 @@ jobs:
             printf '%8d gz  %s\n' "$sz" "$f"
             total=$((total + sz))
           done
-          printf '%8d gz  TOTAL (budget 102400)\n' "$total"
+          printf '%8d gz  TOTAL (warn above 97280, budget 102400)\n' "$total"
+          if [ "$total" -gt 97280 ]; then
+            echo "::warning::payload $total B gz is above 97 KB: cut in site/README.md's order before adding anything"
+          fi
           [ "$total" -le 102400 ]
       - uses: actions/upload-pages-artifact@v5
         with:

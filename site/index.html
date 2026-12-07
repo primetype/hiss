@@ -6,12 +6,12 @@
     <title>hiss — post-quantum Noise handshakes, checked by the compiler</title>
     <meta
       name="description"
-      content="hiss is a Rust implementation of the Noise Protocol Framework with post-quantum handshakes: PQNoise, key agreement by ML-KEM (FIPS 203) instead of Diffie–Hellman, checked by the compiler. Encrypted, authenticated channels between two peers you control."
+      content="A Rust crate built on Noise: post-quantum key agreement over ML-KEM, and a handshake checked by the compiler."
     />
     <meta property="og:title" content="hiss — post-quantum Noise handshakes, checked by the compiler" />
     <meta
       property="og:description"
-      content="Post-quantum Noise handshakes over ML-KEM, in Rust. You decide who proves themselves — the handshake enforces it, the compiler checks it."
+      content="A Rust crate built on Noise: post-quantum key agreement over ML-KEM, and a handshake checked by the compiler."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://primetype.co.uk/hiss/" />
@@ -39,36 +39,37 @@
     <!-- Trunk downloads the tailwindcss CLI and compiles this stylesheet. -->
     <link data-trunk rel="tailwind-css" href="styles/input.css" />
 
+    <!-- The page in plain text, for agents: generated from the same strings
+         at deploy time (site/README.md). -->
+    <link rel="alternate" type="text/plain" href="llms.txt" title="hiss in plain text" />
+
     <!-- The social card, copied into dist/ as /og.png. -->
     <link data-trunk rel="copy-file" href="assets/og.png" />
   </head>
   <body class="bg-ink text-silver font-mono">
+    <!-- Released text only: nothing here is gated by version
+         (static_files_hold_only_released_text). -->
     <noscript>
       <div class="mx-auto max-w-2xl px-5 py-16">
-        <p class="mb-4 text-[11.5px] uppercase tracking-[0.16em] text-silver-dim">
-          rust · sans-io
-        </p>
         <h1 class="text-3xl font-semibold leading-tight text-silver-bright">
           Encrypted, authenticated channels between two peers you control.
         </h1>
-        <p class="mt-4 text-[15px] text-silver-dim">
-          Post-quantum handshakes — PQNoise over ML-KEM — written as Noise
-          patterns. You decide who proves themselves — the handshake enforces
-          it, the compiler checks it. This page's interactive parts need JavaScript
-          (it is a WASM app), but everything it says lives in the README too.
+        <p class="mt-4 text-[15px] leading-relaxed text-silver-dim">
+          A Rust crate built on <a class="underline" href="https://noiseprotocol.org/">Noise</a>:
+          post-quantum key agreement over ML-KEM, and a handshake checked by the compiler.
         </p>
-        <p class="mt-4 text-xs leading-5 text-silver-dim">
-          NIST, 3 December 2026: “organizations should aggressively accelerate
-          their planned transition to post quantum cryptography (PQC)”.
-          <a class="text-cyan" href="https://www.nist.gov/pqc/nist-statement-implications-recent-research-cryptographic-security">read the statement ↗</a>
+        <p class="mt-5">
+          <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">unaudited · pre-1.0</span>
         </p>
-        <p class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span class="inline-block rounded-full border border-warn/50 px-3 py-1 text-xs text-warn">
-            unaudited, pre-1.0 — use at your own risk
-          </span>
-          <span class="text-xs text-silver-faint">Pure ML-KEM, no hybrid mode.</span>
+        <p class="mt-5 border-l-2 border-warn/70 pl-4 text-[14px] leading-6 text-warn">
+          Pure ML-KEM, no hybrid mode: security rests on ML-KEM alone. PQNoise is a
+          published design (ACM CCS 2022), not yet a standard.
         </p>
-        <pre class="mt-6 overflow-x-auto rounded-sm border border-line-soft bg-panel p-4 text-xs leading-6 text-silver-dim"><code><span class="text-cyan">hiss::noise!</span> {
+        <p class="mt-5 text-[14px] text-silver-dim">
+          The handshake finder needs JavaScript. A plain-text version is at
+          <a class="underline" href="llms.txt">llms.txt</a>.
+        </p>
+        <pre class="mt-6 overflow-x-auto whitespace-pre-wrap rounded-sm border border-line-soft bg-panel p-4 text-xs leading-6 text-silver-dim"><code><span class="text-silver-bright">hiss::noise!</span> {
     pub PqXX as "pqXX"&lt;MlKem768, ChaChaPoly, Blake2b&gt; {
         -&gt; e
         &lt;- ekem, s
@@ -76,19 +77,17 @@
         &lt;- skem
     }
 }</code></pre>
-        <p class="mt-6 text-[13px]">
-          <span class="text-silver-faint">$ </span>cargo add hiss
+        <p class="mt-6 text-[14px] text-silver-bright">
+          <span>$ cargo add hiss rand@0.10</span>
         </p>
-        <p class="mt-6 text-xs text-silver-dim">
-          <a class="text-cyan" href="https://docs.rs/hiss">docs.rs</a>
+        <p class="mt-6 text-[13px] text-silver-dim">
+          <a class="underline" href="https://docs.rs/hiss/latest/hiss/#quickstart">Quickstart</a>
           ·
-          <a class="text-cyan" href="https://crates.io/crates/hiss">the latest release on crates.io</a>
+          <a class="underline" href="https://crates.io/crates/hiss">the latest release on crates.io</a>
           ·
-          <a class="text-cyan" href="https://github.com/primetype/hiss">github</a>
+          <a class="underline" href="llms.txt">plain text</a>
           ·
-          <a class="text-cyan" href="https://github.com/primetype/hiss#pqnoise">PQNoise</a>
-          ·
-          <a class="text-cyan" href="https://github.com/primetype/hiss#how-this-is-tested">how this is tested</a>
+          <a class="underline" href="https://github.com/primetype/hiss/security/advisories/new">report a vulnerability privately</a>
         </p>
       </div>
     </noscript>
