@@ -173,7 +173,21 @@ impl P256r1PublicKey {
     /// In practice this never fails for a value obtained through
     /// [`from_bytes`](Self::from_bytes), whose bytes are already a validated,
     /// on-curve uncompressed encoding.
+    ///
+    /// Hidden and deprecated: [`Point`] is a type of the `eccoxide`
+    /// dependency, which hiss's public API is not meant to expose, and this
+    /// method will become private in a future 0.x minor. Use
+    /// [`to_bytes`](Self::to_bytes) or [`to_compressed`](Self::to_compressed)
+    /// for the key's encoding.
+    #[doc(hidden)]
+    #[deprecated(note = "returns a dependency type; will become private")]
     pub fn to_point(&self) -> Result<Point, Error> {
+        self.point()
+    }
+
+    /// Decode the stored SEC1 encoding into a curve [`Point`]: what
+    /// [`to_point`](Self::to_point) returns, for hiss's own use.
+    pub(crate) fn point(&self) -> Result<Point, Error> {
         sec2::decode_sec1::<Secp256r1>(&self.0).map_err(Error::from_sec1)
     }
 
@@ -235,7 +249,7 @@ impl P256r1PublicKey {
     /// key) is public.
     pub fn verify(&self, signature: P256Signature, message: impl AsRef<[u8]>) -> bool {
         let point = self
-            .to_point()
+            .point()
             .expect("the P256 key should have been verified already");
         let e = input_to_scalar(message);
 
@@ -1224,6 +1238,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)] // pins the hidden public method, not only `point`
     fn to_point_agrees_with_from_bytes() {
         let pk = P256r1PublicKey::from_bytes(&rfc6979_pk()).unwrap();
         let a = pk.to_point().unwrap().to_affine().unwrap();

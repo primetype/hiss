@@ -270,7 +270,6 @@ where
     };
     let output = buffer.reserve(out_len);
     inner.symmetric.encrypt_and_hash(s_pub.as_ref(), output)?;
-    inner.s_pub = Some(s_pub);
     inner.s = Some(static_key);
     Ok(())
 }

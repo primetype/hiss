@@ -203,6 +203,11 @@ pub struct DatagramSend<Proto: Protocol> {
 }
 
 impl<Proto: Protocol> DatagramSend<Proto> {
+    /// The number of bytes added to each plaintext by encryption (the
+    /// AEAD authentication tag), the same as [`Transport::OVERHEAD`]. Use
+    /// this to size output buffers: `plaintext.len() + OVERHEAD`.
+    pub const OVERHEAD: usize = <Proto::Cipher as Cipher>::TAG_SIZE;
+
     /// Seal `plaintext` with associated data `ad` into `output`, using the
     /// next send counter.
     ///
@@ -218,7 +223,8 @@ impl<Proto: Protocol> DatagramSend<Proto> {
     /// monotonic the target epoch never decreases, so this ratchets forward
     /// one step at a time and never backwards.
     ///
-    /// `output` must be at least `plaintext.len() + OVERHEAD` bytes.
+    /// `output` must be at least
+    /// `plaintext.len() +` [`OVERHEAD`](Self::OVERHEAD) bytes.
     ///
     /// Errors on `u64::MAX` (nonce exhaustion) and on a payload whose
     /// on-wire message would exceed the Noise length cap, exactly as the
@@ -439,6 +445,11 @@ impl<Ci: Cipher> RecvRatchet<Ci> {
 }
 
 impl<Proto: Protocol> DatagramRecv<Proto> {
+    /// The number of bytes encryption added to each plaintext (the AEAD
+    /// authentication tag), the same as [`Transport::OVERHEAD`]. Use this to
+    /// size output buffers: `ciphertext.len() - OVERHEAD`.
+    pub const OVERHEAD: usize = <Proto::Cipher as Cipher>::TAG_SIZE;
+
     /// Open a datagram that was sealed at `counter`, writing plaintext into
     /// `output`.
     ///
@@ -449,7 +460,8 @@ impl<Proto: Protocol> DatagramRecv<Proto> {
     /// duplicates has to track the counters it has already accepted
     /// (typically a sliding window).
     ///
-    /// `output` must be at least `ciphertext.len() - OVERHEAD` bytes.
+    /// `output` must be at least
+    /// `ciphertext.len() -` [`OVERHEAD`](Self::OVERHEAD) bytes.
     ///
     /// # Epoch ratchet and its commit-and-cap discipline
     ///
@@ -499,7 +511,8 @@ impl<Proto: Protocol> DatagramRecv<Proto> {
     /// - [`MessageTooLong`](HandshakeError::MessageTooLong) — `ciphertext` is
     ///   longer than the Noise maximum of 65535 bytes.
     /// - [`OutputBufferTooSmall`](HandshakeError::OutputBufferTooSmall) —
-    ///   `output` is shorter than `ciphertext.len() - OVERHEAD`. The one error
+    ///   `output` is shorter than
+    ///   `ciphertext.len() -` [`OVERHEAD`](Self::OVERHEAD). The one error
     ///   that also depends on the caller: size `output` for the largest record
     ///   your protocol accepts, and a longer datagram is then simply not one
     ///   of yours.

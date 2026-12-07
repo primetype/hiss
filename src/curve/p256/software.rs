@@ -125,7 +125,7 @@ impl P256r1PrivateKey {
     ///   `dh` never panics on attacker-supplied input.
     pub fn dh(&self, other: &P256r1PublicKey) -> Result<SharedSecret<32>, Error> {
         self.0
-            .shared_secret(&other.to_point()?, || Error::InvalidSharedSecret)
+            .shared_secret(&other.point()?, || Error::InvalidSharedSecret)
     }
 }
 

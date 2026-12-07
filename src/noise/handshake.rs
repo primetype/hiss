@@ -48,8 +48,6 @@ where
     pub(crate) e_pub: Option<Cu::PublicKey>,
     /// Our static private key (provided by the `S` token).
     pub(crate) s: Option<CP::PrivateKey>,
-    /// Our static public key (derived from `s`).
-    pub(crate) s_pub: Option<Cu::PublicKey>,
     /// Remote party's ephemeral public key (received via `E` token).
     pub(crate) re: Option<Cu::PublicKey>,
     /// Remote party's static public key.
@@ -122,7 +120,6 @@ where
             e: None,
             e_pub: None,
             s: None,
-            s_pub: None,
             re: None,
             rs: None,
             has_psk: <Proto::Pattern as DerivedHasPsk>::HAS_PSK,

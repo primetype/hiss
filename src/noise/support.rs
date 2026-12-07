@@ -127,7 +127,6 @@ where
         .public_key(&static_key)
         .map_err(|e| HandshakeError::Crypto(Box::new(e)))?;
     inner.symmetric.mix_hash(s_pub.as_ref());
-    inner.s_pub = Some(s_pub);
     inner.s = Some(static_key);
     Ok(())
 }

@@ -162,7 +162,9 @@ cryptoxide = { version = ">=0.6.8, <0.7", default-features = false, features = [
 # in their graph now shares that copy with hiss (under the exact pin it was
 # a resolution failure). One whose graph requires exactly 0.5.0 gets the
 # resolution failure instead: both are 0.5.x, so cargo will not hold two
-# copies. No eccoxide type appears in hiss's API.
+# copies. No eccoxide type appears in hiss's documented API; the one that
+# remains, `P256r1PublicKey::to_point`'s return type, is hidden and
+# deprecated, and becomes private in a future 0.x minor.
 eccoxide = { version = ">=0.5.1, <0.6", default-features = false, features = ["p256r1", "p384r1", "p521r1", "table", "x25519", "x448"] }
 hex = "0.4"
 # The `noise!` pattern-DSL macro — the built-in patterns are defined with

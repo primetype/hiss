@@ -163,13 +163,12 @@ where
     let mut inner = HandshakeInner::new::<N>(provider, &[]);
 
     // Pre-message `<- s`: our own static is known to the initiator, so
-    // mix its public key into the hash and stash both halves.
+    // mix its public key into the hash and stash the private key.
     let s_pub = inner
         .provider
         .public_key(&recipient_key)
         .map_err(|e| SealError::Open(Box::new(HandshakeError::Crypto(Box::new(e)))))?;
     inner.symmetric.mix_hash(s_pub.as_ref());
-    inner.s_pub = Some(s_pub);
     inner.s = Some(recipient_key);
 
     // Noise N msg1: read `e` (65 bytes), `es`, then verify the payload tag.

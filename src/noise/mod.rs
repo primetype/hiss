@@ -1834,6 +1834,43 @@ mod tests {
         complete_ikpsk1(&Psk::from_bytes([0x7A; 32]))
     }
 
+    /// Both datagram halves carry the `OVERHEAD` their docs size buffers
+    /// with, equal to the stream transport's: a seal into exactly
+    /// `plaintext.len() + OVERHEAD` bytes fills them, an open into exactly
+    /// `ciphertext.len() - OVERHEAD` bytes succeeds, and one byte less is
+    /// refused as too small.
+    #[test]
+    fn datagram_overhead_sizes_buffers() {
+        let (i_transport, r_transport) = ikpsk1_transport_pair();
+        let (mut i_send, _i_recv) = i_transport.into_datagram();
+        let (_r_send, mut r_recv) = r_transport.into_datagram();
+
+        assert_eq!(
+            DatagramSend::<IKpsk1>::OVERHEAD,
+            Transport::<IKpsk1>::OVERHEAD
+        );
+        assert_eq!(
+            DatagramRecv::<IKpsk1>::OVERHEAD,
+            Transport::<IKpsk1>::OVERHEAD
+        );
+
+        let msg = b"sized by OVERHEAD";
+        let mut ct = vec![0u8; msg.len() + DatagramSend::<IKpsk1>::OVERHEAD];
+        let (counter, ct_len) = i_send.encrypt_next(b"hdr", msg, &mut ct).unwrap();
+        assert_eq!(ct_len, ct.len());
+
+        let mut short = vec![0u8; ct_len - DatagramRecv::<IKpsk1>::OVERHEAD - 1];
+        assert!(matches!(
+            r_recv.decrypt_at(counter, b"hdr", &ct, &mut short),
+            Err(error::HandshakeError::OutputBufferTooSmall { .. })
+        ));
+
+        let mut pt = vec![0u8; ct_len - DatagramRecv::<IKpsk1>::OVERHEAD];
+        let pt_len = r_recv.decrypt_at(counter, b"hdr", &ct, &mut pt).unwrap();
+        assert_eq!(pt_len, pt.len());
+        assert_eq!(&pt[..], msg);
+    }
+
     /// Seal several datagrams, shuffle them, and open each at its stated
     /// counter — all must decrypt. Also pins that `encrypt_next` hands out a
     /// strictly monotonic counter and that both halves share a session id.

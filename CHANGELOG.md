@@ -88,6 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verification and that a dropped key's seed and secret `K` are wiped.
   `cryptoxide`'s `mldsa` feature is now enabled.
 
+- **`DatagramSend::OVERHEAD` and `DatagramRecv::OVERHEAD`.** The datagram
+  halves' docs sized buffers with an `OVERHEAD` neither half defined; both
+  now carry it, equal to `Transport::OVERHEAD` (the cipher's tag size), and
+  the docs link to it. Additive.
+
 ### Changed
 
 - **`eccoxide` moved from `>=0.5.0, <0.5.1` to `>=0.5.1, <0.6`, and
@@ -95,7 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the newest release of its crate: the policy for these two dependencies is
   latest-only. Consumer-visible as dependency requirements, not as an API
   change: nothing in `hiss`'s public surface moves, no type of either crate
-  appears in any `hiss` signature, and every wire byte is unchanged. No
+  appears in any documented `hiss` signature (the one that does,
+  `P256r1PublicKey::to_point`, is now hidden and deprecated: see below), and
+  every wire byte is unchanged. No
   code change was needed: the same code builds and passes the whole suite
   on both X25519 backends, and the frozen vectors and the live `snow` and
   `clatter` interop pass unchanged. For `eccoxide` this comes with the
@@ -136,6 +143,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AES-GCM, and NIST CAVP) now read them at run time; no test was removed
   or renamed and no assertion changed, and `tests/vector_source.rs` pins
   the helper's decision.
+
+- **`P256r1PublicKey::to_point` is deprecated and hidden from the docs.**
+  It returns an `eccoxide` type, which would let a change in that
+  dependency change `hiss`'s public API. It still works, unchanged, and
+  becomes private in a future 0.x minor; for the key's encoding use
+  `to_bytes` or `to_compressed`.
 
 ### Security
 
