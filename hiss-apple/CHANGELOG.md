@@ -9,6 +9,10 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-13
+
+Requires `hiss` `>=0.5.4, <0.6`.
+
 ### Added
 
 - `hiss_apple::mldsa`: Secure Enclave custody of ML-DSA-87 and ML-DSA-65
