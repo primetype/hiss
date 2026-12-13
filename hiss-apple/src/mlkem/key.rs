@@ -93,7 +93,7 @@ macro_rules! apple_key {
                 match &self.secret {
                     Secret::Enclave(handle) => Ok(record::write_enclave::<ffi::$set>(handle.blob())),
                     Secret::Software(key, reason) => {
-                        record::write_software::<ffi::$set>(key.to_seed(), *reason)
+                        Ok(record::write_software::<ffi::$set>(key.to_seed(), *reason)?)
                     }
                 }
             }
@@ -119,8 +119,8 @@ macro_rules! apple_key {
             /// A record that cannot be loaded is never replaced by a new key.
             pub fn from_stored(bytes: &[u8], policy: Policy) -> Result<Self, Error> {
                 match record::parse::<ffi::$set>(bytes, policy)? {
-                    record::Parsed::Enclave(token, blob) => {
-                        let handle = EnclaveHandle::<ffi::$set>::from_verified_record(token, blob);
+                    record::Parsed::Enclave(blob) => {
+                        let handle = EnclaveHandle::<ffi::$set>::from_verified_record(blob);
                         let public = ffi::load(&handle)?;
                         Ok(Self::enclave(handle, public))
                     }

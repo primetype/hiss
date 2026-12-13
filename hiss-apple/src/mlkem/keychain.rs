@@ -1,10 +1,17 @@
 //! Keychain storage for key records (macOS and iOS).
 //!
 //! A [`KeychainSlot`] keeps one [`StoredKey`] as a generic-password item in
-//! the Data Protection Keychain: accessible after the first unlock, on this
-//! device only, never synchronised. Only your app's keychain access group can
-//! read or write it, which keeps the record away from other processes of the
-//! same user, and `ThisDeviceOnly` items are not migrated to another device.
+//! the Data Protection Keychain, under one of four services:
+//! `{namespace}.mlkem768`, `{namespace}.mlkem1024`
+//! ([`new_768`](KeychainSlot::new_768), [`new_1024`](KeychainSlot::new_1024)),
+//! `{namespace}.mldsa87` and `{namespace}.mldsa65`
+//! ([`new_mldsa87`](KeychainSlot::new_mldsa87),
+//! [`new_mldsa65`](KeychainSlot::new_mldsa65), also at
+//! [`mldsa::keychain`](crate::mldsa::keychain)). Each item is accessible
+//! after the first unlock, on this device only, never synchronised. Only your
+//! app's keychain access group can read or write it, which keeps the record
+//! away from other processes of the same user, and `ThisDeviceOnly` items are
+//! not migrated to another device.
 //!
 //! # Entitlements
 //!
@@ -65,8 +72,10 @@ use security_framework::passwords::{
 };
 use security_framework_sys::base::errSecItemNotFound;
 
+use crate::mldsa::ffi::{Set65, Set87};
 use crate::mlkem::StoredKey;
-use crate::mlkem::ffi::{ParamSet, Set768, Set1024};
+use crate::mlkem::ffi::{Set768, Set1024};
+use crate::mlkem::record::Algorithm;
 
 /// The keychain account of every slot; the service names the slot.
 const ACCOUNT: &str = "static-key";
@@ -89,9 +98,10 @@ pub enum KeychainError {
     /// unlock after a restart.
     #[error("keychain locked")]
     Locked,
-    /// [`store`](KeychainSlot::store) was given a record of the other
-    /// parameter set than the slot's, or one too short to say which.
-    #[error("record is for the other ML-KEM parameter set")]
+    /// [`store`](KeychainSlot::store) was given a record of another
+    /// algorithm or parameter set than the slot's, or one too short to say
+    /// which.
+    #[error("record is for another algorithm or parameter set than the slot's")]
     WrongParameterSet,
     /// Any other keychain error.
     #[error("keychain error {code}: {message}")]
@@ -116,10 +126,12 @@ impl From<SecError> for KeychainError {
     }
 }
 
-/// One key record in the Data Protection Keychain, for one parameter set.
+/// One key record in the Data Protection Keychain, for one algorithm and
+/// parameter set.
 ///
-/// The item is a generic password with service `{namespace}.mlkem768` or
-/// `{namespace}.mlkem1024` and account `static-key`.
+/// The item is a generic password with service `{namespace}.mlkem768`,
+/// `{namespace}.mlkem1024`, `{namespace}.mldsa87` or `{namespace}.mldsa65`,
+/// and account `static-key`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeychainSlot {
     service: String,
@@ -138,10 +150,20 @@ impl KeychainSlot {
         Self::new::<Set1024>(namespace.into(), "mlkem1024")
     }
 
-    fn new<S: ParamSet>(namespace: String, suffix: &str) -> Self {
+    /// The ML-DSA-87 slot under `namespace`: service `{namespace}.mldsa87`.
+    pub fn new_mldsa87(namespace: impl Into<String>) -> Self {
+        Self::new::<Set87>(namespace.into(), "mldsa87")
+    }
+
+    /// The ML-DSA-65 slot under `namespace`: service `{namespace}.mldsa65`.
+    pub fn new_mldsa65(namespace: impl Into<String>) -> Self {
+        Self::new::<Set65>(namespace.into(), "mldsa65")
+    }
+
+    fn new<A: Algorithm>(namespace: String, suffix: &str) -> Self {
         Self {
             service: format!("{namespace}.{suffix}"),
-            set: S::CODE,
+            set: A::CODE,
         }
     }
 
@@ -318,6 +340,62 @@ mod tests {
                 Err(KeychainError::WrongParameterSet)
             ));
         }
+    }
+
+    #[test]
+    fn mldsa_slot_names() {
+        let a = KeychainSlot::new_mldsa87("ns");
+        let b = KeychainSlot::new_mldsa65(String::from("ns"));
+        assert_eq!(a.service, "ns.mldsa87");
+        assert_eq!(b.service, "ns.mldsa65");
+        assert_eq!((a.set, b.set), (Set87::CODE, Set65::CODE));
+        let q = query(&a);
+        // SAFETY: process-lifetime Security-framework constants.
+        unsafe {
+            assert_eq!(string(&q, kSecAttrService), "ns.mldsa87");
+            assert_eq!(string(&q, kSecAttrAccount), ACCOUNT);
+            assert!(boolean(&q, kSecUseDataProtectionKeychain));
+            assert!(!boolean(&q, kSecAttrSynchronizable));
+        }
+        assert_eq!(q.len(), 6);
+    }
+
+    #[test]
+    fn store_refuses_another_algorithm_without_a_keychain_call() {
+        let seed32 = [3u8; 32];
+        let s768 = write_software::<Set768>(&seed(), SoftwareReason::Requested).unwrap();
+        let e768 = write_enclave::<Set768>(&[1u8; 100]);
+        let s87 = write_software::<Set87>(&seed32, SoftwareReason::Requested).unwrap();
+        let e87 = write_enclave::<Set87>(&[1u8; 100]);
+        let s65 = write_software::<Set65>(&seed32, SoftwareReason::Requested).unwrap();
+        let e65 = write_enclave::<Set65>(&[1u8; 100]);
+        let slot768 = KeychainSlot::new_768("com.example.hiss-apple-query-test");
+        let slot87 = KeychainSlot::new_mldsa87("com.example.hiss-apple-query-test");
+        let slot65 = KeychainSlot::new_mldsa65("com.example.hiss-apple-query-test");
+        for (slot, record) in [
+            (&slot87, &s768),
+            (&slot87, &e768),
+            (&slot87, &s65),
+            (&slot87, &e65),
+            (&slot65, &s87),
+            (&slot65, &e87),
+            (&slot768, &s87),
+            (&slot768, &e87),
+            (&slot768, &s65),
+        ] {
+            assert!(matches!(
+                slot.store_with(record, no_keychain_call),
+                Err(KeychainError::WrongParameterSet)
+            ));
+        }
+        let mut seen = None;
+        slot87
+            .store_with(&e87, |bytes, _| {
+                seen = Some(bytes.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen.as_deref(), Some(e87.as_bytes()));
     }
 
     #[test]

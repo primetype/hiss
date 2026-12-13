@@ -814,3 +814,583 @@ fn provider_policy_and_default() {
         "SecureEnclaveKem { policy: SoftwareOnly, .. }"
     );
 }
+
+// ---- characterisation: 0.1.1's records, errors and text, through the public API ----
+
+/// What `from_stored`, `to_stored`, `StoredKey`, `Debug` and `Display` did in
+/// 0.1.1, pinned through the public API only (the fake backend stands in for
+/// the enclave). The record bytes are frozen: each record's 40-byte header and
+/// checksum is a literal, and its payload is fixed, `seed()` or the fake
+/// backend's blob over it.
+mod characterisation {
+    use hiss::curve::mlkem::{MlKem768PrivateKey, MlKem1024PrivateKey};
+
+    use super::*;
+
+    /// The payload of every golden software record: byte i is 37 i + 11.
+    fn seed() -> [u8; 64] {
+        core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11))
+    }
+
+    /// The fake backend's blob over `seed()` for `set`; the fake reloads it.
+    fn fake_blob(set: u16) -> Vec<u8> {
+        let mut blob = b"hapq-fake\0".to_vec();
+        blob.extend_from_slice(&set.to_le_bytes());
+        blob.extend_from_slice(&seed());
+        blob
+    }
+
+    fn hex(s: &str) -> Vec<u8> {
+        assert_eq!(s.len() % 2, 0);
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    /// A frozen 40-byte header and checksum, then `payload`.
+    fn record(prefix: &str, payload: &[u8]) -> Vec<u8> {
+        let mut r = hex(prefix);
+        assert_eq!(r.len(), 40);
+        r.extend_from_slice(payload);
+        r
+    }
+
+    const REQUESTED: SoftwareReason = SoftwareReason::Requested;
+    const OS_TOO_OLD: SoftwareReason = SoftwareReason::Fallback(Unavailable::OsTooOld);
+    const NO_SE: SoftwareReason = SoftwareReason::Fallback(Unavailable::NoSecureEnclave);
+    const UNSUPPORTED: SoftwareReason = SoftwareReason::Fallback(Unavailable::UnsupportedTarget);
+    const IMPORTED: SoftwareReason = SoftwareReason::Imported;
+
+    const SOFTWARE_768: [(SoftwareReason, &str); 5] = [
+        (
+            REQUESTED,
+            "6861707101010201c3b2bb87b3c2a4ce2d270c482f66bc89700eada69f5c61d8c844fc549269df7d",
+        ),
+        (
+            OS_TOO_OLD,
+            "6861707101010202f69aaaf2cb3c1f0fc8ed5e53ec7a6158ec291b1aa00a2b24e57f6f2b4d82b2b9",
+        ),
+        (
+            NO_SE,
+            "68617071010102035f078a1a30c7c0f46c386870ae4f3c9e427dfc0c40c3fa4f5ab6e787ea5821b3",
+        ),
+        (
+            UNSUPPORTED,
+            "68617071010102046682131e7607c8494a2d9d0e8a384976ec6c207d6371246628ad2ca7fb83bb11",
+        ),
+        (
+            IMPORTED,
+            "6861707101010205a05d91e078a3eef78806dc1f1b525ab282098b9aa65e0eac929dfce6f7493c0d",
+        ),
+    ];
+    const ENCLAVE_768: &str =
+        "686170710101010033e9d3c48a29647ba0bb7fb8211c0b2366971eb4fa85238d9b0b35d9734517b7";
+
+    const SOFTWARE_1024: [(SoftwareReason, &str); 5] = [
+        (
+            REQUESTED,
+            "6861707101020201351af7052646556c41635d88c6e1bf322d59048550cdda1abd95aa712e7866f0",
+        ),
+        (
+            OS_TOO_OLD,
+            "6861707101020202a6536a68c2f0e53ad893564f972cfc59deb4918c818c7e6715792902563311e0",
+        ),
+        (
+            NO_SE,
+            "686170710102020309d300bd6059e70e3672728427e8dd74932ac7bf95a109dce2fafc5eecabebf7",
+        ),
+        (
+            UNSUPPORTED,
+            "6861707101020204533f55406966db0df96db8a0e3781a2952b5bea20ad4ef4d19c657a9894ac28e",
+        ),
+        (
+            IMPORTED,
+            "6861707101020205efe1612372eefb74cad22d53d98531cc7d371fcf4110e03f17c3002d4313d308",
+        ),
+    ];
+    const ENCLAVE_1024: &str =
+        "686170710102010040da4b9b756bba7831f10cff7b8bc4d2c50fb0863751fd09880347863b42ec6a";
+
+    fn stored(e: StoredKeyError) -> Error {
+        Error::StoredKey(e)
+    }
+
+    macro_rules! characterise {
+        ($m:ident, $key:ident, $private:ident, $marker:ident, $set:literal, $software:ident, $enclave:ident, $other:ident) => {
+            mod $m {
+                use super::*;
+
+                type Key = $key;
+
+                fn software_golden(reason: SoftwareReason) -> Vec<u8> {
+                    let (_, prefix) = $software.iter().find(|(r, _)| *r == reason).unwrap();
+                    record(prefix, &seed())
+                }
+
+                fn enclave_golden() -> Vec<u8> {
+                    record($enclave, &fake_blob($set))
+                }
+
+                /// `from_stored` with the fake installed; the calls it made.
+                fn load(bytes: &[u8], policy: Policy) -> (Result<Key, Error>, Calls) {
+                    with_fake(Fake::default(), || Key::from_stored(bytes, policy))
+                }
+
+                /// The error, and that refusing made no backend call.
+                fn refused(bytes: &[u8], policy: Policy) -> Error {
+                    let (result, calls) = load(bytes, policy);
+                    assert_eq!(calls, Calls::default());
+                    result.unwrap_err()
+                }
+
+                #[test]
+                fn golden_software_records() {
+                    let public = $private::from_seed(&seed()).unwrap().public_key().clone();
+                    for (reason, prefix) in $software {
+                        let golden = record(prefix, &seed());
+                        for policy in [prefer(), software_only()] {
+                            let (key, calls) = load(&golden, policy);
+                            let key = key.unwrap();
+                            assert_eq!(calls, Calls::default());
+                            assert_eq!(key.custody(), Custody::Software(reason));
+                            assert_eq!(key.public_key(), &public);
+                            let again = key.to_stored().unwrap();
+                            assert_eq!(again.as_bytes(), &golden[..]);
+                            assert_eq!(
+                                again.fingerprint(),
+                                StoredKey::from_bytes(golden.clone()).fingerprint()
+                            );
+                        }
+                        assert_eq!(refused(&golden, require()), Error::Policy);
+                    }
+                    // `from_software` writes the Imported record.
+                    let imported = Key::from_software($private::from_seed(&seed()).unwrap());
+                    assert_eq!(
+                        imported.to_stored().unwrap().as_bytes(),
+                        &software_golden(IMPORTED)[..]
+                    );
+                }
+
+                #[test]
+                fn golden_enclave_record() {
+                    let public = $private::from_seed(&seed()).unwrap().public_key().clone();
+                    let golden = enclave_golden();
+                    for policy in [prefer(), require()] {
+                        let (key, calls) = load(&golden, policy);
+                        let key = key.unwrap();
+                        assert_eq!(calls.load, 1);
+                        assert_eq!(calls.enclave(), 1);
+                        assert_eq!(key.custody(), Custody::SecureEnclave);
+                        assert_eq!(key.public_key(), &public);
+                        assert_eq!(key.to_stored().unwrap().as_bytes(), &golden[..]);
+                    }
+                    assert_eq!(refused(&golden, software_only()), Error::Policy);
+                }
+
+                #[test]
+                fn every_stored_key_error() {
+                    let g = software_golden(REQUESTED);
+                    let e = enclave_golden();
+                    let with = |base: &[u8], at: usize, v: u8| {
+                        let mut b = base.to_vec();
+                        b[at] = v;
+                        b
+                    };
+                    let p = prefer();
+                    assert_eq!(refused(&g[..40], p), stored(StoredKeyError::Truncated));
+                    assert_eq!(
+                        refused(&g[..g.len() - 1], p),
+                        stored(StoredKeyError::Truncated)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 0, b'x'), p),
+                        stored(StoredKeyError::BadMagic)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 4, 2), p),
+                        stored(StoredKeyError::UnknownVersion)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 4, 0), p),
+                        stored(StoredKeyError::UnknownVersion)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 5, 9), p),
+                        stored(StoredKeyError::WrongParameterSet)
+                    );
+                    assert_eq!(
+                        refused(&$other::software(), p),
+                        stored(StoredKeyError::WrongParameterSet)
+                    );
+                    assert_eq!(
+                        refused(&$other::enclave(), p),
+                        stored(StoredKeyError::WrongParameterSet)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 6, 0), p),
+                        stored(StoredKeyError::UnknownCustody)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 6, 3), p),
+                        stored(StoredKeyError::UnknownCustody)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 7, 0), p),
+                        stored(StoredKeyError::UnknownReason)
+                    );
+                    assert_eq!(
+                        refused(&with(&g, 7, 6), p),
+                        stored(StoredKeyError::UnknownReason)
+                    );
+                    assert_eq!(
+                        refused(&with(&e, 7, 1), p),
+                        stored(StoredKeyError::UnknownReason)
+                    );
+                    let mut long = g.clone();
+                    long.push(0);
+                    assert_eq!(refused(&long, p), stored(StoredKeyError::TooLong));
+                    let mut long = e[..40].to_vec();
+                    long.resize(40 + 16 * 1024 + 1, 7);
+                    assert_eq!(refused(&long, p), stored(StoredKeyError::TooLong));
+                    assert_eq!(
+                        refused(&with(&g, 40, g[40] ^ 1), p),
+                        stored(StoredKeyError::ChecksumMismatch)
+                    );
+                    assert_eq!(
+                        refused(&with(&e, 60, e[60] ^ 1), p),
+                        stored(StoredKeyError::ChecksumMismatch)
+                    );
+                }
+
+                /// Records with two faults each: the first check in the order
+                /// length, magic, version, set, custody and reason, payload
+                /// length, checksum, policy wins.
+                #[test]
+                fn error_precedence() {
+                    let g = software_golden(REQUESTED);
+                    let e = enclave_golden();
+                    let set = |base: &[u8], changes: &[(usize, u8)]| {
+                        let mut b = base.to_vec();
+                        for &(at, v) in changes {
+                            b[at] = v;
+                        }
+                        b
+                    };
+                    let p = prefer();
+                    let mut short = set(&g, &[(0, b'x')]);
+                    short.truncate(39);
+                    assert_eq!(refused(&short, p), stored(StoredKeyError::Truncated));
+                    assert_eq!(
+                        refused(&set(&g, &[(0, b'x'), (4, 9)]), p),
+                        stored(StoredKeyError::BadMagic)
+                    );
+                    assert_eq!(
+                        refused(&set(&g, &[(0, b'x'), (50, g[50] ^ 1)]), p),
+                        stored(StoredKeyError::BadMagic)
+                    );
+                    assert_eq!(
+                        refused(&set(&g, &[(4, 9), (5, 9)]), p),
+                        stored(StoredKeyError::UnknownVersion)
+                    );
+                    assert_eq!(
+                        refused(&set(&g, &[(5, 9), (6, 9)]), p),
+                        stored(StoredKeyError::WrongParameterSet)
+                    );
+                    assert_eq!(
+                        refused(&set(&g, &[(5, 9), (50, g[50] ^ 1)]), p),
+                        stored(StoredKeyError::WrongParameterSet)
+                    );
+                    assert_eq!(
+                        refused(&set(&g, &[(6, 9), (7, 9)]), p),
+                        stored(StoredKeyError::UnknownCustody)
+                    );
+                    let mut b = set(&g, &[(7, 9)]);
+                    b.pop();
+                    assert_eq!(refused(&b, p), stored(StoredKeyError::UnknownReason));
+                    let mut b = set(&e, &[(7, 1)]);
+                    b.resize(40 + 16 * 1024 + 1, 7);
+                    assert_eq!(refused(&b, p), stored(StoredKeyError::UnknownReason));
+                    let mut b = set(&g, &[(8, g[8] ^ 1)]);
+                    b.pop();
+                    assert_eq!(refused(&b, p), stored(StoredKeyError::Truncated));
+                    let mut b = set(&g, &[(8, g[8] ^ 1)]);
+                    b.push(0);
+                    assert_eq!(refused(&b, p), stored(StoredKeyError::TooLong));
+                    let mut b = set(&e, &[(8, e[8] ^ 1)]);
+                    b.resize(40 + 16 * 1024 + 1, 7);
+                    assert_eq!(refused(&b, p), stored(StoredKeyError::TooLong));
+                    // The policy comes after the checksum.
+                    let b = set(&g, &[(60, g[60] ^ 1)]);
+                    assert_eq!(
+                        refused(&b, require()),
+                        stored(StoredKeyError::ChecksumMismatch)
+                    );
+                    let b = set(&e, &[(60, e[60] ^ 1)]);
+                    assert_eq!(
+                        refused(&b, software_only()),
+                        stored(StoredKeyError::ChecksumMismatch)
+                    );
+                }
+
+                #[test]
+                fn every_bit_flip_is_refused() {
+                    let mut goldens: Vec<Vec<u8>> = $software
+                        .iter()
+                        .map(|(_, prefix)| record(prefix, &seed()))
+                        .collect();
+                    goldens.push(enclave_golden());
+                    for golden in goldens {
+                        for i in 0..golden.len() {
+                            for bit in 0..8 {
+                                let mut b = golden.clone();
+                                b[i] ^= 1 << bit;
+                                let e = refused(&b, prefer());
+                                if i >= 8 {
+                                    assert_eq!(
+                                        e,
+                                        stored(StoredKeyError::ChecksumMismatch),
+                                        "byte {i}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                #[test]
+                fn debug_text() {
+                    for (reason, text) in [
+                        (REQUESTED, "Software(Requested)"),
+                        (OS_TOO_OLD, "Software(Fallback(OsTooOld))"),
+                        (NO_SE, "Software(Fallback(NoSecureEnclave))"),
+                        (UNSUPPORTED, "Software(Fallback(UnsupportedTarget))"),
+                        (IMPORTED, "Software(Imported)"),
+                    ] {
+                        let golden = software_golden(reason);
+                        let key = load(&golden, prefer()).0.unwrap();
+                        assert_eq!(
+                            format!("{key:?}"),
+                            format!("{} {{ custody: {text} }}", stringify!($key))
+                        );
+                        assert_eq!(
+                            format!("{:?}", key.to_stored().unwrap()),
+                            "StoredKey(104 bytes)"
+                        );
+                    }
+                    let key = load(&enclave_golden(), prefer()).0.unwrap();
+                    assert_eq!(
+                        format!("{key:?}"),
+                        concat!(stringify!($key), " { custody: SecureEnclave }")
+                    );
+                    assert_eq!(
+                        format!("{:?}", key.to_stored().unwrap()),
+                        "StoredKey(116 bytes)"
+                    );
+                    let key = provider(prefer()).generate_ephemeral::<$marker>().unwrap();
+                    assert_eq!(
+                        format!("{key:?}"),
+                        concat!(stringify!($key), " { custody: Software(Ephemeral) }")
+                    );
+                }
+
+                #[test]
+                fn fingerprint_is_the_checksum_field() {
+                    for golden in [software_golden(REQUESTED), enclave_golden()] {
+                        let fingerprint = StoredKey::from_bytes(golden.clone()).fingerprint();
+                        assert_eq!(&fingerprint[..], &golden[8..40]);
+                    }
+                }
+            }
+        };
+    }
+
+    /// Records of the other set, for the wrong-set checks.
+    mod other768 {
+        use super::*;
+        pub(super) fn software() -> Vec<u8> {
+            record(SOFTWARE_768[0].1, &seed())
+        }
+        pub(super) fn enclave() -> Vec<u8> {
+            record(ENCLAVE_768, &fake_blob(768))
+        }
+    }
+    mod other1024 {
+        use super::*;
+        pub(super) fn software() -> Vec<u8> {
+            record(SOFTWARE_1024[0].1, &seed())
+        }
+        pub(super) fn enclave() -> Vec<u8> {
+            record(ENCLAVE_1024, &fake_blob(1024))
+        }
+    }
+
+    characterise!(
+        set768,
+        AppleMlKem768PrivateKey,
+        MlKem768PrivateKey,
+        MlKem768,
+        768,
+        SOFTWARE_768,
+        ENCLAVE_768,
+        other1024
+    );
+    characterise!(
+        set1024,
+        AppleMlKem1024PrivateKey,
+        MlKem1024PrivateKey,
+        MlKem1024,
+        1024,
+        SOFTWARE_1024,
+        ENCLAVE_1024,
+        other768
+    );
+
+    #[test]
+    fn short_records_have_the_zero_fingerprint() {
+        for n in [0, 1, 12, 39] {
+            assert_eq!(
+                StoredKey::from_bytes(vec![0xAB; n]).fingerprint(),
+                [0u8; 32]
+            );
+        }
+        assert_eq!(
+            StoredKey::from_bytes(vec![0xAB; 40]).fingerprint(),
+            [0xAB; 32]
+        );
+        assert_eq!(
+            format!("{:?}", StoredKey::from_bytes(vec![1; 7])),
+            "StoredKey(7 bytes)"
+        );
+    }
+
+    #[test]
+    fn error_display() {
+        let cases: Vec<(Error, &str)> = vec![
+            (
+                unavailable(Unavailable::OsTooOld),
+                "Secure Enclave unavailable: OsTooOld",
+            ),
+            (
+                unavailable(Unavailable::NoSecureEnclave),
+                "Secure Enclave unavailable: NoSecureEnclave",
+            ),
+            (
+                unavailable(Unavailable::EnclaveUnreachable),
+                "Secure Enclave unavailable: EnclaveUnreachable",
+            ),
+            (
+                unavailable(Unavailable::UnsupportedTarget),
+                "Secure Enclave unavailable: UnsupportedTarget",
+            ),
+            (
+                Error::Policy,
+                "key custody not allowed by the provider's policy",
+            ),
+            (
+                stored(StoredKeyError::Truncated),
+                "malformed stored key record: Truncated",
+            ),
+            (
+                stored(StoredKeyError::BadMagic),
+                "malformed stored key record: BadMagic",
+            ),
+            (
+                stored(StoredKeyError::UnknownVersion),
+                "malformed stored key record: UnknownVersion",
+            ),
+            (
+                stored(StoredKeyError::WrongParameterSet),
+                "malformed stored key record: WrongParameterSet",
+            ),
+            (
+                stored(StoredKeyError::UnknownCustody),
+                "malformed stored key record: UnknownCustody",
+            ),
+            (
+                stored(StoredKeyError::UnknownReason),
+                "malformed stored key record: UnknownReason",
+            ),
+            (
+                stored(StoredKeyError::ChecksumMismatch),
+                "malformed stored key record: ChecksumMismatch",
+            ),
+            (
+                stored(StoredKeyError::TooLong),
+                "malformed stored key record: TooLong",
+            ),
+        ];
+        for (e, text) in cases {
+            assert_eq!(e.to_string(), text);
+        }
+        let failures = [
+            (EnclaveFailure::AccessControl, "AccessControl"),
+            (EnclaveFailure::Generate, "Generate"),
+            (EnclaveFailure::KeyRejected, "KeyRejected"),
+            (EnclaveFailure::Decapsulate, "Decapsulate"),
+            (EnclaveFailure::BadSecretLength, "BadSecretLength"),
+            (EnclaveFailure::BadPublicKeyLength, "BadPublicKeyLength"),
+            (EnclaveFailure::BufferTooSmall, "BufferTooSmall"),
+            (EnclaveFailure::BadArgument, "BadArgument"),
+            (EnclaveFailure::UnexpectedReply, "UnexpectedReply"),
+        ];
+        for (operation, op) in [
+            (Operation::Generate, "Generate"),
+            (Operation::Load, "Load"),
+            (Operation::Decapsulate, "Decapsulate"),
+        ] {
+            for (failure, f) in failures {
+                let e = Error::Enclave {
+                    operation,
+                    failure,
+                    detail: -7,
+                };
+                assert_eq!(
+                    e.to_string(),
+                    format!("Secure Enclave {op} failed: {f} (-7)")
+                );
+            }
+        }
+        for inner in [
+            MlKemError::PairwiseConsistency,
+            MlKemError::InvalidPublicKeyLength,
+        ] {
+            assert_eq!(Error::MlKem(inner).to_string(), inner.to_string());
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[test]
+    fn keychain_text() {
+        use crate::mlkem::keychain::{KeychainError, KeychainSlot};
+        assert_eq!(
+            format!("{:?}", KeychainSlot::new_768("com.example.app")),
+            r#"KeychainSlot { service: "com.example.app.mlkem768", set: 1 }"#
+        );
+        assert_eq!(
+            format!("{:?}", KeychainSlot::new_1024("com.example.app")),
+            r#"KeychainSlot { service: "com.example.app.mlkem1024", set: 2 }"#
+        );
+        let cases = [
+            (
+                KeychainError::MissingEntitlement,
+                "missing keychain entitlement",
+            ),
+            (KeychainError::Locked, "keychain locked"),
+            (
+                KeychainError::WrongParameterSet,
+                "record is for another algorithm or parameter set than the slot's",
+            ),
+            (
+                KeychainError::Other {
+                    code: -25299,
+                    message: "duplicate".into(),
+                },
+                "keychain error -25299: duplicate",
+            ),
+        ];
+        for (e, text) in cases {
+            assert_eq!(e.to_string(), text);
+        }
+    }
+}

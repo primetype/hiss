@@ -8,12 +8,12 @@ edition = "2024"
 rust-version = "1.97"
 authors = ["Nicolas Di Prima <nicolas@primetype.co.uk>"]
 license = "MIT OR Apache-2.0"
-description = "Secure Enclave custody of static ML-KEM keys for hiss on macOS and iOS, with a software fallback."
+description = "Secure Enclave custody of static ML-KEM keys and ML-DSA signing keys for hiss on macOS and iOS, with a software fallback."
 readme = "README.md"
 repository = "https://github.com/primetype/hiss"
 homepage = "https://primetype.co.uk/hiss/"
 documentation = "https://docs.rs/hiss-apple"
-keywords = ["noise", "secure-enclave", "ml-kem", "post-quantum", "cryptokit"]
+keywords = ["noise", "secure-enclave", "ml-kem", "ml-dsa", "post-quantum"]
 categories = ["cryptography", "os::macos-apis"]
 # An allowlist, because the build script compiles a non-Rust source tree: what
 # ships is exactly the crate, its Swift shim, and the tests and examples (the
@@ -31,10 +31,11 @@ links = "hiss_apple_shim"
 
 # docs.rs builds on Linux and sets DOCS_RS, so build.rs builds software-only
 # and never looks for swiftc, whatever the target. The API is the same on every
-# target except `mlkem::keychain`, which exists only on macOS and iOS: the
-# default page is an Apple target so that it documents the whole crate, iOS is
-# built so it can be selected, and Linux shows the software-only build without
-# the keychain helper. `--cfg docsrs` turns on the "Available on" badge.
+# target except the `keychain` modules (`mlkem::keychain`, `mldsa::keychain`),
+# which exist only on macOS and iOS: the default page is an Apple target so
+# that it documents the whole crate, iOS is built so it can be selected, and
+# Linux shows the software-only build without the keychain helper.
+# `--cfg docsrs` turns on the "Available on" badge.
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]
 default-target = "aarch64-apple-darwin"

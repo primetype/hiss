@@ -5,26 +5,28 @@
 //! ```text
 //! 0..4   magic "hapq"
 //! 4      version = 1
-//! 5      parameter set: 1 = ML-KEM-768, 2 = ML-KEM-1024
+//! 5      parameter set: 1 = ML-KEM-768, 2 = ML-KEM-1024, 3 = ML-DSA-65, 4 = ML-DSA-87
 //! 6      custody: 1 = Secure Enclave, 2 = software
 //! 7      reason (software only; 0 for enclave): 1 Requested, 2 Fallback(OsTooOld),
 //!        3 Fallback(NoSecureEnclave), 4 Fallback(UnsupportedTarget), 5 Imported
 //! 8..40  check = SHA-256(bytes[0..8] ‖ payload)
-//! 40..   payload: the enclave key blob (1..=16384 bytes) | the 64-byte seed d ‖ z
+//! 40..   payload: the enclave key blob (1..=16384 bytes) | the seed: 64 bytes d ‖ z
+//!        for ML-KEM, 32 bytes ξ for ML-DSA
 //! ```
 
 use std::fmt;
+use std::marker::PhantomData;
 
 use hiss::noise::{Hash, Sha256};
 
-use crate::mlkem::ffi::ParamSet;
-use crate::mlkem::{Error, Policy, SoftwareReason, StoredKeyError, Unavailable};
+use crate::mlkem::{Policy, SoftwareReason, StoredKeyError, Unavailable};
 
 const MAGIC: &[u8; 4] = b"hapq";
 const VERSION: u8 = 1;
 const HEADER: usize = 8;
 const CHECK: usize = 32;
-const SEED: usize = 64;
+/// The longest software payload of any algorithm (ML-KEM's 64-byte seed).
+const MAX_SEED: usize = 64;
 /// The largest enclave blob the format holds.
 pub(crate) const MAX_BLOB: usize = 16 * 1024;
 
@@ -33,8 +35,9 @@ const CUSTODY_SOFTWARE: u8 = 2;
 
 /// A persisted key record.
 ///
-/// For software custody it contains the plaintext 64-byte seed: it is wiped
-/// on drop, but treat stored copies as the secret key. Wiping copies the
+/// For software custody it contains the plaintext seed (64 bytes for ML-KEM,
+/// 32 for ML-DSA): it is wiped on drop, but treat stored copies as the secret
+/// key. Wiping copies the
 /// caller makes of [`as_bytes`](Self::as_bytes) is the caller's job.
 ///
 /// Produced by `to_stored` on the key types and by the keychain helper;
@@ -48,7 +51,8 @@ impl StoredKey {
     }
 
     /// The record's checksum field: SHA-256 over the header and the whole
-    /// payload (the enclave blob, or the full 64-byte seed).
+    /// payload (the enclave blob, or the whole seed of a software record). It
+    /// is a fingerprint of the record, not of the public key.
     ///
     /// Pin it at enrolment beside the public key. At start-up, compare it
     /// with `key.to_stored()?.fingerprint()` after `from_stored`, or, before
@@ -101,7 +105,46 @@ impl fmt::Debug for StoredKey {
     }
 }
 
-// The checksum covers the header and the whole payload, all 64 seed bytes included, and is checked before the payload is used.
+/// A key algorithm and parameter set that this record format holds.
+pub(crate) trait Algorithm: 'static {
+    /// Record byte 5. The codes of all implementors are distinct.
+    const CODE: u8;
+    /// The length of a software record's payload, the seed.
+    const SEED: usize;
+    /// The software private key.
+    type Private;
+    /// The error of the software key's constructor.
+    type KeyError;
+    /// The software key for `seed`, which [`parse`] passes with exactly
+    /// [`SEED`](Self::SEED) bytes.
+    fn from_seed(seed: &[u8]) -> Result<Self::Private, RecordError<Self::KeyError>>;
+}
+
+/// `seed` as an array of its algorithm's seed length; another length is the
+/// record error a payload of that length gets.
+pub(crate) fn seed_array<const N: usize, E>(seed: &[u8]) -> Result<&[u8; N], RecordError<E>> {
+    seed.try_into().map_err(|_| {
+        RecordError::StoredKey(if seed.len() < N {
+            StoredKeyError::Truncated
+        } else {
+            StoredKeyError::TooLong
+        })
+    })
+}
+
+/// Why a record could not be parsed or written; each module turns it into
+/// its own `Error`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecordError<E> {
+    /// The record is malformed.
+    StoredKey(StoredKeyError),
+    /// The policy refuses the record's custody, or the reason is never stored.
+    Policy,
+    /// The software key's constructor failed.
+    Key(E),
+}
+
+// The checksum covers the header and the whole payload, all seed bytes included, and is checked before the payload is used.
 fn checksum(header: &[u8], payload: &[u8]) -> Vec<u8> {
     <Sha256 as Hash>::hash_two(header, payload)
 }
@@ -130,14 +173,14 @@ fn reason_from(code: u8) -> Option<SoftwareReason> {
     })
 }
 
-fn write<S: ParamSet>(custody: u8, reason: u8, payload: &[u8]) -> StoredKey {
+fn write<A: Algorithm>(custody: u8, reason: u8, payload: &[u8]) -> StoredKey {
     let header = [
         MAGIC[0],
         MAGIC[1],
         MAGIC[2],
         MAGIC[3],
         VERSION,
-        S::CODE,
+        A::CODE,
         custody,
         reason,
     ];
@@ -151,39 +194,60 @@ fn write<S: ParamSet>(custody: u8, reason: u8, payload: &[u8]) -> StoredKey {
 }
 
 /// The record for an enclave key's blob.
-pub(crate) fn write_enclave<S: ParamSet>(blob: &[u8]) -> StoredKey {
+pub(crate) fn write_enclave<A: Algorithm>(blob: &[u8]) -> StoredKey {
     debug_assert!((1..=MAX_BLOB).contains(&blob.len()));
-    write::<S>(CUSTODY_ENCLAVE, 0, blob)
+    write::<A>(CUSTODY_ENCLAVE, 0, blob)
 }
 
 /// The record for a software key's seed; `Err(Policy)` for a reason that is
-/// never stored (`Ephemeral`, `Fallback(EnclaveUnreachable)`).
-pub(crate) fn write_software<S: ParamSet>(
-    seed: &[u8; SEED],
+/// never stored (`Ephemeral`, `Fallback(EnclaveUnreachable)`), and a
+/// `StoredKey` error for a seed that is not `A::SEED` bytes long.
+pub(crate) fn write_software<A: Algorithm>(
+    seed: &[u8],
     reason: SoftwareReason,
-) -> Result<StoredKey, Error> {
-    let code = reason_code(reason).ok_or(Error::Policy)?;
-    Ok(write::<S>(CUSTODY_SOFTWARE, code, seed))
+) -> Result<StoredKey, RecordError<A::KeyError>> {
+    let code = reason_code(reason).ok_or(RecordError::Policy)?;
+    if seed.len() != A::SEED {
+        return Err(RecordError::StoredKey(if seed.len() < A::SEED {
+            StoredKeyError::Truncated
+        } else {
+            StoredKeyError::TooLong
+        }));
+    }
+    Ok(write::<A>(CUSTODY_SOFTWARE, code, seed))
 }
 
-/// Returned by parse, together with the payload slice it checked, once the
-/// header, parameter set, lengths, checksum and policy have been checked. The
-/// private field means only this module can construct it; parse is the only
-/// place that does.
-pub(crate) struct Verified(());
+/// An enclave record's blob, once [`parse`] has checked the header, the
+/// algorithm and parameter set `A`, the lengths, the checksum and the policy.
+/// The fields are private, so only this module can construct one, and
+/// [`parse`] is the only place that does: the only route from a record to an
+/// enclave load goes through it, and a blob checked for one algorithm or
+/// parameter set does not type-check as another's.
+pub(crate) struct VerifiedBlob<'a, A: Algorithm>(&'a [u8], PhantomData<fn() -> A>);
+
+impl<'a, A: Algorithm> VerifiedBlob<'a, A> {
+    /// The checked blob.
+    pub(crate) fn bytes(&self) -> &'a [u8] {
+        self.0
+    }
+}
 
 /// What [`parse`] found.
-pub(crate) enum Parsed<'a, S: ParamSet> {
-    /// The token and the checked blob.
-    Enclave(Verified, &'a [u8]),
+pub(crate) enum Parsed<'a, A: Algorithm> {
+    /// The checked blob.
+    Enclave(VerifiedBlob<'a, A>),
     /// The software key and its recorded reason.
-    Software(S::Private, SoftwareReason),
+    Software(A::Private, SoftwareReason),
 }
 
-/// Parse and check a record for parameter set `S`, then apply `policy`.
-/// Makes no FFI call.
-pub(crate) fn parse<S: ParamSet>(bytes: &[u8], policy: Policy) -> Result<Parsed<'_, S>, Error> {
-    let bad = |e| Err(Error::StoredKey(e));
+/// Parse and check a record for algorithm and parameter set `A`, then apply
+/// `policy`. Makes no FFI call.
+pub(crate) fn parse<A: Algorithm>(
+    bytes: &[u8],
+    policy: Policy,
+) -> Result<Parsed<'_, A>, RecordError<A::KeyError>> {
+    const { assert!(A::SEED <= MAX_SEED) };
+    let bad = |e| Err(RecordError::StoredKey(e));
 
     // 1. length, magic, version
     if bytes.len() < HEADER + CHECK + 1 {
@@ -198,7 +262,7 @@ pub(crate) fn parse<S: ParamSet>(bytes: &[u8], policy: Policy) -> Result<Parsed<
         return bad(StoredKeyError::UnknownVersion);
     }
     // 2. parameter set
-    if header[5] != S::CODE {
+    if header[5] != A::CODE {
         return bad(StoredKeyError::WrongParameterSet);
     }
     // 3. custody and reason
@@ -214,8 +278,8 @@ pub(crate) fn parse<S: ParamSet>(bytes: &[u8], policy: Policy) -> Result<Parsed<
     // 4. payload length
     match reason {
         None if payload.len() > MAX_BLOB => return bad(StoredKeyError::TooLong),
-        Some(_) if payload.len() < SEED => return bad(StoredKeyError::Truncated),
-        Some(_) if payload.len() > SEED => return bad(StoredKeyError::TooLong),
+        Some(_) if payload.len() < A::SEED => return bad(StoredKeyError::Truncated),
+        Some(_) if payload.len() > A::SEED => return bad(StoredKeyError::TooLong),
         _ => {}
     }
     // 5. checksum, before the payload is used in any way
@@ -225,17 +289,17 @@ pub(crate) fn parse<S: ParamSet>(bytes: &[u8], policy: Policy) -> Result<Parsed<
     // 6. policy
     match (reason, policy) {
         (None, Policy::SoftwareOnly) | (Some(_), Policy::RequireEnclave) => {
-            return Err(Error::Policy);
+            return Err(RecordError::Policy);
         }
         _ => {}
     }
     // 7. the result
     match reason {
-        None => Ok(Parsed::Enclave(Verified(()), payload)),
+        None => Ok(Parsed::Enclave(VerifiedBlob(payload, PhantomData))),
         Some(reason) => {
-            let mut seed = [0u8; SEED];
-            seed.copy_from_slice(payload);
-            let key = S::from_seed(&seed);
+            let mut seed = [0u8; MAX_SEED];
+            seed[..A::SEED].copy_from_slice(payload);
+            let key = A::from_seed(&seed[..A::SEED]);
             hiss::zeroize::zeroize_array(&mut seed);
             Ok(Parsed::Software(key?, reason))
         }
@@ -245,7 +309,10 @@ pub(crate) fn parse<S: ParamSet>(bytes: &[u8], policy: Policy) -> Result<Parsed<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mlkem::ffi::{Set768, Set1024};
+    use crate::mlkem::Error;
+    use crate::mlkem::ffi::{ParamSet, Set768, Set1024};
+
+    const SEED: usize = 64;
 
     fn software_record<S: ParamSet>(seed: &[u8; SEED]) -> StoredKey {
         write_software::<S>(seed, SoftwareReason::Requested).unwrap()
@@ -258,8 +325,13 @@ mod tests {
     fn err<S: ParamSet>(bytes: &[u8]) -> Error {
         match parse::<S>(bytes, Policy::PreferEnclave) {
             Ok(_) => panic!("record accepted"),
-            Err(e) => e,
+            Err(e) => Error::from(e),
         }
+    }
+
+    /// `parse`'s error as the ML-KEM module reports it.
+    fn parse_err<S: ParamSet>(bytes: &[u8], policy: Policy) -> Option<Error> {
+        parse::<S>(bytes, policy).err().map(Error::from)
     }
 
     #[test]
@@ -354,18 +426,18 @@ mod tests {
     fn policy_after_checksum() {
         let rec = software_record::<Set768>(&seed());
         assert_eq!(
-            parse::<Set768>(rec.as_bytes(), Policy::RequireEnclave).err(),
+            parse_err::<Set768>(rec.as_bytes(), Policy::RequireEnclave),
             Some(Error::Policy)
         );
         let mut b = rec.as_bytes().to_vec();
         b[60] ^= 1;
         assert_eq!(
-            parse::<Set768>(&b, Policy::RequireEnclave).err(),
+            parse_err::<Set768>(&b, Policy::RequireEnclave),
             Some(Error::StoredKey(StoredKeyError::ChecksumMismatch))
         );
         let enc = write_enclave::<Set768>(&[1u8; 76]);
         assert_eq!(
-            parse::<Set768>(enc.as_bytes(), Policy::SoftwareOnly).err(),
+            parse_err::<Set768>(enc.as_bytes(), Policy::SoftwareOnly),
             Some(Error::Policy)
         );
     }
@@ -378,13 +450,37 @@ mod tests {
         ] {
             assert_eq!(
                 write_software::<Set768>(&seed(), reason).err(),
-                Some(Error::Policy)
+                Some(RecordError::Policy)
             );
         }
         for code in 1..=5 {
             let reason = reason_from(code).unwrap();
             assert_eq!(reason_code(reason), Some(code));
         }
+    }
+
+    #[test]
+    fn write_software_takes_exactly_the_seed_length() {
+        for (n, want) in [
+            (0, StoredKeyError::Truncated),
+            (32, StoredKeyError::Truncated),
+            (63, StoredKeyError::Truncated),
+            (65, StoredKeyError::TooLong),
+        ] {
+            assert_eq!(
+                write_software::<Set768>(&vec![1u8; n], SoftwareReason::Requested).err(),
+                Some(RecordError::StoredKey(want)),
+                "{n}"
+            );
+        }
+        assert_eq!(
+            seed_array::<64, ()>(&[0u8; 63]).err(),
+            Some(RecordError::StoredKey(StoredKeyError::Truncated))
+        );
+        assert_eq!(
+            seed_array::<64, ()>(&[0u8; 65]).err(),
+            Some(RecordError::StoredKey(StoredKeyError::TooLong))
+        );
     }
 
     /// The checksum is not keyed: whoever can write a record can recompute it. A changed second seed half keeps the public key, so only the record's fingerprint shows the change.

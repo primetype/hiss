@@ -1,11 +1,19 @@
-//! Compiles `swift/mlkem.swift` into a static library on macOS and iOS, and
-//! sets `cfg(hiss_apple_shim)`. Every other build is software-only.
+//! Compiles the Swift shim (`swift/common.swift`, the status codes and helpers
+//! every shim file shares; `swift/mlkem.swift`, the ML-KEM functions;
+//! `swift/mldsa.swift`, the ML-DSA functions) into one static library on macOS
+//! and iOS, and sets `cfg(hiss_apple_shim)`. Every other build is
+//! software-only.
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SHIM: &str = "swift/mlkem.swift";
+/// Every Swift source of the shim, compiled together in one `swiftc` call.
+const SHIM: [&str; 3] = [
+    "swift/common.swift",
+    "swift/mlkem.swift",
+    "swift/mldsa.swift",
+];
 
 /// One Apple platform this crate builds the shim for.
 struct Platform {
@@ -17,7 +25,9 @@ struct Platform {
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(hiss_apple_shim)");
-    println!("cargo::rerun-if-changed={SHIM}");
+    for file in SHIM {
+        println!("cargo::rerun-if-changed={file}");
+    }
     println!("cargo::rerun-if-changed=build.rs");
     for var in [
         "DOCS_RS",
@@ -172,7 +182,7 @@ fn main() {
         .arg(out.join("swift-module-cache"))
         .arg("-o")
         .arg(&lib)
-        .arg(SHIM)
+        .args(SHIM)
         .status()
         .unwrap_or_else(|e| panic!("hiss-apple: cannot run {swiftc}: {e}"));
     assert!(

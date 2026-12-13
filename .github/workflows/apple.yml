@@ -1,10 +1,11 @@
 name: Apple
 
 # Builds and tests `hiss-apple/`, the out-of-workspace Apple-platform
-# companion crate that holds Secure Enclave custody of static ML-KEM keys (see
-# hiss-apple/README.md), versioned separately from hiss. It compiles a Swift
-# shim over CryptoKit in its own build.rs, so it needs a macOS runner with
-# Xcode 26 or later; a Linux job covers its software-only build.
+# companion crate that holds Secure Enclave custody of static ML-KEM keys and
+# ML-DSA signing keys (see hiss-apple/README.md), versioned separately from
+# hiss. It compiles a Swift shim over CryptoKit in its own build.rs, so it
+# needs a macOS runner with Xcode 26 or later; a Linux job covers its
+# software-only build.
 #
 # A workflow of its own, like `Interop` and `Downstream`: it has a
 # `schedule:` trigger, and `Check` is the trigger for `Test` and `Coverage`
@@ -22,7 +23,12 @@ name: Apple
 # one's SKIPPED line shows in the log. The `status` step shows what the runner
 # reported. The enclave tests are run on a Mac with a Secure Enclave before
 # every hiss-apple release, and before a hiss release that touches
-# `KemProvider`, the ML-KEM types or the PQNoise engine.
+# `KemProvider`, `SigningProvider`, the ML-KEM types, the ML-DSA types or the
+# PQNoise engine. The ML-DSA enclave test (`tests/mldsa_enclave.rs`) runs its
+# skip child here, which exercises its spawn and reaping path; its deadline
+# path is exercised by `deadline_kills_a_sleeping_child`.
+# `tests/mldsa_fallback.rs` gets its first real answer on this runner: whether
+# `PreferEnclave` generation falls back for ML-DSA where there is no enclave.
 
 on:
   push:

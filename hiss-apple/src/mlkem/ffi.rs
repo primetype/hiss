@@ -13,7 +13,7 @@ use hiss::curve::mlkem::{
     MlKem768PrivateKey, MlKem768PublicKey, MlKem1024PrivateKey, MlKem1024PublicKey,
 };
 
-use crate::mlkem::record::MAX_BLOB;
+use crate::mlkem::record::{Algorithm, MAX_BLOB, RecordError, VerifiedBlob, seed_array};
 use crate::mlkem::{EnclaveFailure, EnclaveStatus, Error, Operation, Unavailable};
 
 /// The shim's status codes.
@@ -29,22 +29,26 @@ pub(crate) mod code {
     pub(crate) const DECAPSULATE_FAILED: i32 = 8;
     pub(crate) const BAD_SECRET_LENGTH: i32 = 9;
     pub(crate) const BAD_PUBLIC_KEY_LENGTH: i32 = 10;
+    pub(crate) const SIGN_FAILED: i32 = 11;
+    pub(crate) const BAD_SIGNATURE_LENGTH: i32 = 12;
+    pub(crate) const BAD_CONTEXT_LENGTH: i32 = 13;
+    pub(crate) const BAD_ACCESS_FLAGS: i32 = 14;
+    pub(crate) const OWNER_CHECK_CANCELED: i32 = 15;
+    pub(crate) const OWNER_CHECK_FAILED: i32 = 16;
+    pub(crate) const OWNER_CHECK_UNAVAILABLE: i32 = 17;
 }
 
-/// An ML-KEM parameter set, fixed at the type level.
-pub(crate) trait ParamSet: 'static {
+/// An ML-KEM parameter set, fixed at the type level. Its record code, seed
+/// length and software key are [`Algorithm`]'s.
+pub(crate) trait ParamSet: Algorithm<KeyError = hiss::curve::mlkem::Error> {
     /// The shim's `set` argument.
     const SET: i32;
     /// Public key length.
     const PK: usize;
     /// Ciphertext length.
     const CT: usize;
-    /// Record byte 5.
-    const CODE: u8;
     type Public;
-    type Private;
     fn public_from(bytes: &[u8]) -> Result<Self::Public, Error>;
-    fn from_seed(seed: &[u8; 64]) -> Result<Self::Private, Error>;
 }
 
 /// ML-KEM-768.
@@ -52,18 +56,33 @@ pub(crate) struct Set768;
 /// ML-KEM-1024.
 pub(crate) struct Set1024;
 
+impl Algorithm for Set768 {
+    const CODE: u8 = 1;
+    const SEED: usize = 64;
+    type Private = MlKem768PrivateKey;
+    type KeyError = hiss::curve::mlkem::Error;
+    fn from_seed(seed: &[u8]) -> Result<Self::Private, RecordError<Self::KeyError>> {
+        MlKem768PrivateKey::from_seed(seed_array::<64, _>(seed)?).map_err(RecordError::Key)
+    }
+}
+
 impl ParamSet for Set768 {
     const SET: i32 = 768;
     const PK: usize = 1184;
     const CT: usize = 1088;
-    const CODE: u8 = 1;
     type Public = MlKem768PublicKey;
-    type Private = MlKem768PrivateKey;
     fn public_from(bytes: &[u8]) -> Result<Self::Public, Error> {
         Ok(MlKem768PublicKey::from_bytes(bytes)?)
     }
-    fn from_seed(seed: &[u8; 64]) -> Result<Self::Private, Error> {
-        Ok(MlKem768PrivateKey::from_seed(seed)?)
+}
+
+impl Algorithm for Set1024 {
+    const CODE: u8 = 2;
+    const SEED: usize = 64;
+    type Private = MlKem1024PrivateKey;
+    type KeyError = hiss::curve::mlkem::Error;
+    fn from_seed(seed: &[u8]) -> Result<Self::Private, RecordError<Self::KeyError>> {
+        MlKem1024PrivateKey::from_seed(seed_array::<64, _>(seed)?).map_err(RecordError::Key)
     }
 }
 
@@ -71,18 +90,15 @@ impl ParamSet for Set1024 {
     const SET: i32 = 1024;
     const PK: usize = 1568;
     const CT: usize = 1568;
-    const CODE: u8 = 2;
     type Public = MlKem1024PublicKey;
-    type Private = MlKem1024PrivateKey;
     fn public_from(bytes: &[u8]) -> Result<Self::Public, Error> {
         Ok(MlKem1024PublicKey::from_bytes(bytes)?)
     }
-    fn from_seed(seed: &[u8; 64]) -> Result<Self::Private, Error> {
-        Ok(MlKem1024PrivateKey::from_seed(seed)?)
-    }
 }
 
-/// Created only by generate, or from the payload slice that record::parse returned together with its Verified token; the parameter set is fixed by the type.
+/// Created only by generate, or from the [`VerifiedBlob`] that
+/// `record::parse` returned for this parameter set; the parameter set is
+/// fixed by the type. Not `Clone`.
 pub(crate) struct EnclaveHandle<S: ParamSet> {
     blob: Box<[u8]>,
     _set: PhantomData<S>,
@@ -130,13 +146,13 @@ impl<S: ParamSet> EnclaveHandle<S> {
                 failure: EnclaveFailure::BufferTooSmall,
                 detail: wide(blob_len),
             }),
-            rc => Err(map(Operation::Generate, rc, detail)),
+            rc => Err(map(Operation::Generate, rc, detail).into()),
         }
     }
 
-    /// The handle for a stored record's blob, once [`parse`](crate::mlkem::record::parse) has checked it.
-    pub(crate) fn from_verified_record(_: crate::mlkem::record::Verified, blob: &[u8]) -> Self {
-        Self::new(blob)
+    /// The handle for a stored record's blob, once [`parse`](crate::mlkem::record::parse) has checked it for this parameter set.
+    pub(crate) fn from_verified_record(blob: VerifiedBlob<'_, S>) -> Self {
+        Self::new(blob.bytes())
     }
 
     fn new(blob: &[u8]) -> Self {
@@ -163,7 +179,7 @@ pub(crate) fn load<S: ParamSet>(h: &EnclaveHandle<S>) -> Result<S::Public, Error
     match backend::load(S::SET, &h.blob, &mut pk, &mut detail) {
         None => Err(Error::Unavailable(Unavailable::UnsupportedTarget)),
         Some(code::OK) => S::public_from(&pk),
-        Some(rc) => Err(map(Operation::Load, rc, detail)),
+        Some(rc) => Err(map(Operation::Load, rc, detail).into()),
     }
 }
 
@@ -179,7 +195,7 @@ pub(crate) fn decapsulate<S: ParamSet>(
     let result = match backend::decapsulate(S::SET, &h.blob, ct, &mut ss, &mut detail) {
         None => Err(Error::Unavailable(Unavailable::UnsupportedTarget)),
         Some(code::OK) => Ok(SharedSecret::new(ss)),
-        Some(rc) => Err(map(Operation::Decapsulate, rc, detail)),
+        Some(rc) => Err(map(Operation::Decapsulate, rc, detail).into()),
     };
     hiss::zeroize::zeroize_array(&mut ss);
     result
@@ -204,7 +220,8 @@ pub(crate) fn enclave_expected() -> bool {
     backend::enclave_expected()
 }
 
-fn no_enclave() -> Unavailable {
+/// `NO_ENCLAVE`, as the reason it stands for on this hardware.
+pub(crate) fn no_enclave() -> Unavailable {
     if enclave_expected() {
         Unavailable::EnclaveUnreachable
     } else {
@@ -212,12 +229,26 @@ fn no_enclave() -> Unavailable {
     }
 }
 
+/// A shim status other than `OK`, as the error both modules report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Failure {
+    /// `Error::Unavailable`.
+    Unavailable(Unavailable),
+    /// `Error::Enclave`.
+    Enclave {
+        operation: Operation,
+        failure: EnclaveFailure,
+        detail: i64,
+    },
+}
+
 /// Map a shim status other than `OK`. A code this crate does not know is
-/// never success and never `NO_ENCLAVE`.
-fn map(operation: Operation, rc: i32, detail: i64) -> Error {
+/// never success and never `NO_ENCLAVE`. One table for both modules: the
+/// ML-KEM shim never returns codes 11 to 17.
+pub(crate) fn map(operation: Operation, rc: i32, detail: i64) -> Failure {
     let failure = match rc {
-        code::OS_TOO_OLD => return Error::Unavailable(Unavailable::OsTooOld),
-        code::NO_ENCLAVE => return Error::Unavailable(no_enclave()),
+        code::OS_TOO_OLD => return Failure::Unavailable(Unavailable::OsTooOld),
+        code::NO_ENCLAVE => return Failure::Unavailable(no_enclave()),
         code::BAD_ARGUMENT => EnclaveFailure::BadArgument,
         code::BUFFER_TOO_SMALL => EnclaveFailure::BufferTooSmall,
         code::ACCESS_CONTROL => EnclaveFailure::AccessControl,
@@ -226,15 +257,28 @@ fn map(operation: Operation, rc: i32, detail: i64) -> Error {
         code::DECAPSULATE_FAILED => EnclaveFailure::Decapsulate,
         code::BAD_SECRET_LENGTH => EnclaveFailure::BadSecretLength,
         code::BAD_PUBLIC_KEY_LENGTH => EnclaveFailure::BadPublicKeyLength,
+        code::SIGN_FAILED => EnclaveFailure::Sign,
+        code::BAD_SIGNATURE_LENGTH => EnclaveFailure::BadSignatureLength,
+        // Argument refusals of the ML-DSA shim's own: `detail` is the code.
+        code::BAD_CONTEXT_LENGTH | code::BAD_ACCESS_FLAGS => {
+            return Failure::Enclave {
+                operation,
+                failure: EnclaveFailure::BadArgument,
+                detail: i64::from(rc),
+            };
+        }
+        code::OWNER_CHECK_CANCELED => EnclaveFailure::OwnerCheckCanceled,
+        code::OWNER_CHECK_FAILED => EnclaveFailure::OwnerCheckFailed,
+        code::OWNER_CHECK_UNAVAILABLE => EnclaveFailure::OwnerCheckUnavailable,
         unknown => {
-            return Error::Enclave {
+            return Failure::Enclave {
                 operation,
                 failure: EnclaveFailure::UnexpectedReply,
                 detail: i64::from(unknown),
             };
         }
     };
-    Error::Enclave {
+    Failure::Enclave {
         operation,
         failure,
         detail,
@@ -691,14 +735,20 @@ pub(crate) mod fake {
 /// and `OS_TOO_OLD` or `NO_ENCLAVE` falls back to software under
 /// `PreferEnclave`. This reads both sources, so it needs no shim and no
 /// CryptoKit and runs on every target (and in the packaged crate, which ships
-/// `swift/`).
+/// `swift/`). The Swift table lives in `swift/common.swift` alone: no other
+/// shim file may declare a status constant of its own.
 #[cfg(test)]
 mod code_tables {
     use std::collections::BTreeMap;
 
     use super::code;
 
-    const SWIFT: &str = include_str!("../../swift/mlkem.swift");
+    const SWIFT: &str = include_str!("../../swift/common.swift");
+    /// The shim's other files, which must declare no status constant.
+    const OTHER_SWIFT: [(&str, &str); 2] = [
+        ("swift/mlkem.swift", include_str!("../../swift/mlkem.swift")),
+        ("swift/mldsa.swift", include_str!("../../swift/mldsa.swift")),
+    ];
     const RUST: &str = include_str!("ffi.rs");
 
     /// Every `{prefix}NAME: {ty} = N` line of `source`, as `NAME -> N`.
@@ -725,7 +775,7 @@ mod code_tables {
 
     #[test]
     fn swift_and_rust_status_codes_match() {
-        let swift = constants(SWIFT, "private let ", "Int32");
+        let swift = constants(SWIFT, "let ", "Int32");
         let rust = constants(RUST, "pub(crate) const ", "i32");
         // The parsed Rust table is the `code` module, value for value.
         let expected: BTreeMap<String, i32> = [
@@ -740,17 +790,133 @@ mod code_tables {
             ("DECAPSULATE_FAILED", code::DECAPSULATE_FAILED),
             ("BAD_SECRET_LENGTH", code::BAD_SECRET_LENGTH),
             ("BAD_PUBLIC_KEY_LENGTH", code::BAD_PUBLIC_KEY_LENGTH),
+            ("SIGN_FAILED", code::SIGN_FAILED),
+            ("BAD_SIGNATURE_LENGTH", code::BAD_SIGNATURE_LENGTH),
+            ("BAD_CONTEXT_LENGTH", code::BAD_CONTEXT_LENGTH),
+            ("BAD_ACCESS_FLAGS", code::BAD_ACCESS_FLAGS),
+            ("OWNER_CHECK_CANCELED", code::OWNER_CHECK_CANCELED),
+            ("OWNER_CHECK_FAILED", code::OWNER_CHECK_FAILED),
+            ("OWNER_CHECK_UNAVAILABLE", code::OWNER_CHECK_UNAVAILABLE),
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
         assert_eq!(rust, expected, "ffi.rs's `code` module");
-        assert_eq!(swift, rust, "swift/mlkem.swift and ffi.rs's `code` module");
+        assert_eq!(swift, rust, "swift/common.swift and ffi.rs's `code` module");
         // Distinct values: one code cannot stand for two failures.
         let mut values: Vec<i32> = rust.values().copied().collect();
         values.sort_unstable();
         values.dedup();
         assert_eq!(values.len(), rust.len(), "two status codes share a value");
+    }
+
+    #[test]
+    fn status_constants_live_in_common_swift_only() {
+        for (name, source) in OTHER_SWIFT {
+            for prefix in ["let ", "private let ", "fileprivate let ", "public let "] {
+                let found = constants(source, prefix, "Int32");
+                assert!(
+                    found.is_empty(),
+                    "{name} declares status constants: {found:?}"
+                );
+            }
+        }
+        // The check above sees a constant written the way common.swift writes them.
+        assert!(!constants(SWIFT, "let ", "Int32").is_empty());
+    }
+}
+
+// ---- the shared status map -------------------------------------------------------
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    const OPERATIONS: [Operation; 4] = [
+        Operation::Generate,
+        Operation::Load,
+        Operation::Decapsulate,
+        Operation::Sign,
+    ];
+
+    fn enclave(operation: Operation, failure: EnclaveFailure, detail: i64) -> Failure {
+        Failure::Enclave {
+            operation,
+            failure,
+            detail,
+        }
+    }
+
+    #[test]
+    fn every_code_for_every_operation() {
+        let _guard = fake::install(fake::Fake::default());
+        for operation in OPERATIONS {
+            let same_detail = [
+                (code::BAD_ARGUMENT, EnclaveFailure::BadArgument),
+                (code::BUFFER_TOO_SMALL, EnclaveFailure::BufferTooSmall),
+                (code::ACCESS_CONTROL, EnclaveFailure::AccessControl),
+                (code::GENERATE_FAILED, EnclaveFailure::Generate),
+                (code::KEY_REJECTED, EnclaveFailure::KeyRejected),
+                (code::DECAPSULATE_FAILED, EnclaveFailure::Decapsulate),
+                (code::BAD_SECRET_LENGTH, EnclaveFailure::BadSecretLength),
+                (
+                    code::BAD_PUBLIC_KEY_LENGTH,
+                    EnclaveFailure::BadPublicKeyLength,
+                ),
+                (code::SIGN_FAILED, EnclaveFailure::Sign),
+                (
+                    code::BAD_SIGNATURE_LENGTH,
+                    EnclaveFailure::BadSignatureLength,
+                ),
+                (
+                    code::OWNER_CHECK_CANCELED,
+                    EnclaveFailure::OwnerCheckCanceled,
+                ),
+                (code::OWNER_CHECK_FAILED, EnclaveFailure::OwnerCheckFailed),
+                (
+                    code::OWNER_CHECK_UNAVAILABLE,
+                    EnclaveFailure::OwnerCheckUnavailable,
+                ),
+            ];
+            for (rc, failure) in same_detail {
+                assert_eq!(
+                    map(operation, rc, -42),
+                    enclave(operation, failure, -42),
+                    "{rc}"
+                );
+            }
+            // The ML-DSA shim's own argument refusals: BadArgument, detail = the code.
+            for rc in [code::BAD_CONTEXT_LENGTH, code::BAD_ACCESS_FLAGS] {
+                assert_eq!(
+                    map(operation, rc, -42),
+                    enclave(operation, EnclaveFailure::BadArgument, i64::from(rc))
+                );
+            }
+            // Unknown codes, OK included: never success, never NO_ENCLAVE.
+            for rc in [code::OK, 18, 99, -1, i32::MAX, i32::MIN] {
+                assert_eq!(
+                    map(operation, rc, -42),
+                    enclave(operation, EnclaveFailure::UnexpectedReply, i64::from(rc))
+                );
+            }
+            assert_eq!(
+                map(operation, code::OS_TOO_OLD, -42),
+                Failure::Unavailable(Unavailable::OsTooOld)
+            );
+            assert_eq!(
+                map(operation, code::NO_ENCLAVE, -42),
+                Failure::Unavailable(Unavailable::NoSecureEnclave)
+            );
+        }
+        drop(_guard);
+        let _guard = fake::install(fake::Fake {
+            enclave_expected: true,
+            ..fake::Fake::default()
+        });
+        assert_eq!(
+            map(Operation::Sign, code::NO_ENCLAVE, 0),
+            Failure::Unavailable(Unavailable::EnclaveUnreachable)
+        );
     }
 }
 

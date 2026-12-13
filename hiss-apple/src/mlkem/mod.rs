@@ -143,15 +143,15 @@
 //! }
 //! ```
 
-mod error;
-mod ffi;
+pub(crate) mod error;
+pub(crate) mod ffi;
 mod key;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 #[cfg_attr(docsrs, doc(cfg(any(target_os = "macos", target_os = "ios"))))]
 pub mod keychain;
-mod policy;
+pub(crate) mod policy;
 mod provider;
-mod record;
+pub(crate) mod record;
 
 pub use error::{EnclaveFailure, Error, Operation, StoredKeyError};
 pub use key::{AppleMlKem768PrivateKey, AppleMlKem1024PrivateKey};

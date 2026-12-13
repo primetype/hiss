@@ -4,7 +4,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Unavailable {
-    /// The OS is older than macOS/iOS 26, which the enclave ML-KEM API needs.
+    /// The OS is older than macOS/iOS 26, which CryptoKit's Secure Enclave
+    /// ML-KEM and ML-DSA APIs need.
     OsTooOld,
     /// CryptoKit reported no Secure Enclave available to this process, on
     /// hardware the crate cannot confirm has one (a virtual machine, the iOS
@@ -21,7 +22,9 @@ pub enum Unavailable {
     UnsupportedTarget,
 }
 
-/// What CryptoKit reports about the Secure Enclave, from [`enclave_status`](crate::mlkem::enclave_status).
+/// What CryptoKit reports about the Secure Enclave, from
+/// [`mlkem::enclave_status`](crate::mlkem::enclave_status) or
+/// [`mldsa::enclave_status`](crate::mldsa::enclave_status).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EnclaveStatus {
@@ -54,11 +57,15 @@ pub enum SoftwareReason {
 pub enum Custody {
     /// The secret is held by the Secure Enclave and cannot be exported.
     SecureEnclave,
-    /// The secret is held in process memory by hiss's software ML-KEM.
+    /// The secret is held in process memory by hiss's software
+    /// implementation (ML-KEM or ML-DSA).
     Software(SoftwareReason),
 }
 
-/// Which custody a [`SecureEnclaveKem`](crate::mlkem::SecureEnclaveKem) generates and accepts.
+/// Which custody a [`SecureEnclaveKem`](crate::mlkem::SecureEnclaveKem) or a
+/// [`SecureEnclaveSigner`](crate::mldsa::SecureEnclaveSigner) generates and
+/// accepts. (`PreferEnclave` is the default of `SecureEnclaveKem::new`; the
+/// signer has no default and is always built with an explicit policy.)
 ///
 /// Choose it once per deployment and use the same value at enrolment and at
 /// every start-up; never derive it from a stored record or from
@@ -73,10 +80,14 @@ pub enum Policy {
     /// accepted.
     #[default]
     PreferEnclave,
-    /// Static keys must be enclave keys. Keys whose custody is
-    /// `Software(Ephemeral)` pass, because hiss passes its handshake ephemerals
-    /// through the same provider: a key from `generate_ephemeral` used as a
-    /// static therefore also passes. Do not do that; `to_stored` refuses it.
+    /// Static keys must be enclave keys.
+    ///
+    /// ML-KEM: keys whose custody is `Software(Ephemeral)` pass, because hiss
+    /// passes its handshake ephemerals through the same provider: a key from
+    /// `generate_ephemeral` used as a static therefore also passes. Do not do
+    /// that; `to_stored` refuses it.
+    ///
+    /// ML-DSA has no such exception: every software key is refused.
     RequireEnclave,
     /// Generate and accept software keys only; enclave keys are refused, and
     /// no Secure Enclave call is made.

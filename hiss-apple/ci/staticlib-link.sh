@@ -31,6 +31,14 @@ link() {
   read -ra LIBS <<< "$line"
   xcrun --sdk "$sdk" clang -target "$triple" ci/staticlib-main.c \
     "${CARGO_TARGET_DIR:-target}/$target/release/examples/libstaticlib.a" "${LIBS[@]}" -o "$out"
+  # Both shims are in the binary. The symbols are captured first, so that
+  # neither pipefail nor a SIGPIPE from an early-exiting grep can bite.
+  local syms
+  syms="$(nm -U "$out")"
+  grep -q _hiss_apple_mldsa_sign <<< "$syms" \
+    || { echo "::error::$target: the ML-DSA shim is not in the link"; exit 1; }
+  grep -q _hiss_apple_mlkem_decapsulate <<< "$syms" \
+    || { echo "::error::$target: the ML-KEM shim is not in the link"; exit 1; }
 }
 
 IPHONEOS_DEPLOYMENT_TARGET=13.0 \

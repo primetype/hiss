@@ -1,8 +1,9 @@
 # hiss-apple
 
 Apple-platform key custody for [`hiss`](https://github.com/primetype/hiss):
-Secure Enclave custody of static ML-KEM keys on macOS and iOS, with a
-software fallback. Its API is the `hiss_apple::mlkem` module.
+Secure Enclave custody of static ML-KEM keys and of ML-DSA signing keys on
+macOS and iOS, with a software fallback. Its API is the `hiss_apple::mlkem`
+and `hiss_apple::mldsa` modules.
 
 A companion crate in the hiss repository, separate from `hiss` and versioned
 on its own; its changes are in
@@ -24,12 +25,22 @@ key reports its custody (`custody()`).
 The wire format is unchanged: a peer does not need to know where a party's
 static key is held.
 
-**No prompts.** An enclave key is created with usage-only access control:
+`SecureEnclaveSigner` is a hiss `SigningProvider` for ML-DSA-87 and ML-DSA-65:
+on the same systems it asks CryptoKit to generate the signing key in the
+Secure Enclave and to sign with it there. ML-DSA-87 is the recommended set; ML-DSA-65 is a choice
+for a caller that pairs it with ML-KEM-768. See
+[ML-DSA signing keys](#ml-dsa-signing-keys).
+
+**No prompts for ML-KEM keys.** An ML-KEM enclave key is created with
+usage-only access control:
 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` with `.privateKeyUsage`, and
 no user-presence, biometric or password requirement. Using it never raises a
 Touch ID, Face ID or password prompt, so a pqIK or pqIKpsk1 responder can
 decapsulate an unauthenticated (possibly forged) message 1 without involving
 the user. The key is usable once the device has been unlocked once since boot.
+An ML-DSA signer asks for the same usage-only access control, unless it was
+built with `with_owner_check`: its keys are then created with that owner check
+and can prompt.
 
 Usage, end to end (enrolment, start-up, one pqIK handshake), is the example in
 the `hiss_apple::mlkem` module documentation (`cargo doc --open`).
@@ -111,17 +122,19 @@ that cannot be used right now: retry later, or enrol deliberately with
 ## Persistence and entitlements
 
 `to_stored` and `from_stored` convert a key to and from a record of bytes. A
-software record **is the plaintext 64-byte seed**: treat it as the secret key.
+software record **is the plaintext seed (64 bytes for ML-KEM, 32 for
+ML-DSA)**: treat it as the secret key.
 `StoredKey` is wiped on drop; copies you make are yours to wipe.
 
 - Use the keychain helper on Apple platforms,
-  `hiss_apple::mlkem::keychain::KeychainSlot` (`new_768` / `new_1024` with
-  your reverse-DNS namespace, then `store`, `load`, `delete`). It stores the
+  `hiss_apple::mlkem::keychain::KeychainSlot` (`new_768` / `new_1024`, or
+  `new_mldsa87` / `new_mldsa65` for signing keys, with your reverse-DNS
+  namespace, then `store`, `load`, `delete`). It stores the
   record in the Data Protection Keychain (`AfterFirstUnlockThisDeviceOnly`,
   not synchronised), where only your app's access group can write it, and
   `ThisDeviceOnly` items are not migrated to another device. `store` adds the
-  item or updates it in place, and refuses a record of the other parameter
-  set. `load` returns the record unparsed: compare its `fingerprint()` with
+  item or updates it in place, and refuses a record of another algorithm or
+  parameter set than the slot's. `load` returns the record unparsed: compare its `fingerprint()` with
   the pinned value, then call `from_stored`. The Data Protection Keychain
   needs a team-prefixed `keychain-access-groups` entitlement and a
   provisioning profile on macOS; ordinary app signing provides it on iOS.
@@ -202,6 +215,75 @@ counts the enclave's own errors, and `SecureEnclaveKem::check::<C>(&key)`
 runs a pairwise check that returns the error itself: both remain as
 diagnostics.
 
+## ML-DSA signing keys
+
+`hiss_apple::mldsa::SecureEnclaveSigner` signs with ML-DSA-87 or ML-DSA-65 keys
+(`AppleMlDsa87PrivateKey`, `AppleMlDsa65PrivateKey`) held in the Secure
+Enclave, or in software where the policy allows it. **ML-DSA-87 is the
+recommended set.** ML-DSA-65 is a choice for a caller that pairs it with
+ML-KEM-768; it is not recommended.
+
+- **No default policy.** Build the signer with `with_policy(rng, policy)` or
+  `with_owner_check(rng, check)`. For an identity, prefer `RequireEnclave`.
+  Under `PreferEnclave` a key can be a software key whose record is the
+  plaintext seed, so check `custody()`. Generation falls back to software
+  only under `PreferEnclave`, and only when generation itself reports
+  `OsTooOld`, `NoSecureEnclave` or `UnsupportedTarget`. Every key is
+  generated with a check signature, verified in software. A signing key has
+  no ephemeral role, and `RequireEnclave` refuses every software key.
+- **Randomness.** An enclave signature draws nothing from the signer's `R`,
+  which serves software keys only. Whether the enclave's signing is FIPS 204's
+  hedged variant is not known. Two signatures of one message differed,
+  observed on one Mac (Mac16,6, macOS 27.2.1), in one run; that does not show
+  the hedged variant.
+- **Keys and domains.** The enclave is given the signing context with each
+  call, and a key is not bound to a domain. Anything that holds the key, or
+  its record on that device, can sign under any domain, `NoContext` included;
+  for a key without an owner check, without the owner being asked. The key
+  record is bound to the device, not to the app: another process of the same
+  user that obtains a copy can use it. Keep it in the keychain under your
+  access group (`KeychainSlot::new_mldsa87` / `new_mldsa65`, services
+  `{namespace}.mldsa87` and `{namespace}.mldsa65`; an ML-KEM key and an ML-DSA
+  key under one namespace are two items). Apple states that a Secure Enclave
+  key cannot be used on another device. This crate has not tested it.
+- **Owner check.** A signer built with `with_owner_check` has the policy
+  `RequireEnclave` and asks CryptoKit to create each key it generates with
+  `kSecAccessControlPrivateKeyUsage` and the owner check's flag
+  (`UserPresence`, `BiometryAny`, `BiometryCurrentSet` or `DevicePasscode`),
+  under `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; it never passes an
+  authentication context. What CryptoKit then asks the user, and when, is not
+  verified by this crate: its automated tests never create such a key. The
+  owner check governs the keys the signer **generates**: the signer **accepts
+  an enclave key that was created without one**, since CryptoKit's API offers
+  no way to read a key's access control back. Nobody can tell from a
+  signature or a public key whether the key had an owner check; a relying
+  party learns it only from the enrolling party's word. With
+  `BiometryCurrentSet`, Security says the item is invalidated when biometry
+  changes: the identity is then lost, so re-enrol, as for a lost device.
+- **Start-up.** As for ML-KEM keys: at enrolment, keep the public key and the
+  record's fingerprint where whoever can write the record cannot write; at
+  start-up, compare the fingerprint **before** `from_stored`, then
+  `from_stored(bytes, POLICY)`, then compare `public_key()` with the pinned
+  public key, then `check_mldsa87` (or `check_mldsa65`), which makes one
+  signature. For an owner-checked key, generation and every check make a
+  signature and so are expected to ask the user.
+- **Blocking.** As above, an enclave operation is a synchronous request to a
+  system service and can block for an extended time; for keys with an owner
+  check, Security says such operations "can block the execution because of
+  UI which can appear to satisfy the access control conditions". Never sign
+  on the iOS main thread; use a bounded worker pool. The async mirrors do the
+  work on whatever thread polls them and resolve on the first poll; for an
+  owner-checked key that is expected to be as long as the prompt is up.
+- **Concurrency.** The one-request-at-a-time figure above was measured for
+  ML-KEM decapsulation; concurrent ML-DSA requests have not been measured.
+  Cap the signatures in flight.
+- **Not claimed.** No timing or constant-time statement is made about
+  ML-DSA, in the enclave or in software. Sizes and behaviours of the enclave
+  path were observed on one Mac (Mac16,6, macOS 27.2.1).
+
+Usage, end to end (enrolment, start-up, a signature), is the example in the
+`hiss_apple::mldsa` module documentation.
+
 ## Build requirements
 
 - Xcode with SDK 26 or later (Command Line Tools older than 26 do not build
@@ -229,18 +311,39 @@ diagnostics.
 
 ## Testing
 
-`cargo test` runs everything. The tests that need a Secure Enclave check for
-one first; where there is none they return early and still report as passed.
-Each prints a `SKIPPED` line, which `cargo test` shows only with
-`cargo test -- --nocapture`. Set `HISS_APPLE_REQUIRE_ENCLAVE=1` to make them
-fail instead. Run them from a Terminal in the logged-in session (not over
+`cargo test` runs every test that needs no opt-in. The ML-KEM tests that
+need a Secure Enclave check for one first; where there is none they return
+early and still report as passed. Each prints a `SKIPPED` line, which
+`cargo test` shows only with `cargo test -- --nocapture`. For them,
+`HISS_APPLE_REQUIRE_ENCLAVE=1` turns a skip into a failure.
+
+The ML-DSA enclave test (`tests/mldsa_enclave.rs`) runs only with
+`HISS_APPLE_REQUIRE_ENCLAVE=1`; without it, it prints `SKIPPED`. It runs three
+phases, each in a child process with a deadline, since an enclave operation
+is a synchronous request to a system service and can block: generate, sign,
+reload and check in one process; reload the record in a later process; then
+edge inputs (a 255-byte context, an 8192-byte message, the empty message).
+`HISS_APPLE_MLDSA_STOP_AFTER=A` (or `B`) stops after that phase. The
+owner-check test (`tests/mldsa_owner_check.rs`) is by hand only: it is
+ignored, needs `HISS_APPLE_OWNER_CHECK_BY_HAND=1`, and asks a person to
+approve and cancel prompts. It prompts, so it is run by hand only:
+
+```text
+HISS_APPLE_OWNER_CHECK_BY_HAND=1 cargo test --test mldsa_owner_check -- --ignored --nocapture --test-threads=1
+```
+
+CI never creates an owner-checked key.
+
+Run the enclave tests from a Terminal in the logged-in session (not over
 ssh). The keychain round trip (`keychain_round_trip`) is ignored by default:
 it needs a codesigned test binary with a `keychain-access-groups`
 entitlement, and it writes to the keychain.
 
 This crate has been built and linked for iOS, but never run on an iOS device
-or in the iOS simulator. The `OsTooOld` and `NoSecureEnclave` fallbacks are
-tested only against a simulated backend in the unit tests.
+or in the iOS simulator. The `OsTooOld` and `NoSecureEnclave` fallbacks, for
+ML-KEM and ML-DSA keys alike, are tested only against a simulated backend in
+the unit tests; `tests/mldsa_fallback.rs` exercises the real ML-DSA path only
+where `enclave_status()` reports no usable Secure Enclave.
 
 ## Unknowns
 
@@ -260,5 +363,18 @@ tested only against a simulated backend in the unit tests.
 - Use of a key record by another user account on the same Mac; not tested.
 - Whether CryptoKit wipes its copy of the shared secret.
 - Whether GitHub's macOS runners expose a Secure Enclave.
+- Whether Secure Enclaves other than the one tested (Apple M4) create ML-DSA
+  keys. If one reports a Secure Enclave but cannot, generation under
+  `PreferEnclave` returns an error rather than falling back; use
+  `SoftwareOnly` there.
+- Whether ML-DSA generation under `PreferEnclave` falls back on hardware with
+  no Secure Enclave: it does only if CryptoKit reports the absence the way the
+  shim classifies as `NoSecureEnclave`; not run on such hardware.
+- What an owner-checked ML-DSA key asks the user, and when; not yet run.
+- Reloading an ML-DSA enclave key in a later process; not yet run.
+- Whether owner-checked keys can be used from processes outside a GUI
+  session; not tested.
+- The biometry prerequisites of owner checks on iOS; not tested.
+- Every Secure Enclave fact above was observed on one Mac and one OS version.
 - iOS devices, the iOS simulator and iOS apps running on a Mac; built and
   linked, not run.

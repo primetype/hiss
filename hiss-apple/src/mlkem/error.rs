@@ -1,6 +1,8 @@
 //! Errors.
 
 use crate::mlkem::Unavailable;
+use crate::mlkem::ffi::Failure;
+use crate::mlkem::record::RecordError;
 
 /// The Secure Enclave operation that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +14,8 @@ pub enum Operation {
     Load,
     /// Decapsulation.
     Decapsulate,
+    /// ML-DSA signing: one shim call that reloads the key and signs.
+    Sign,
 }
 
 /// How a Secure Enclave operation failed.
@@ -32,11 +36,36 @@ pub enum EnclaveFailure {
     BadPublicKeyLength,
     /// The key did not fit the buffer this crate provides.
     BufferTooSmall,
-    /// The shim rejected an argument.
+    /// The shim rejected an argument. For ML-DSA, `detail` 13 is a context
+    /// longer than 255 bytes and `detail` 14 an access-control value the shim
+    /// does not accept; this crate's typed API produces neither.
     BadArgument,
     /// The shim answered with a status code this crate does not know, or
     /// reported a blob length outside 1..=16384; `detail` carries that value.
     UnexpectedReply,
+    /// CryptoKit could not sign (ML-DSA).
+    Sign,
+    /// CryptoKit returned a signature of the wrong length (ML-DSA); `detail`
+    /// carries the length it returned.
+    BadSignatureLength,
+    /// An owner check (user presence, biometry or the device passcode) was
+    /// canceled: by the user, by the system or by another authentication
+    /// (ML-DSA). Classified from the codes the SDK declares; not observed.
+    /// `detail` carries the code without its domain.
+    OwnerCheckCanceled,
+    /// An owner check failed: the user could not be authenticated (ML-DSA).
+    /// Classified from the codes the SDK declares; not observed. `detail`
+    /// carries the code without its domain.
+    OwnerCheckFailed,
+    /// The system could not run an authentication or interaction that the
+    /// operation needed (ML-DSA): for example before the device's first unlock
+    /// after boot (`errSecInteractionNotAllowed`), or with no passcode or
+    /// biometry set up. It does not show that the key has an owner check: the
+    /// classification runs for every key, and `errSecInteractionNotAllowed`
+    /// can arise for a key created without one. Classified from the codes the
+    /// SDK declares; not observed. `detail` carries the code without its
+    /// domain.
+    OwnerCheckUnavailable,
 }
 
 /// Errors from this crate.
@@ -68,6 +97,33 @@ pub enum Error {
     MlKem(#[from] hiss::curve::mlkem::Error),
 }
 
+impl From<Failure> for Error {
+    fn from(f: Failure) -> Self {
+        match f {
+            Failure::Unavailable(u) => Error::Unavailable(u),
+            Failure::Enclave {
+                operation,
+                failure,
+                detail,
+            } => Error::Enclave {
+                operation,
+                failure,
+                detail,
+            },
+        }
+    }
+}
+
+impl From<RecordError<hiss::curve::mlkem::Error>> for Error {
+    fn from(e: RecordError<hiss::curve::mlkem::Error>) -> Self {
+        match e {
+            RecordError::StoredKey(e) => Error::StoredKey(e),
+            RecordError::Policy => Error::Policy,
+            RecordError::Key(e) => Error::MlKem(e),
+        }
+    }
+}
+
 /// Why a stored key record was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -78,7 +134,10 @@ pub enum StoredKeyError {
     BadMagic,
     /// A record format version this crate does not know.
     UnknownVersion,
-    /// A record for the other ML-KEM parameter set.
+    /// A record for another algorithm or parameter set than the loader's
+    /// (ML-KEM-768, ML-KEM-1024, ML-DSA-65 and ML-DSA-87 records are told
+    /// apart by one header byte, checked before the custody, the payload and
+    /// the checksum).
     WrongParameterSet,
     /// An unknown custody byte.
     UnknownCustody,
