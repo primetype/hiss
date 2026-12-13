@@ -58,7 +58,7 @@
 //!
 //! The key record is bound to the device, not to the app: another process of
 //! the same user that obtains a copy can use it. Keep it in the keychain under
-//! your access group ([`keychain`]). Apple states that a Secure Enclave key
+//! your access group (`keychain`). Apple states that a Secure Enclave key
 //! cannot be used on another device. This crate has not tested it.
 //!
 //! # Owner check
