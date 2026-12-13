@@ -75,8 +75,11 @@
 //! `kSecAccessControlPrivateKeyUsage` and the [`OwnerCheck`]'s flag, under
 //! `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; it never passes an
 //! authentication context. [`OwnerCheck`] quotes the Security framework's
-//! description of each flag. What CryptoKit then asks the user, and when, is
-//! not verified by this crate: its automated tests never create such a key.
+//! description of each flag. In runs by hand with `UserPresence`, on one
+//! Mac (Mac16,6, macOS 27.2.1), the system asked for the account password
+//! once at generation and once at each signature, a reloaded key's included.
+//! Nothing else about what CryptoKit asks the user, or when, is verified by
+//! this crate: its automated tests never create such a key.
 //! With `BiometryCurrentSet`, Security says the item is invalidated when
 //! biometry changes; the identity is then lost: re-enrol, as for a lost
 //! device.
@@ -96,8 +99,10 @@
 //! needed; it does not show that the key has an owner check (the
 //! classification runs for every key, and `errSecInteractionNotAllowed` can
 //! arise for a key created without one, before the device's first unlock
-//! after boot). All three are classified from the codes the SDK declares; not
-//! observed. `detail` carries the code without its domain.
+//! after boot). All three are classified from the codes the SDK declares.
+//! Only one was observed: a prompt canceled by the user came back as
+//! `OwnerCheckCanceled`, on one Mac (Mac16,6, macOS 27.2.1). `detail` carries
+//! the code without its domain.
 //!
 //! ```rust,no_run
 //! use hiss::curve::mldsa::MlDsa87;

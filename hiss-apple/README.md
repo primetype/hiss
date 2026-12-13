@@ -251,8 +251,11 @@ ML-KEM-768; it is not recommended.
   `kSecAccessControlPrivateKeyUsage` and the owner check's flag
   (`UserPresence`, `BiometryAny`, `BiometryCurrentSet` or `DevicePasscode`),
   under `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`; it never passes an
-  authentication context. What CryptoKit then asks the user, and when, is not
-  verified by this crate: its automated tests never create such a key. The
+  authentication context. In runs by hand with `UserPresence`, on one Mac
+  (Mac16,6, macOS 27.2.1), the system asked for the account password once at
+  generation and once at each signature, a reloaded key's included. Nothing
+  else about what CryptoKit asks the user, or when, is verified by this
+  crate: its automated tests never create such a key. The
   owner check governs the keys the signer **generates**: the signer **accepts
   an enclave key that was created without one**, since CryptoKit's API offers
   no way to read a key's access control back. Nobody can tell from a
@@ -370,8 +373,11 @@ where `enclave_status()` reports no usable Secure Enclave.
 - Whether ML-DSA generation under `PreferEnclave` falls back on hardware with
   no Secure Enclave: it does only if CryptoKit reports the absence the way the
   shim classifies as `NoSecureEnclave`; not run on such hardware.
-- What an owner-checked ML-DSA key asks the user, and when; not yet run.
-- Reloading an ML-DSA enclave key in a later process; not yet run.
+- What an owner-checked ML-DSA key asks the user, and when, beyond runs by
+  hand with `UserPresence` on one Mac; `BiometryAny`, `BiometryCurrentSet`
+  and `DevicePasscode` were not run.
+- Reloading an ML-DSA enclave key after the device restarts; not run. A later
+  process loaded one and signed with it, in the test run that created it.
 - Whether owner-checked keys can be used from processes outside a GUI
   session; not tested.
 - The biometry prerequisites of owner checks on iOS; not tested.

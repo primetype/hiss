@@ -50,8 +50,9 @@ pub enum EnclaveFailure {
     BadSignatureLength,
     /// An owner check (user presence, biometry or the device passcode) was
     /// canceled: by the user, by the system or by another authentication
-    /// (ML-DSA). Classified from the codes the SDK declares; not observed.
-    /// `detail` carries the code without its domain.
+    /// (ML-DSA). Classified from the codes the SDK declares; a prompt
+    /// canceled by the user came back as this, observed on one Mac (Mac16,6,
+    /// macOS 27.2.1). `detail` carries the code without its domain.
     OwnerCheckCanceled,
     /// An owner check failed: the user could not be authenticated (ML-DSA).
     /// Classified from the codes the SDK declares; not observed. `detail`

@@ -8,9 +8,11 @@
 /// `kSecAccessControlPrivateKeyUsage` and the variant's flag, under
 /// `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`, and never passes an
 /// authentication context. Each variant below quotes the Security framework's
-/// description of its flag (`SecAccessControl.h`). What CryptoKit then asks
-/// the user, and when, is not verified by this crate: its automated tests
-/// never create such a key.
+/// description of its flag (`SecAccessControl.h`). In runs by hand with
+/// `UserPresence`, on one Mac (Mac16,6, macOS 27.2.1), the system asked for
+/// the account password once at generation and once at each signature.
+/// Nothing else about what CryptoKit asks the user, or when, is verified by
+/// this crate: its automated tests never create such a key.
 ///
 /// The check governs the keys the signer **generates**. The signer accepts
 /// an enclave key that was created without one (from an earlier enrolment,

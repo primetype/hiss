@@ -101,8 +101,9 @@ impl<R: CryptoRng> SecureEnclaveSigner<R> {
     /// relying party learns it only from the enrolling party's word.
     ///
     /// With an owner check, `generate` and every `check_*` make a signature
-    /// and so are expected to ask the user (not verified by this crate's
-    /// automated tests, which never create such a key).
+    /// and so are expected to ask the user (seen for `generate` and `sign`
+    /// in runs by hand with `UserPresence`; this crate's automated tests
+    /// never create such a key).
     pub fn with_owner_check(rng: R, check: OwnerCheck) -> Self {
         Self {
             inner: MlDsaSigner::new(rng),

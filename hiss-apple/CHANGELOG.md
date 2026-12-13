@@ -28,7 +28,8 @@ and this crate adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.h
 - `Operation::Sign`, and the `EnclaveFailure` variants `Sign`,
   `BadSignatureLength`, `OwnerCheckCanceled`, `OwnerCheckFailed` and
   `OwnerCheckUnavailable` (the owner-check ones classified from the codes the
-  SDK declares; not observed).
+  SDK declares; of the three, only a prompt canceled by the user was
+  observed).
 - Record codes 3 (ML-DSA-65) and 4 (ML-DSA-87), whose software payload is the
   32-byte seed. The record layout and version are unchanged; this crate's
   earlier releases refuse codes 3 and 4 as `WrongParameterSet`.
